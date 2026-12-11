@@ -23,6 +23,19 @@ Core 必需四运行包及 QQTK I/O/Manager；Remote Ops 声明可关闭，不�
 
 更改官方 Creator、SDK 或包版本后重新构建、固定哈希、隔离测试。回滚先验证旧代码能读取当前数据，不恢复旧 Memory/通知快照覆盖新增数据。版本及实际验证状态见 [STATUS](STATUS.md)。
 
+## macOS 原生门禁
+
+隔离原生门禁可在 macOS 上用 Node 运行器执行，无需 PowerShell。宿主取官方签名的 `DeepSeek Harness.app`（或其 `Contents`），QQTK 默认读取同级目录 `../harness-qq-toolkit`（或设 `DSH_QQTK_PROJECT`）：
+
+```sh
+export DSH_INSTALL_ROOT="$HOME/Applications/DeepSeek Harness.app"
+node scripts/verify-host.cjs                 # 版本、哈希与 codesign/Team ID
+node scripts/run-native-gates.cjs            # 五项必需门禁，结果写入 test-data/
+node scripts/run-gate.cjs lifecycle          # 单项；另有 workers、roles、schedule-restart、character-manager、communication、interaction、inspector、semantic、schedule-migration
+```
+
+`scripts/host-runtime.cjs` 统一解析两种布局：Windows `<root>/DeepSeek Harness.exe` 与 `<root>/resources`；macOS `Contents/MacOS/DeepSeek Harness` 与 `Contents/Resources`。不是 app bundle 的目录按 Windows 布局处理。运行器把每个宿主放在独立进程组中，结束时按组停止（Windows 仍按 PID 树）；隔离 Home 用真实路径（macOS `/var` → `/private/var`）。新官方宿主经审核后由维护者在对应平台运行 `node scripts/verify-host.cjs --write-pin` 更新固定记录：Windows 写顶层字段，macOS 写 `platforms.darwin`，版本必须一致。`run-*.ps1` 继续用于 Windows。macOS 仅验证隔离门禁；生产部署、watchdog 与开机自启仍只有 Windows 脚本。
+
 ## Alpha.2 会话数据与回滚
 
 此候选沿用默认 JSONL 和现有 D1 数据路径。验证升级时使用独立 Home，保留切换前的数据快照。旧 Host 会拒绝读取含有 Alpha.2 新增的 `workspace-root/change` 事件的会话，因此宿主版本回退前须按候选数据做可读性验证。恢复切换前快照会回到快照时点。详见 [上游持久化变更](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.2/docs/persistence-changes/2026-11-13-workspace-root-change.zh.md)。

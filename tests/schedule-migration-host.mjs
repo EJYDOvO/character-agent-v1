@@ -4,7 +4,8 @@
 // No Character plugin, credentials, QQ network or production data.
 import fs from 'node:fs';import path from 'node:path';import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';import {pathToFileURL} from 'node:url';
-const sdk=process.env.DSH_CHARACTER_HOST_ROOT+'/resources/app.asar/dsh/node_modules/@deepseek-ai/';
+import {hostAsar} from './host-asar.mjs';
+const sdk=hostAsar(process.env.DSH_CHARACTER_HOST_ROOT)+'/dsh/node_modules/@deepseek-ai/';
 const {LlmAdapter}=await import(pathToFileURL(sdk+'dsh-llm/lib/index.js').href);
 export const name='schedule-migration-probe';
 export const inject=['agents','schedule','sessions','agentPresets','llm'];
@@ -26,7 +27,7 @@ export function apply(ctx,config){
  ctx.effect(()=>{const timer=setTimeout(()=>void run(),1500);return()=>clearTimeout(timer);});
  async function run(){
   const phase=config.phase,state=path.join(config.home,'migration-state.json'),saved=fs.existsSync(state)?JSON.parse(fs.readFileSync(state,'utf8')):{};
-  const version=JSON.parse(fs.readFileSync(process.env.DSH_CHARACTER_HOST_ROOT+'/resources/app.asar/dsh/package.json','utf8')).version;
+  const version=JSON.parse(fs.readFileSync(hostAsar(process.env.DSH_CHARACTER_HOST_ROOT)+'/dsh/package.json','utf8')).version;
   const report={ok:false,runId:config.runId,phase,host:version,qqNetwork:false,checks:[],observations:{}};
   try{
    if(phase===0){

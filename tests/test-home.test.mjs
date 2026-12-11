@@ -5,14 +5,15 @@ test('isolated native-test Homes are created outside any git work tree and marke
  const saved=process.env.DSH_CHARACTER_TEST_ROOT;const outside=fs.mkdtempSync(path.join(os.tmpdir(),'character-test-root-'));
  try{
   process.env.DSH_CHARACTER_TEST_ROOT=outside;const {newHome,isTestHome,enclosingRepository}=fresh();
-  const home=newHome('lifecycle');assert(home.startsWith(outside+path.sep));assert.equal(enclosingRepository(home),null);assert(isTestHome(home));
+  // Named by its real path: on macOS os.tmpdir() (/var/...) is a link to /private/var/....
+  const home=newHome('lifecycle');assert(home.startsWith(fs.realpathSync.native(outside)+path.sep));assert.equal(enclosingRepository(home),null);assert(isTestHome(home));
   assert(!isTestHome(outside),'an unmarked directory is not a test Home');
   process.env.DSH_CHARACTER_TEST_ROOT=path.join(process.cwd(),'test-data','homes');
   assert.throws(()=>fresh().newHome('inspector'),/outside any git work tree/,'a root inside this repository is refused');
  }finally{if(saved===undefined)delete process.env.DSH_CHARACTER_TEST_ROOT;else process.env.DSH_CHARACTER_TEST_ROOT=saved;fs.rmSync(outside,{recursive:true,force:true});}
 });
 test('no native-test staging builds a Host Home inside the project',()=>{
- for(const file of ['stage-inspector.cjs','stage-interaction.cjs','stage-lifecycle.cjs','run-schedule-migration.ps1']){
+ for(const file of ['stage-inspector.cjs','stage-interaction.cjs','stage-lifecycle.cjs','run-schedule-migration.ps1','run-gate.cjs']){
   const source=fs.readFileSync(new URL('../scripts/'+file,import.meta.url),'utf8');
   assert(source.includes('test-home.cjs'),file+' uses the isolated Home helper');
   assert(!/test-data['"\/,\s]+(?:inspector|interaction|lifecycle|migration)-(?!run\.json)/u.test(source),file+' builds no Home under test-data');
@@ -29,4 +30,10 @@ test('isolated Hosts are stopped with their own process tree only',()=>{
   assert(!source.includes('Stop-Process -Id $p.Id'),file+': stopping only the Host leaves its children orphaned');
   assert(source.includes('taskkill.exe /T /F /PID $p.Id'),file+': the tree of the started process, by its own PID');
  }
+ // Cross-platform runner: the Host leads its own process group on POSIX and is
+ // stopped as a group; on Windows by its own PID tree.
+ const runner=fs.readFileSync(new URL('run-gate.cjs',dir),'utf8');
+ assert(runner.includes("detached:process.platform!=='win32'"),'run-gate.cjs: the Host leads its own process group');
+ assert(runner.includes("process.kill(-child.pid,'SIGKILL')"),'run-gate.cjs: the whole group of the started process');
+ assert(runner.includes("'taskkill.exe',['/T','/F','/PID',String(child.pid)]"),'run-gate.cjs: the Windows tree by its own PID');
 });

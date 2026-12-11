@@ -28,6 +28,14 @@
 - test.32：普通工具在派发时复核当前 Character 身份；配套 QQTK Identity & Access test.3 保留撤销后的 Session 主体归属并在派发时检查租约。增加注入对抗与可重复中英文检索评测，只修正排序归一化和 FTS 候选 SQL 物化，不变更 Schema、ACL 或遗忘规则。范围、收益与剩余限制见 [安全与召回回归](HARDENING-RECALL.md)。下文各版本验收数字保留为历史记录，不代表本轮生产部署。
 - DSH 0.2.2-rc.1 Schedule 适配（Character #13 / QQTK #12）。
 
+## DSH 0.2.3-alpha.2 macOS 隔离验证
+
+macOS 用跨平台运行器 `node scripts/run-native-gates.cjs`（单项 `node scripts/run-gate.cjs <gate>`），宿主取 `DeepSeek Harness.app` 或其 `Contents`，见 [INTEGRATION](INTEGRATION.md#macos-原生门禁)。宿主校验用 `native-host-pin.json` 的 `platforms.darwin`：版本、可执行文件/app.asar/app.asar.unpacked 三项哈希，`codesign --verify --deep --strict` 通过且证书为固定发布者、Team ID `NAN929V4UM`。
+
+最近一次本地运行（2026-12-10，`candidate/host-alpha2` `592e0ac` 加未提交的 macOS 适配；本机 macOS arm64，非 CI runner；宿主 Node 24.22.3 / Electron 44.11.5）：Character 单元 670/670、安全审计 35/35；QQTK 单元 333/333、审计 36/36、补丁校验通过。宿主校验通过，五项必需门禁全部通过：lifecycle 108 s、workers 13 s、roles 8 s、schedule-restart 18 s、character-manager 86 s；另外 communication、interaction、inspector（`--extras`、`--modules`）与 QQTK `offline-gateway.mjs`（补丁 Gateway 在真实宿主上装配、Owner 私聊回复、非白名单拦截）通过。semantic（需准备语义模型）与 schedule-migration（需旧版宿主）未运行。模型与 QQ 传输为合成夹具。**Windows 上的 alpha.2 原生门禁尚未运行**，以上结果不代表 Windows 通过。
+
+适配中发现的平台问题：macOS 临时目录 `/var` 是 `/private/var` 的链接，宿主报告真实路径，测试 Home 改用真实路径；宿主进程内的 Electron `fs` 把 `app.asar` 当目录，`host-archive.cjs` 在 Electron 中改用 `original-fs`（`inspector --extras` 因此在修复前失败，Windows 同一路径未复核）。
+
 ## DSH 0.2.2-rc.1 隔离验证
 
 固定测试宿主见 [native-host-pin.json](evidence/native-host-pin.json)；`scripts/run-native-gates.ps1` 先校验宿主，再运行 lifecycle（含 Long Tasks）、workers、roles、schedule-restart、character-manager 五项必需门禁。character-manager（`scripts/run-character-manager.ps1`）使用三个 Host 进程覆盖 A → B → A，验证人设热生效、切换后的记忆/身份/会话隔离，以及切回后的未登记 Guest 会话续接与旧角色提醒被拦下、公开版只给 Contact / Guest 已确认的文本、封禁与 Contact 授权跨切换保留、Contact / Guest 没有工具；切换在门禁里直接改联接，watchdog 切换由 QQTK 单独测试。宿主缺失、版本或哈希不符、签名不符、门禁失败或未运行，都不判为通过。隔离 Home 建在系统临时目录下的 `dsh-character-gates`（可用 `DSH_CHARACTER_TEST_ROOT` 指定），必须位于任何 git 工作树之外：DSH workspace-changes 会在每轮结束时对 Session 工作目录所在仓库做快照，Home 放在项目内时，宿主在快照中途被停止会留下孤儿 `git add`，并因继承的句柄挂住运行器。运行器只等待各门禁进程本身（输出写文件，单项超时 20 分钟），残留子进程不再阻塞。GitHub Hosted CI 不含 DSH，只跑单元与安全审计；`native-host.yml` 需要专用 self-hosted Windows runner，在注册之前不会运行，也不是必需检查。

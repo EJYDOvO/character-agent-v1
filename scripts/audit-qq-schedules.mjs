@@ -1,12 +1,13 @@
 // Offline, read-only. No Profile/Host, Schedule runtime, Gateway or Memory DB is loaded.
 import fs from 'node:fs';import path from 'node:path';import {createHash} from 'node:crypto';
-import {pathToFileURL} from 'node:url';import {DatabaseSync} from 'node:sqlite';
+import {pathToFileURL} from 'node:url';import {createRequire} from 'node:module';import {DatabaseSync} from 'node:sqlite';
 import {Identity} from '../packages/character-identity/identity.mjs';import {auditBindings} from '../packages/character-identity/bindings.mjs';
 const args=process.argv.slice(2),get=name=>{const i=args.indexOf('--'+name);if(i<0||!args[i+1]||args[i+1].startsWith('--'))throw Error('Required --'+name);return args[i+1];};
 const files=Object.fromEntries(['binding','state','prefs','schedule','sessions'].map(k=>[k,path.resolve(get(k))]));
 const presetId=get('preset'),read=file=>JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,'')),hash=s=>createHash('sha256').update(s).digest('hex');
 if(!process.env.DSH_INSTALL_ROOT||!path.isAbsolute(process.env.DSH_INSTALL_ROOT))throw Error('Set absolute DSH_INSTALL_ROOT; run using its Electron with ELECTRON_RUN_AS_NODE=1');
-if(read(process.env.DSH_INSTALL_ROOT+'/resources/app.asar/dsh/package.json').version!=='0.2.3-alpha.2')throw Error('Audit requires revalidation against this DSH build');
+const hostAsar=createRequire(import.meta.url)('./host-runtime.cjs').hostLayout(process.env.DSH_INSTALL_ROOT).asar;
+if(read(hostAsar+'/dsh/package.json').version!=='0.2.3-alpha.2')throw Error('Audit requires revalidation against this DSH build');
 // DSH 0.2.2 reads Schedule v1 rows unchanged and writes v2 on the next edit or
 // delivery. Mirror its decoding: an explicit target wins; otherwise the v1
 // Session binding is a fixed target; a row with neither has a create-once
@@ -15,7 +16,7 @@ function nativeTask(t){
  const target=t.target??(typeof t.sessionId==='string'&&t.sessionId?{kind:'session',sessionId:t.sessionId}:{kind:'new_once'});
  return {...t.record,target,status:t.status==='inactive'?'ended':t.status??'active'};
 }
-const sdk=process.env.DSH_INSTALL_ROOT+'/resources/app.asar/dsh/node_modules/@deepseek-ai/';
+const sdk=hostAsar+'/dsh/node_modules/@deepseek-ai/';
 const {Context}=await import(pathToFileURL(sdk+'cordis/lib/index.js').href),Persistence=await import(pathToFileURL(sdk+'dsh-session-persistence-jsonl/lib/index.js').href);
 const binding=read(files.binding),scope=new Identity(binding).conversationScope(),key=`qqbot:${binding.appId}:c2c:${binding.ownerId}`;
 const before=Object.fromEntries(['binding','prefs','schedule'].map(k=>[k,hash(fs.readFileSync(files[k]))]));

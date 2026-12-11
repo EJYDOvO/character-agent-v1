@@ -2,6 +2,7 @@ import fs from 'node:fs';import assert from 'node:assert/strict';import {randomU
 import {pathToFileURL} from 'node:url';
 import sourceDigest from '../scripts/source-digest.cjs';
 import {verifyRestart,verifyCompaction} from './probe-verification.mjs';
+import {hostAsar} from './host-asar.mjs';
 export const name='layered-memory-host-probe';
 export const inject=['agents','agentPresets','tools','commands','agentDefaultModel','memoryIdentity','dshMemory','localMemoryIngress'];
 export function apply(ctx,config){ctx.effect(()=>{const timer=setTimeout(()=>void run(),1200);return()=>clearTimeout(timer);});async function run(){
@@ -31,7 +32,7 @@ export function apply(ctx,config){ctx.effect(()=>{const timer=setTimeout(()=>voi
   }
   if(config.mode==='character'){
    const runtimeRoot=process.env.DSH_CHARACTER_HOST_ROOT||process.env.DSH_INSTALL_ROOT;
-   const {createUserMessage}=await import(pathToFileURL(runtimeRoot+'/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-llm/lib/index.js').href);
+   const {createUserMessage}=await import(pathToFileURL(hostAsar(runtimeRoot)+'/dsh/node_modules/@deepseek-ai/dsh-llm/lib/index.js').href);
    // Real native command and summarizer; synthetic surface messages are never L1.
    const before=store.db.prepare('SELECT count(*) n FROM experiences').get().n;
    for(let i=0;i<5;i++)a.session.append('user/message',createUserMessage({content:[{type:'text',text:('隔离压缩测试资料：第'+i+'次整理错误栈并记录复盘。').repeat(180)}],source:{kind:'layered-test-fixture'}}),{surfaceOp:'append'});
