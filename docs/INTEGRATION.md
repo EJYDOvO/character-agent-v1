@@ -34,7 +34,22 @@ node scripts/run-native-gates.cjs            # 五项必需门禁，结果写入
 node scripts/run-gate.cjs lifecycle          # 单项；另有 workers、roles、schedule-restart、character-manager、communication、interaction、inspector、semantic、schedule-migration
 ```
 
-`scripts/host-runtime.cjs` 统一解析两种布局：Windows `<root>/DeepSeek Harness.exe` 与 `<root>/resources`；macOS `Contents/MacOS/DeepSeek Harness` 与 `Contents/Resources`。不是 app bundle 的目录按 Windows 布局处理。运行器把每个宿主放在独立进程组中，结束时按组停止（Windows 仍按 PID 树）；隔离 Home 用真实路径（macOS `/var` → `/private/var`）。新官方宿主经审核后由维护者在对应平台运行 `node scripts/verify-host.cjs --write-pin` 更新固定记录：Windows 写顶层字段，macOS 写 `platforms.darwin`，版本必须一致。`run-*.ps1` 继续用于 Windows。macOS 仅验证隔离门禁；生产部署、watchdog 与开机自启仍只有 Windows 脚本。
+`scripts/host-runtime.cjs` 统一解析两种布局：Windows `<root>/DeepSeek Harness.exe` 与 `<root>/resources`；macOS `Contents/MacOS/DeepSeek Harness` 与 `Contents/Resources`。不是 app bundle 的目录按 Windows 布局处理。运行器把每个宿主放在独立进程组中，结束时按组停止（Windows 仍按 PID 树）；隔离 Home 用真实路径（macOS `/var` → `/private/var`）。新官方宿主经审核后由维护者在对应平台运行 `node scripts/verify-host.cjs --write-pin` 更新固定记录：Windows 写顶层字段，macOS 写 `platforms.darwin`，版本必须一致。`run-*.ps1` 继续用于 Windows。
+
+## macOS portable 部署与常驻服务
+
+macOS 用 portable 流程部署（`prepare`、`install`、`verify`，`runtimeRoot` 写 `DeepSeek Harness.app` 路径），常驻由 launchd 用户代理负责：
+
+```sh
+node scripts/macos-service.cjs install --home <HOME> --qqtk <QQTK> [--label <id>]   # 先 verify，并要求 <HOME>/.env 存在
+node scripts/macos-service.cjs status --home <HOME>
+node scripts/macos-service.cjs stop|start|restart|uninstall
+node scripts/macos-service.cjs unlock --home <HOME>
+```
+
+代理在 `~/Library/LaunchAgents/<label>.plist`（默认 `local.dsh-character`），登录即启动，用 Home 记录的官方宿主可执行文件（`ELECTRON_RUN_AS_NODE`）运行 QQTK `portable start`，运行期间 `caffeinate -ims` 防止空闲与接电源时的系统休眠。宿主非零退出时 launchd 30 秒节流后重启；`stop` 或注销时 SIGTERM 经 `portable start` 转给宿主，宿主退出后才释放 `portable-operation.lock`，下次可正常启动。若服务进程本身被强杀，锁会留下，服务以成功状态退出而不循环重启，直到 `unlock` 确认没有宿主仍以该 Home 为工作目录后删锁。日志在 `<HOME>/logs/service.{out,err}.log`。语义检索运行时与模型用 `packages/memory-semantic/provision.mjs` 准备，配置 `semanticRecall.runtimeDir`/`modelDir` 相对配置文件解析；走 HTTP 代理时下载需 `NODE_USE_ENV_PROXY=1`。
+
+本机只验证了离线（QQ 关闭、模型地址不可达）Home 上的服务行为：启动、宿主被杀后重启、`stop` 释放锁且不重启、服务进程被强杀后拒绝启动与 `unlock`、卸载。真实 QQ 与模型上线、跨系统迁移 Windows 数据均未验证。Windows 的生产部署、watchdog 与开机自启脚本不变。
 
 ## Alpha.2 会话数据与回滚
 

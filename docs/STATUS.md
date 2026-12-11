@@ -32,9 +32,11 @@
 
 macOS 用跨平台运行器 `node scripts/run-native-gates.cjs`（单项 `node scripts/run-gate.cjs <gate>`），宿主取 `DeepSeek Harness.app` 或其 `Contents`，见 [INTEGRATION](INTEGRATION.md#macos-原生门禁)。宿主校验用 `native-host-pin.json` 的 `platforms.darwin`：版本、可执行文件/app.asar/app.asar.unpacked 三项哈希，`codesign --verify --deep --strict` 通过且证书为固定发布者、Team ID `NAN929V4UM`。
 
-最近一次本地运行（2026-12-10，`candidate/host-alpha2` `592e0ac` 加未提交的 macOS 适配；本机 macOS arm64，非 CI runner；宿主 Node 24.22.3 / Electron 44.11.5）：Character 单元 670/670、安全审计 35/35；QQTK 单元 333/333、审计 36/36、补丁校验通过。宿主校验通过，五项必需门禁全部通过：lifecycle 108 s、workers 13 s、roles 8 s、schedule-restart 18 s、character-manager 86 s；另外 communication、interaction、inspector（`--extras`、`--modules`）与 QQTK `offline-gateway.mjs`（补丁 Gateway 在真实宿主上装配、Owner 私聊回复、非白名单拦截）通过。semantic（需准备语义模型）与 schedule-migration（需旧版宿主）未运行。模型与 QQ 传输为合成夹具。**Windows 上的 alpha.2 原生门禁尚未运行**，以上结果不代表 Windows 通过。
+最近一次本地运行（2026-12-10，`candidate/host-alpha2` `592e0ac` 加未提交的 macOS 适配；本机 macOS arm64，非 CI runner；宿主 Node 24.22.3 / Electron 44.11.5）：Character 单元 670/670、安全审计 35/35；QQTK 单元 333/333、审计 36/36、补丁校验通过。宿主校验通过，五项必需门禁全部通过：lifecycle 108 s、workers 13 s、roles 8 s、schedule-restart 18 s、character-manager 86 s；另外 communication、interaction、inspector（`--extras`、`--modules`）与 QQTK `offline-gateway.mjs`（补丁 Gateway 在真实宿主上装配、Owner 私聊回复、非白名单拦截）通过。schedule-migration（需旧版宿主）未运行。模型与 QQ 传输为合成夹具。**Windows 上的 alpha.2 原生门禁尚未运行**，以上结果不代表 Windows 通过。
 
 适配中发现的平台问题：macOS 临时目录 `/var` 是 `/private/var` 的链接，宿主报告真实路径，测试 Home 改用真实路径；宿主进程内的 Electron `fs` 把 `app.asar` 当目录，`host-archive.cjs` 在 Electron 中改用 `original-fs`（`inspector --extras` 因此在修复前失败，Windows 同一路径未复核）。
+
+2026-12-11 补测：semantic 门禁四阶段（active、shadow、off、unavailable）通过，用真实 bge-m3 q8 嵌入 worker。修复前两处失败：一是宿主把 `--import` 的测试 resolver 传给它 fork 的嵌入 worker，worker 的最小环境没有宿主根目录，resolver 加载即抛错、worker 启动 6 次全失败——resolver 在没有宿主根时改为不做任何解析；二是 alpha.2 把运行时上下文作为 `source.kind: runtime-context` 的独立消息发送，不再带 `Current runtime context.` 前缀，测试改按来源取最新快照（旧前缀仍兼容）。之后单元 670/670、审计 35/35、workers 与 roles 门禁复跑通过。
 
 ## DSH 0.2.2-rc.1 隔离验证
 

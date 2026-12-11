@@ -43,7 +43,10 @@ const TOTAL=FACTS.length+FILLER.length+IDS.length;
 export function apply(ctx,config){
  const captures=[];
  class Fixture extends LlmAdapter{async *stream(request){
-  captures.push({at:performance.now(),prompt:JSON.stringify([request.system,request.messages])});
+  // RC Hosts prefixed the snapshot with 'Current runtime context.'; alpha.2 sends it as a user
+  // message with source.kind 'runtime-context'. Keep the latest snapshot of this request either way.
+  const snapshots=(request.messages??[]).filter(m=>m.source?.kind==='runtime-context').map(m=>(Array.isArray(m.content)?m.content:[{text:m.content}]).map(b=>b.text??'').join('\n'));
+  captures.push({at:performance.now(),prompt:JSON.stringify([request.system,request.messages]),context:snapshots.at(-1)});
   yield {type:'text-delta',index:0,text:'好的。'};yield {type:'finish',reason:{kind:'stop'}};
  }}
  ctx.llm.registerAdapter(['semantic-fixture'],new Fixture());
@@ -69,9 +72,9 @@ export function apply(ctx,config){
     if(gapMs)await sleep(gapMs);
     const t1=performance.now();agent.followup(createUserMessage({content:[{type:'text',text}],source:{kind:'user'}}));await agent.whenIdle();
     const first=captures[mark];assert(first,'The turn made no model request');
-    const at=first.prompt.lastIndexOf('Current runtime context.');assert(at>=0,'no runtime context snapshot in the model request');
+    const at=first.prompt.lastIndexOf('Current runtime context.'),context=first.context??(at>=0?first.prompt.slice(at):undefined);assert(context!==undefined,'no runtime context snapshot in the model request');
     const after=status().counters??{};const delta=k=>(after[k]??0)-(before[k]??0);
-    return {context:first.prompt.slice(at),ingressToFirstRequestMs:first.at-t0,turnMs:performance.now()-t1,ranked:delta('ranked'),notReady:delta('notReady'),contextWaits:delta('contextWaits'),contextRecovered:delta('contextRecovered'),contextWaitSkipped:delta('contextWaitSkipped'),workerAtStart:before.workerState};
+    return {context,ingressToFirstRequestMs:first.at-t0,turnMs:performance.now()-t1,ranked:delta('ranked'),notReady:delta('notReady'),contextWaits:delta('contextWaits'),contextRecovered:delta('contextRecovered'),contextWaitSkipped:delta('contextWaitSkipped'),workerAtStart:before.workerState};
    };
    const waitIndexed=async(count,seconds=180)=>{const until=Date.now()+seconds*1000;while(Date.now()<until){if((status().vectors??0)>=count)return true;await sleep(250);}return false;};
    const alive=pid=>{try{process.kill(pid,0);return true;}catch{return false;}};
