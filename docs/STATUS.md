@@ -38,6 +38,8 @@ macOS 用跨平台运行器 `node scripts/run-native-gates.cjs`（单项 `node s
 
 2026-12-11 补测：semantic 门禁四阶段（active、shadow、off、unavailable）通过，用真实 bge-m3 q8 嵌入 worker。修复前两处失败：一是宿主把 `--import` 的测试 resolver 传给它 fork 的嵌入 worker，worker 的最小环境没有宿主根目录，resolver 加载即抛错、worker 启动 6 次全失败——resolver 在没有宿主根时改为不做任何解析；二是 alpha.2 把运行时上下文作为 `source.kind: runtime-context` 的独立消息发送，不再带 `Current runtime context.` 前缀，测试改按来源取最新快照（旧前缀仍兼容）。之后单元 670/670、审计 35/35、workers 与 roles 门禁复跑通过。
 
+2026-12-14 真实 QQ 验收（macOS 开发机，`3418960` 的 portable 部署，前台 `portable start`，非常驻）：私有配置与卡片均在仓库外；测试卡为开源示例角色，模型为 OpenAI 兼容代理上的 `gemma-4-31b-it`（128k 上下文，`endpoint-discovery`）；QQ 正式机器人、仅 Owner 私聊，Windows 实例已停（单 Gateway）。Owner 手机私聊回复正常；Owner 输入经 Character Identity 进入 L1，后台提取生成 L2 并建语义向量；重启 Host 后新上下文中召回成功。观察：该模型在完整 Character 上下文中没有主动调用记忆工具（6 轮工具耗时为 0），长期记忆完全依赖自动收录与后台提取，"记住"不会当场写入，约 10 秒空闲后由后台完成。Host 运行时用外部 `sqlite3` 只读查看 WAL 库曾读到空表，以宿主内观察为准。
+
 ## DSH 0.2.2-rc.1 隔离验证
 
 固定测试宿主见 [native-host-pin.json](evidence/native-host-pin.json)；`scripts/run-native-gates.ps1` 先校验宿主，再运行 lifecycle（含 Long Tasks）、workers、roles、schedule-restart、character-manager 五项必需门禁。character-manager（`scripts/run-character-manager.ps1`）使用三个 Host 进程覆盖 A → B → A，验证人设热生效、切换后的记忆/身份/会话隔离，以及切回后的未登记 Guest 会话续接与旧角色提醒被拦下、公开版只给 Contact / Guest 已确认的文本、封禁与 Contact 授权跨切换保留、Contact / Guest 没有工具；切换在门禁里直接改联接，watchdog 切换由 QQTK 单独测试。宿主缺失、版本或哈希不符、签名不符、门禁失败或未运行，都不判为通过。隔离 Home 建在系统临时目录下的 `dsh-character-gates`（可用 `DSH_CHARACTER_TEST_ROOT` 指定），必须位于任何 git 工作树之外：DSH workspace-changes 会在每轮结束时对 Session 工作目录所在仓库做快照，Home 放在项目内时，宿主在快照中途被停止会留下孤儿 `git add`，并因继承的句柄挂住运行器。运行器只等待各门禁进程本身（输出写文件，单项超时 20 分钟），残留子进程不再阻塞。GitHub Hosted CI 不含 DSH，只跑单元与安全审计；`native-host.yml` 需要专用 self-hosted Windows runner，在注册之前不会运行，也不是必需检查。
