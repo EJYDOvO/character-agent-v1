@@ -4,7 +4,8 @@
 // No Character plugin, credentials, QQ network or production data.
 import fs from 'node:fs';import path from 'node:path';import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';import {pathToFileURL} from 'node:url';
-const sdk=process.env.DSH_CHARACTER_HOST_ROOT+'/resources/app.asar/dsh/node_modules/@deepseek-ai/';
+import {hostAsar} from './host-asar.mjs';
+const sdk=hostAsar(process.env.DSH_CHARACTER_HOST_ROOT)+'/dsh/node_modules/@deepseek-ai/';
 const {LlmAdapter}=await import(pathToFileURL(sdk+'dsh-llm/lib/index.js').href);
 export const name='schedule-migration-probe';
 export const inject=['agents','schedule','sessions','agentPresets','llm'];
@@ -26,7 +27,7 @@ export function apply(ctx,config){
  ctx.effect(()=>{const timer=setTimeout(()=>void run(),1500);return()=>clearTimeout(timer);});
  async function run(){
   const phase=config.phase,state=path.join(config.home,'migration-state.json'),saved=fs.existsSync(state)?JSON.parse(fs.readFileSync(state,'utf8')):{};
-  const version=JSON.parse(fs.readFileSync(process.env.DSH_CHARACTER_HOST_ROOT+'/resources/app.asar/dsh/package.json','utf8')).version;
+  const version=JSON.parse(fs.readFileSync(hostAsar(process.env.DSH_CHARACTER_HOST_ROOT)+'/dsh/package.json','utf8')).version;
   const report={ok:false,runId:config.runId,phase,host:version,qqNetwork:false,checks:[],observations:{}};
   try{
    if(phase===0){
@@ -47,7 +48,7 @@ export function apply(ctx,config){
     fs.writeFileSync(state,JSON.stringify({sessions,file:files[0],v1Hash:sha(files[0]),tasks,deleted:gone.id,ended:ended.id,every:made[1].id}));
     report.checks.push(`rc.3 wrote ${catalog.length} v1 tasks (one deleted, ended delivered: ${report.observations.endedDelivered})`);
    }else if(phase===1){
-    assert.equal(version,'0.2.2-rc.1');
+    assert.equal(version,'0.2.3-alpha.2');
     report.observations.startupWrite=sha(saved.file)!==saved.v1Hash;
     assert.equal(report.observations.startupWrite,false,'rc.1 startup must not rewrite v1 storage');
     const catalog=await ctx.schedule.catalog();assert.equal(sha(saved.file),saved.v1Hash,'Catalog read must not write');
@@ -69,7 +70,7 @@ export function apply(ctx,config){
     fs.writeFileSync(state,JSON.stringify({...saved,v2Hash:sha(saved.file),edited:summary(edited)}));
     report.checks.push('Stale CAS writes nothing; first real edit upgrades storage to v2; other rows keep id/target/due time');
    }else if(phase===2){
-    assert.equal(version,'0.2.2-rc.1');
+    assert.equal(version,'0.2.3-alpha.2');
     const catalog=await ctx.schedule.catalog();const e=catalog.find(r=>r.id===saved.every);assert.deepEqual(summary(e),saved.edited);
     assert.equal(JSON.parse(fs.readFileSync(saved.file,'utf8')).unit.version,2);
     for(const [id,v1] of Object.entries(saved.tasks)){const row=catalog.find(r=>r.id===id);assert(row);assert.deepEqual(row.target,{kind:'session',sessionId:v1.sessionId});}

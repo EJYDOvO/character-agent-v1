@@ -8,7 +8,7 @@
 |---|---|
 | Character | 0.1.0-test.41（角色卡 V3 第一期、默认开启的语义检索、默认关闭的运行时角色管理，含可选角色模式），Semantic Recall 0.1.0-test.1，Character Manager 0.1.0-test.3，Long Tasks 0.1.0-test.7，Interaction 0.1.0-test.11 |
 | 配套 QQTK | I/O test.9、Manager test.6、Remote Ops 1.1.1-test.3、QQ0.5.2 / SDK1.0.5 |
-| 官方宿主目标 | DSH 0.2.2-rc.1 / Node 24 / Windows；源码不再支持 0.2.1 Schedule API |
+| 官方宿主目标 | 候选 DSH 0.2.3-alpha.2 / Node 24.22.3 / Windows；下方 rc.1 结果为历史记录 |
 
 源码已实现：四核心插件、Creator 构建派生、通用 Memory L1–L3/FTS5/CAS/遗忘屏障、可信 Identity、原生独立 Worker、可选 Interaction、原生内嵌 Inspector、Long Tasks 与默认关闭的运行时角色管理。QQTK 独立维护唯一 I/O/Manager/QQ Gateway，通知为 at-most-once handoff。
 
@@ -27,6 +27,18 @@
 - Memory 形成与 Worker 委派评测框架（Character #19/#20）：只有评分器与合成夹具，没有真实模型测量。
 - test.32：普通工具在派发时复核当前 Character 身份；配套 QQTK Identity & Access test.3 保留撤销后的 Session 主体归属并在派发时检查租约。增加注入对抗与可重复中英文检索评测，只修正排序归一化和 FTS 候选 SQL 物化，不变更 Schema、ACL 或遗忘规则。范围、收益与剩余限制见 [安全与召回回归](HARDENING-RECALL.md)。下文各版本验收数字保留为历史记录，不代表本轮生产部署。
 - DSH 0.2.2-rc.1 Schedule 适配（Character #13 / QQTK #12）。
+
+## DSH 0.2.3-alpha.2 macOS 隔离验证
+
+macOS 用跨平台运行器 `node scripts/run-native-gates.cjs`（单项 `node scripts/run-gate.cjs <gate>`），宿主取 `DeepSeek Harness.app` 或其 `Contents`，见 [INTEGRATION](INTEGRATION.md#macos-原生门禁)。宿主校验用 `native-host-pin.json` 的 `platforms.darwin`：版本、可执行文件/app.asar/app.asar.unpacked 三项哈希，`codesign --verify --deep --strict` 通过且证书为固定发布者、Team ID `NAN929V4UM`。
+
+最近一次本地运行（2026-12-10，`candidate/host-alpha2` `592e0ac` 加未提交的 macOS 适配；本机 macOS arm64，非 CI runner；宿主 Node 24.22.3 / Electron 44.11.5）：Character 单元 670/670、安全审计 35/35；QQTK 单元 333/333、审计 36/36、补丁校验通过。宿主校验通过，五项必需门禁全部通过：lifecycle 108 s、workers 13 s、roles 8 s、schedule-restart 18 s、character-manager 86 s；另外 communication、interaction、inspector（`--extras`、`--modules`）与 QQTK `offline-gateway.mjs`（补丁 Gateway 在真实宿主上装配、Owner 私聊回复、非白名单拦截）通过。schedule-migration（需旧版宿主）未运行。模型与 QQ 传输为合成夹具。**Windows 上的 alpha.2 原生门禁尚未运行**，以上结果不代表 Windows 通过。
+
+适配中发现的平台问题：macOS 临时目录 `/var` 是 `/private/var` 的链接，宿主报告真实路径，测试 Home 改用真实路径；宿主进程内的 Electron `fs` 把 `app.asar` 当目录，`host-archive.cjs` 在 Electron 中改用 `original-fs`（`inspector --extras` 因此在修复前失败，Windows 同一路径未复核）。
+
+2026-12-11 补测：semantic 门禁四阶段（active、shadow、off、unavailable）通过，用真实 bge-m3 q8 嵌入 worker。修复前两处失败：一是宿主把 `--import` 的测试 resolver 传给它 fork 的嵌入 worker，worker 的最小环境没有宿主根目录，resolver 加载即抛错、worker 启动 6 次全失败——resolver 在没有宿主根时改为不做任何解析；二是 alpha.2 把运行时上下文作为 `source.kind: runtime-context` 的独立消息发送，不再带 `Current runtime context.` 前缀，测试改按来源取最新快照（旧前缀仍兼容）。之后单元 670/670、审计 35/35、workers 与 roles 门禁复跑通过。
+
+2026-12-14 真实 QQ 验收（macOS 开发机，`3418960` 的 portable 部署，前台 `portable start`，非常驻）：私有配置与卡片均在仓库外；测试卡为开源示例角色，模型为 OpenAI 兼容代理上的 `gemma-4-31b-it`（128k 上下文，`endpoint-discovery`）；QQ 正式机器人、仅 Owner 私聊，Windows 实例已停（单 Gateway）。Owner 手机私聊回复正常；Owner 输入经 Character Identity 进入 L1，后台提取生成 L2 并建语义向量；重启 Host 后新上下文中召回成功。观察：该模型在完整 Character 上下文中没有主动调用记忆工具（6 轮工具耗时为 0），长期记忆完全依赖自动收录与后台提取，"记住"不会当场写入，约 10 秒空闲后由后台完成。Host 运行时用外部 `sqlite3` 只读查看 WAL 库曾读到空表，以宿主内观察为准。
 
 ## DSH 0.2.2-rc.1 隔离验证
 

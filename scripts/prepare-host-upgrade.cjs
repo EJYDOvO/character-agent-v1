@@ -31,8 +31,8 @@ const qq=rows.find(r=>r.id==='im-qqbot');
 assert.equal(qq?.config?.access?.c2cMode,'allowlist');assert.equal(qq.config.access.c2cAllow.length,1);assert.equal(qq.config.access.groupMode,'disabled');
 const record={at:new Date().toISOString(),runtime:version,release,candidate,baseline:{},artifacts:{},sourceDigest,patches:patchPlan.patches};
 for(const f of ['package.json','pnpm-lock.yaml','pnpm-workspace.yaml','cordis.patch.yml'])record.baseline[f]=hash(live+'/'+f);
-record.officialBefore=hash(install+'/resources/app.asar');
-record.officialTarget=hash(require('./host-archive.cjs').runtimeRoot+'/resources/app.asar');
+record.officialBefore=hash(require('./host-runtime.cjs').hostLayout(install).asar);
+record.officialTarget=hash(require('./host-runtime.cjs').hostLayout(require('./host-archive.cjs').runtimeRoot).asar);
 for(const pkg of artifacts){
  const {name,filename:file,version}=pkg,source=project+'/artifacts/packages/'+file,dest=install+'/plugin-packages/'+file;
  assert(fs.existsSync(source),'Missing package '+name);
