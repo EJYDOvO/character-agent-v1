@@ -10,7 +10,9 @@
 //   node scripts/macos-service.cjs unlock    --home <HOME>   (after a crash, see below)
 //
 // A stop (launchctl, logout, uninstall) reaches the Host through portable start,
-// which releases the operation lock after the Host exited. If this process was
+// which releases the operation lock after the Host exited. Managed profiles
+// share an inherited kernel lock with the Host and recover interrupted switches.
+// For legacy portable profiles only, if this process was
 // killed outright the lock stays; the service then refuses to start (exit 0, no
 // restart loop) until `unlock` has confirmed no Host still uses the Home.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),cp=require('node:child_process'),assert=require('node:assert/strict');
@@ -40,6 +42,7 @@ function install(){
  assert.equal(process.platform,'darwin','macOS only');
  const {home,m}=readHome(flag('home')),qqtk=fs.realpathSync(path.resolve(flag('qqtk')||process.env.DSH_QQTK_PROJECT||path.join(project,'../harness-qq-toolkit')));
  assert(fs.existsSync(path.join(qqtk,'scripts/portable.cjs')),'--qqtk must be the QQTK clone');
+ if(m.characterManager)assert(fs.existsSync(path.join(qqtk,'maintenance/macos-supervisor.mjs')),'Update QQTK for managed profiles');
  assert(fs.existsSync(path.join(home,'.env')),'Create '+path.join(home,'.env')+' with the credential variables first');
  const verify=cp.spawnSync(process.execPath,[path.join(project,'scripts/portable.cjs'),'verify','--qqtk',qqtk,'--home',home],{encoding:'utf8'});
  assert.equal(verify.status,0,'portable verify failed; fix the Home before installing the service:\n'+(verify.stderr||verify.stdout).trim());
@@ -72,7 +75,7 @@ function install(){
 
 // The launchd job itself: keep the Mac awake, refuse a stale lock, run portable start.
 async function run(){
- const {home}=readHome(flag('home')),qqtk=path.resolve(flag('qqtk'));
+ const {home,m}=readHome(flag('home')),qqtk=path.resolve(flag('qqtk'));
  const stamp=()=>new Date().toISOString();
  if(fs.existsSync(lockFile(home))){
   console.error(`${stamp()} Operation lock ${lockFile(home)} exists: another operation is running, or a previous run was killed.`);
@@ -82,6 +85,7 @@ async function run(){
  // -i idle sleep, -m disk sleep, -s system sleep on AC power; ends with this process.
  cp.spawn('/usr/bin/caffeinate',['-ims','-w',String(process.pid)],{stdio:'ignore',detached:true}).unref();
  console.log(`${stamp()} Starting the Host for ${home}`);
+ if(m.characterManager)assert(fs.existsSync(path.join(qqtk,'maintenance/macos-supervisor.mjs')),'Update QQTK for managed profiles');
  const {start}=require(path.join(qqtk,'scripts/portable.cjs'));
  try{const result=await start(home,{noOpen:true});console.log(`${stamp()} ${JSON.stringify(result)}`);process.exit(0);}
  catch(error){console.error(`${stamp()} ${error?.message||error}`);process.exit(1);}// non-zero: launchd restarts after ThrottleInterval
@@ -91,7 +95,16 @@ function status(){
  const out={label,plist:fs.existsSync(plistFile)?plistFile:null,loaded:loaded()};
  if(out.loaded){const p=launchctl('print',target).stdout;
   out.state=/^\s*state = (.+)$/m.exec(p)?.[1];out.pid=Number(/^\s*pid = (\d+)$/m.exec(p)?.[1])||null;out.lastExit=/^\s*last exit code = (.+)$/m.exec(p)?.[1]??null;out.runs=Number(/^\s*runs = (\d+)$/m.exec(p)?.[1])||0;}
- if(flag('home')){const {home}=readHome(flag('home'));out.home=home;out.lock=fs.existsSync(lockFile(home));out.hosts=hostsUsing(home).map(Number);out.logs=path.join(home,'logs');}
+ if(flag('home')){const {home,m}=readHome(flag('home'));out.home=home;
+  if(m.characterManager){
+   const file=path.join(home,'data','maintenance','watchdog-state.json');
+   if(fs.existsSync(file)){
+    const state=JSON.parse(fs.readFileSync(file,'utf8')),age=Date.now()-Date.parse(state.checkedAt);
+    const stale=!Number.isFinite(age)||age<0||age>5000||out.pid!==state.pid;
+    out.watchdog={status:state.status,stale,hostPid:state.host?.pid,ready:!stale&&state.host?.ready===true,idle:!stale&&state.host?.idle===true};
+   }
+  }
+  out.lock=fs.existsSync(lockFile(home));out.hosts=hostsUsing(home).map(Number);out.logs=path.join(home,'logs');}
  return out;
 }
 function unlock(){

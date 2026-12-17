@@ -11,3 +11,19 @@ test('broken presets do not retry or fall back',async()=>{const f=fixture();f.se
 test('unknown preset registration has a bounded deadline',async()=>{const f=fixture();f.services.agentPresets.resolve=async()=>{throw Object.assign(Error('still absent'),{code:'agent-preset/not-found'});};let started=0;await assert.rejects(()=>activate(f.c,{},async()=>{started++}),/still absent/);assert.equal(started,0);});
 
 test('disposal during resolve cannot start an upstream Gateway afterwards',async()=>{const f=fixture();let release,started=0;f.services.agentPresets.resolve=()=>new Promise(r=>release=r);const task=activate(f.c,{},async()=>{started++});f.cleanup[0]();release({id:'qq-character'});await assert.rejects(task,/disposed/);assert.equal(started,0);});
+
+test('the managed Host only reports QQ readiness for the attached Gateway',async t=>{
+ const {EventEmitter}=await import('node:events');
+ const f=fixture(),bot=new EventEmitter(),signals=[],record=value=>signals.push(value);
+ process.on('qqtk:gateway-ready',record);
+ t.after(()=>process.off('qqtk:gateway-ready',record));
+ await activate(f.c,{appId:'app'},async(_ctx,_config,{qqGatewayLifecycle})=>{
+  qqGatewayLifecycle.attach({...runtime(),bot});
+ });
+ assert.deepEqual(signals,[]);
+ bot.emit('ready');bot.emit('disconnected');bot.emit('ready');
+ f.cleanup[0]();bot.emit('ready');
+ assert.deepEqual(signals,[true,false,true,false]);
+ assert.equal(bot.listenerCount('ready'),0);
+ assert.equal(bot.listenerCount('disconnected'),0);
+});
