@@ -7,9 +7,9 @@
 //   apply <root> | revert <root>            repoint data/character-current while the Host is stopped
 //   verify <root> <startedAtMs> <pid,pid> [target|previous]   0 when the Host serves the requested role
 //   finish <root> ok|fail|retry [reason] [true|false]   publish outcome; keep the journal on retry or write failure
-const fs=require('node:fs'),path=require('node:path');
+const fs=require('node:fs'),path=require('node:path'),{randomUUID}=require('node:crypto');
 const ID=/^[a-z0-9-]{1,48}$/,MAX_AGE_MS=15*60*1000,EXIT={none:3,rejected:4,already:5};
-const paths=(root)=>{const data=path.join(root,'data'),state=path.join(data,'maintenance');return {data,link:path.join(data,'character-current'),registry:path.join(data,'characters','registry.json'),request:path.join(state,'character-switch.json'),inprogress:path.join(state,'character-switch.inprogress.json'),result:path.join(state,'character-switch-result.json'),health:path.join(data,'character-current','runtime-health.json')};};
+const paths=(root)=>{const data=typeof root==='string'?path.join(root,'data'):root.data,state=path.join(data,'maintenance');return {data,link:path.join(data,'character-current'),registry:path.join(data,'characters','registry.json'),request:path.join(state,'character-switch.json'),inprogress:path.join(state,'character-switch.inprogress.json'),result:path.join(state,'character-switch-result.json'),health:path.join(data,'character-current','runtime-health.json')};};
 const readJson=(file)=>JSON.parse(fs.readFileSync(file,'utf8').replace(/^﻿/,''));
 function writeJsonAtomic(file,value){
  const temp=`${file}.${process.pid}.tmp`;
@@ -40,6 +40,12 @@ function trustedDir(root,id){
 function repoint(link,expectedDir,nextDir){
  const current=readLink(link);
  if(!current||!sameFile(current,fs.realpathSync(expectedDir)))throw Error(`Link does not point at the expected directory ${expectedDir}`);
+ if(process.platform!=='win32'){
+  const nextLink=link+'.'+randomUUID()+'.tmp';
+  fs.symlinkSync(nextDir,nextLink);
+  try{fs.renameSync(nextLink,link);}finally{fs.rmSync(nextLink,{force:true});}
+  return;
+ }
  fs.unlinkSync(link);
  try{fs.symlinkSync(nextDir,link,'junction');}catch(error){fs.symlinkSync(expectedDir,link,'junction');throw error;}
 }
@@ -101,6 +107,13 @@ function publishCompletion(root,{target,nonce,completion}){
  fs.rmSync(paths(root).inprogress,{force:true});
 }
 const commands={
+ current(root){
+  const {link}=paths(root),current=readLink(link);
+  if(!current)throw Error('character-current is missing');
+  const {characterId}=readJson(path.join(current,'binding.json'));
+  if(!sameFile(current,trustedDir(root,characterId)))throw Error('character-current does not point at its registered character');
+  return {code:0,out:{characterId}};
+ },
  recover(root){
   let request;try{request=loadSwitch(root);}catch(error){if(error.code==='ENOENT')return {code:EXIT.none};throw error;}
   if(request.completion){publishCompletion(root,request);return {code:EXIT.none};}
@@ -163,5 +176,9 @@ function main(argv){
  try{const {code,out}=command(path.resolve(root),...rest);if(out!==undefined)console.log(JSON.stringify(out));return code;}
  catch(error){console.log(JSON.stringify({error:error.message}));return 1;}
 }
-module.exports={trustedDir,repoint,checkHealth,parseRequest};
+function forCharacterRoot(data){
+ if(!path.isAbsolute(data))throw Error('Character root must be absolute');
+ return (name,...args)=>commands[name]({data},...args);
+}
+module.exports={trustedDir,repoint,checkHealth,parseRequest,forCharacterRoot};
 if(require.main===module)process.exitCode=main(process.argv.slice(2));

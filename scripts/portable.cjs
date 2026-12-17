@@ -26,21 +26,44 @@ function writeProfile({c,home,kind='qq',artifacts=[],rows,profileName=c.profileN
 }
 function prepare(file,home){const c=config(file);runtime(c);freshHome(home);const artifacts=pack(home+'/packages'),{rows,im}=baseRows(c,home),insert=[{id:'agent-io',name:'dsh-agent-io',config:{}},{id:'conversation-manager',name:'dsh-conversation-manager',config:{stateFile:home+'/qqbot/conversations.json'}},{...im,name:'@tencent-connect/dsh-qqbot'}];
  if(c.remoteOps?.enabled)insert.push({id:'qq-remote-ops',name:'dsh-remote-ops-local',config:{stateDirectory:home+'/remote-ops',ownerId:c.qq.ownerId}});rows.push({insert});return writeProfile({c,home,artifacts,rows});}
-function install(home,{offline=false}={}){const m=load(home+'/portable-profile.json'),dir=path.join(home,'profiles',m.profileName);run(['install','--ignore-scripts','--store-dir',home+'/cache/pnpm-store',...(offline?['--offline']:[])],dir);run(['install','--ignore-scripts','--frozen-lockfile','--store-dir',home+'/cache/pnpm-store','--offline'],dir);return verify(home);}
+function install(home,options){return withLock(home,()=>installLocked(home,options));}
+function installLocked(home,{offline=false}={}){const m=load(home+'/portable-profile.json'),dir=path.join(home,'profiles',m.profileName);run(['install','--ignore-scripts','--store-dir',home+'/cache/pnpm-store',...(offline?['--offline']:[])],dir);run(['install','--ignore-scripts','--frozen-lockfile','--store-dir',home+'/cache/pnpm-store','--offline'],dir);return verify(home);}
 function verify(home){const m=load(home+'/portable-profile.json');assert.equal(m.schemaVersion,1);const dir=path.join(home,'profiles',m.profileName);for(const pin of m.pins){assert.equal(hash(path.join(home,pin.file)),pin.sha256);assert.equal(load(dir+'/node_modules/'+pin.name+'/package.json').version,pin.version);}for(const [name,version]of [['dsh-qqbot',versions['dsh-qqbot']],['qqbot-nodejs',versions['qqbot-nodejs']]]){assert.equal(load(dir+'/node_modules/@tencent-connect/'+name+'/package.json').version,version);const manifest=load(root+'/maintenance/'+(name==='dsh-qqbot'?'qqbot-upstream-0.5.2':'sdk-upstream-1.0.5')+'/manifest.json');for(const f of [...Object.keys(manifest.files),...(manifest.added||[])])assert.equal(hash(dir+'/node_modules/@tencent-connect/'+name+'/'+f),hash(root+'/maintenance/'+(name==='dsh-qqbot'?'qqbot-src':'sdk-src')+'/'+f));}return {ok:true,kind:m.kind,profileName:m.profileName,packages:m.pins.length,patchesVerified:true};}
 function alive(pid){try{process.kill(pid,0);return true;}catch(e){if(e.code==='ESRCH')return false;throw e;}}
-function withLock(home,fn){load(home+'/portable-profile.json');const file=home+'/portable-operation.lock',fd=fs.openSync(file,'wx',0o600);try{return fn();}finally{fs.closeSync(fd);fs.unlinkSync(file);}}
+function operation(home){
+ const m=load(home+'/portable-profile.json');
+ const lease=process.platform==='darwin'?require('../maintenance/macos-lock.cjs').acquireHomeLock(home):undefined;
+ const file=home+'/portable-operation.lock';
+ try{
+  const fd=fs.openSync(file,'wx',0o600);
+  return {m,lease,close(){try{fs.closeSync(fd);fs.unlinkSync(file);}finally{if(lease!==undefined)fs.closeSync(lease);}}};
+ }catch(error){if(lease!==undefined)fs.closeSync(lease);throw error;}
+}
+function withLock(home,fn){const op=operation(home);try{return fn();}finally{op.close();}}
+function checkStart(home,m){
+ verify(home);
+ if(fs.existsSync(home+'/.env'))process.loadEnvFile(home+'/.env');
+ if(m.qqEnabled)for(const key of m.credentialEnv)assert(process.env[key],'Required local credential variable is missing');
+}
 // The Host runs as a child of this process. A stop request (Ctrl+C, or a service
 // manager's SIGTERM/SIGHUP) is passed to the Host and the operation lock is
 // released only after the Host has exited, so a stopped service can start again.
-async function start(home,{noOpen=true}={}){load(home+'/portable-profile.json');const file=home+'/portable-operation.lock',fd=fs.openSync(file,'wx',0o600);const signals=['SIGINT','SIGTERM','SIGHUP'],handlers=[];
- try{const m=load(home+'/portable-profile.json');verify(home);if(fs.existsSync(home+'/.env'))process.loadEnvFile(home+'/.env');if(m.qqEnabled)for(const key of m.credentialEnv)assert(process.env[key],'Required local credential variable is missing');const cli=m.runtime.resources+'/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js';
-  const child=cp.spawn(m.runtime.exe,['--expose-internals',cli,'--profile',m.profileName,'--port','0',...(noOpen?['--no-open']:[])],{cwd:home,env:{...process.env,DSH_HOME:home,ELECTRON_RUN_AS_NODE:'1'},windowsHide:true,stdio:'inherit'});
+async function start(home,{noOpen=true}={}){
+ const profile=load(home+'/portable-profile.json');
+ if(profile.characterManager===true){
+  assert(process.platform==='darwin','Managed portable profiles require macOS');
+  const {supervise}=await import('../maintenance/macos-supervisor.mjs');
+  await supervise(home,profile,()=>checkStart(home,profile),{noOpen});
+  return {stopped:true};
+ }
+ const op=operation(home),signals=['SIGINT','SIGTERM','SIGHUP'],handlers=[];
+ try{const m=op.m;checkStart(home,m);const cli=m.runtime.resources+'/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js';
+  const child=cp.spawn(m.runtime.exe,['--expose-internals',cli,'--profile',m.profileName,'--port','0',...(noOpen?['--no-open']:[])],{cwd:home,env:{...process.env,DSH_HOME:home,ELECTRON_RUN_AS_NODE:'1'},windowsHide:true,stdio:op.lease===undefined?'inherit':['inherit','inherit','inherit',op.lease]});
   let stopRequested=false;for(const signal of signals){const handler=()=>{stopRequested=true;try{child.kill(signal==='SIGHUP'?'SIGTERM':signal);}catch{}};handlers.push([signal,handler]);process.on(signal,handler);}
   const {code,signal}=await new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',(code,signal)=>resolve({code,signal}));});
   assert(code===0||stopRequested||signal==='SIGINT','Native Host exited unsuccessfully');return {stopped:true,exitCode:code,...(signal?{signal}:{}),...(stopRequested?{stopRequested:true}:{})};}
- finally{for(const [signal,handler] of handlers)process.off(signal,handler);fs.closeSync(fd);fs.unlinkSync(file);}}
-function offline(home){const m=load(home+'/portable-profile.json');if(fs.existsSync(home+'/portable-runtime.json'))assert(!alive(load(home+'/portable-runtime.json').pid),'Stop this managed Host before data operations');return m;}
+ finally{for(const [signal,handler] of handlers)process.off(signal,handler);op.close();}}
+function offline(home){const m=load(home+'/portable-profile.json');assert(!m.characterManager,'Managed Home requires a separate migration of the character registry and links');if(fs.existsSync(home+'/portable-runtime.json'))assert(!alive(load(home+'/portable-runtime.json').pid),'Stop this managed Host before data operations');return m;}
 function dataName(m){const name=m.dataDirectory||'character';assert(typeof name==='string'&&name&&!path.isAbsolute(name)&&!name.split(/[\\/]/).some(p=>!p||p==='..'||p==='.'||p.includes(':')),'Unsafe data directory');assert(!['profiles','packages','cache','workspace','sessions','storages','qqbot','remote-ops'].includes(name.split(/[\\/]/)[0]),'Data directory overlaps native state');return name;}
 function dataFiles(home,m){const selected=['sessions','storages','qqbot','remote-ops',dataName(m)];const files=[];const walk=(dir,rel)=>{if(!fs.existsSync(dir))return;assert(!fs.lstatSync(dir).isSymbolicLink(),'Symlink data root refused');for(const e of fs.readdirSync(dir,{withFileTypes:true})){assert(!e.isSymbolicLink(),'Symlink in backup data requires manual review');const f=path.join(dir,e.name),r=rel+'/'+e.name;if(e.isDirectory())walk(f,r);else if(e.isFile())files.push(r);}};for(const name of selected)walk(path.join(home,name),name);for(const f of ['.env','.credentials.yaml'])if(fs.existsSync(home+'/'+f)){assert(!fs.lstatSync(home+'/'+f).isSymbolicLink(),'Credential symlink refused');files.push(f);}return files;}
 function backup(home,out){return withLock(home,()=>{const m=offline(home);assert(!fs.existsSync(out),'Backup destination must be new');assert(!path.resolve(out).startsWith(path.resolve(home)+path.sep),'Backup cannot be inside the running data home');fs.mkdirSync(out,{recursive:true});const files=[];for(const rel of dataFiles(home,m)){const src=path.join(home,rel),dest=path.join(out,rel),before=hash(src);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.copyFileSync(src,dest);assert.equal(hash(src),before);assert.equal(hash(dest),before);files.push({path:rel,sha256:before});}fs.writeFileSync(out+'/manifest.json',JSON.stringify({schemaVersion:1,privateData:true,kind:m.kind,qqBinding:m.qqBinding,dataDirectory:dataName(m),files},null,2),{mode:0o600});return {backup:true,files:files.length,privateData:true};});}
