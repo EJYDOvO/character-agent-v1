@@ -24,3 +24,19 @@ test('a failure with no output still names the step and exit status', () => {
   assert.equal(buildStepReport('pack', {status: null, stderr: null, error: Error('spawn ENOENT')}).failure,
     'Private Character pack failed; no running Profile was modified: spawn ENOENT');
 });
+
+test('only explicitly managed profiles opt into role switching',()=>{
+ const {managerLayout}=require('../scripts/portable.cjs');
+ assert.equal(managerLayout({},'/tmp/home'),null);
+ assert.equal(managerLayout({characterManager:{enabled:false}},'/tmp/home'),null);
+ assert.throws(()=>managerLayout({characterManager:true},'/tmp/home'),/boolean/);
+ const c={characterManager:{enabled:true},characterId:'a',userName:'test',rules:{system:'system',reminder:'reminder'}};
+ if(process.platform!=='darwin')return assert.throws(()=>managerLayout(c,'home'),/macOS/);
+ const layout=managerLayout(c,'/tmp/home');
+ assert.equal(layout.initial,'/tmp/home/data/character-a');
+ assert.equal(layout.current,'/tmp/home/data/character-current');
+ assert.equal(layout.account,'/tmp/home/data/account');
+ for(const change of [{characterId:'current'},{characterId:'../outside'},{dataDirectory:'../other'},{rules:{}}]){
+  assert.throws(()=>managerLayout({...c,...change},'/tmp/home'));
+ }
+});

@@ -47,9 +47,19 @@ node scripts/macos-service.cjs stop|start|restart|uninstall
 node scripts/macos-service.cjs unlock --home <HOME>
 ```
 
-代理在 `~/Library/LaunchAgents/<label>.plist`（默认 `local.dsh-character`），登录即启动，用 Home 记录的官方宿主可执行文件（`ELECTRON_RUN_AS_NODE`）运行 QQTK `portable start`，运行期间 `caffeinate -ims` 防止空闲与接电源时的系统休眠。宿主非零退出时 launchd 30 秒节流后重启；`stop` 或注销时 SIGTERM 经 `portable start` 转给宿主，宿主退出后才释放 `portable-operation.lock`，下次可正常启动。若服务进程本身被强杀，锁会留下，服务以成功状态退出而不循环重启，直到 `unlock` 确认没有宿主仍以该 Home 为工作目录后删锁。日志在 `<HOME>/logs/service.{out,err}.log`。语义检索运行时与模型用 `packages/memory-semantic/provision.mjs` 准备，配置 `semanticRecall.runtimeDir`/`modelDir` 相对配置文件解析；走 HTTP 代理时下载需 `NODE_USE_ENV_PROXY=1`。
+普通单角色实例的代理在 `~/Library/LaunchAgents/<label>.plist`（默认 `local.dsh-character`），登录即启动，用 Home 记录的官方宿主可执行文件（`ELECTRON_RUN_AS_NODE`）运行 QQTK `portable start`，运行期间 `caffeinate -ims` 防止空闲与接电源时的系统休眠。宿主非零退出时 launchd 30 秒节流后重启；`stop` 或注销时 SIGTERM 经 `portable start` 转给宿主，宿主退出后才释放 `portable-operation.lock`，下次可正常启动。若服务进程本身被强杀，锁会留下，服务以成功状态退出而不循环重启，直到 `unlock` 确认没有宿主仍以该 Home 为工作目录后删锁。日志在 `<HOME>/logs/service.{out,err}.log`。语义检索运行时与模型用 `packages/memory-semantic/provision.mjs` 准备，配置 `semanticRecall.runtimeDir`/`modelDir` 相对配置文件解析；走 HTTP 代理时下载需 `NODE_USE_ENV_PROXY=1`。
 
 本机只验证了离线（QQ 关闭、模型地址不可达）Home 上的服务行为：启动、宿主被杀后重启、`stop` 释放锁且不重启、服务进程被强杀后拒绝启动与 `unlock`、卸载。真实 QQ 与模型上线、跨系统迁移 Windows 数据均未验证。Windows 的生产部署、watchdog 与开机自启脚本不变。
+
+### macOS 多角色实例
+
+配套使用含 `maintenance/macos-supervisor.mjs` 的 QQTK。仅在**新建的空 Home** 上启用，在 portable 私有配置中增加 `"characterManager": {"enabled": true}`，填写用户名 `userName`，并指定 `card`、`rules.system` 和 `rules.reminder` 的文件路径。`characterId` 用 1–48 位小写字母、数字或连字符，不能为 `current`。`dataDirectory` 省略或填 `data`。启用 roles 时，公开人格使用角色管理器内的已批准版本，不指定单独的 `roles.publicPersona`。
+
+沿用上面的 prepare、install、verify 和 macos-service 命令。启动链为 launchd → macos-service → QQTK portable start → 宿主，前台 start 也使用同一套监管逻辑。无需再安装第二个登录项。服务与宿主共享 Home 文件锁。监管器在宿主空闲后切换角色，核对新进程、角色和人格，QQ 开启时还要等网关就绪。若切换中断，重启时先恢复上一个角色。自动拉起默认每小时最多三次。用 `status --home <HOME>` 查看 watchdog 和宿主状态。入口文件 `data/maintenance/macos-login-url` 含临时登录凭据，不要分享或复制到日志。
+
+旧 Home 继续按原配置启动，不会自动转换。多角色实例用 `data/character-current` 链接指向角色目录，普通 portable backup/restore 不支持迁移此布局。不要用旧版 QQTK 启动或还原多角色实例。
+
+设置好上文的宿主和 QQTK 路径后，单独运行 `node scripts/run-macos-switch.mjs` 验证角色隔离、切回后的会话续接和强制中断恢复。它与五项门禁共用测试目录索引，须顺序运行。Windows 可手动触发 Native Host gates，设 `hosted=true` 并指定配套 `qqtk_ref`，在临时运行器上校验安装包和签名后解压测试。两端均使用隔离数据和模拟消息、模型。
 
 ## Alpha.2 会话数据与回滚
 

@@ -31,8 +31,15 @@ if(!preset||preset.broken||preset.id!==id)throw Error('Character preset unavaila
   };
   manager.composePreset=guarded;
   let release;try{release=identity.attach(runtime);}catch(error){manager.composePreset=compose;throw error;}
+  // Process-local signal for the macOS supervisor. Never enable Remote Ops
+  // just to establish that the Gateway for this Host has become ready.
+  const report=ready=>process.emit('qqtk:gateway-ready',ready);
+  const ready=()=>report(true),offline=()=>report(false);
+  const bot=process.listenerCount('qqtk:gateway-ready')?runtime.bot:null;
+  bot?.on?.('ready',ready);
+  bot?.on?.('disconnected',offline);
   let released=false;
-  detach=()=>{if(released)return;released=true;release();if(manager.composePreset===guarded)manager.composePreset=compose;};
+  detach=()=>{if(released)return;released=true;bot?.off?.('ready',ready);bot?.off?.('disconnected',offline);if(bot)offline();release();if(manager.composePreset===guarded)manager.composePreset=compose;};
   return Object.freeze({close:detach,notifyEvent:({eventId,kind,text})=>{
    if(closed||released)throw Error('Character Gateway detached');
    return identity.notifySystem({eventId,kind,text});
