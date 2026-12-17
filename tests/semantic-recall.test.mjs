@@ -315,18 +315,21 @@ test('worker process lifecycle: crash, hang, failed start and recovery are conta
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
-test('indexing yields to foreground work, with a bound',async()=>{
+test('indexing yields to foreground work, with a bound',async t=>{
+ // SQLite I/O on a busy Windows runner can itself take longer than the
+ // deferral window. Only advance the scheduling clock, not worker timers.
+ t.mock.timers.enable({apis:['Date'],now:Date.now()});
  let running=true;const provider=fakeProvider(),w=world({provider});try{
   w.runtime.close();const runtime=attach(w.store,{mode:'active',indexFile:w.indexFile,model:MODEL,indexIntervalMs:3600000,maxIndexDeferMs:150,quietAfterQueryMs:0},{provider,busy:()=>running});w.runtime=runtime;
   w.add(w.a,'用户周末通常去郊外徒步。');
-  assert.deepEqual(await runtime.cycle(),{deferred:true});assert.equal(runtime.index.size,0);
-  await new Promise(r=>setTimeout(r,180));assert.equal((await runtime.cycle()).embedded,1,'a Host that is never idle still gets indexed after the bound');
+  t.mock.timers.tick(149);assert.deepEqual(await runtime.cycle(),{deferred:true});assert.equal(runtime.index.size,0);
+  t.mock.timers.tick(1);assert.equal((await runtime.cycle()).embedded,1,'a Host that is never idle still gets indexed after the bound');
   w.add(w.a,'用户早上习惯喝一杯美式咖啡。');assert.deepEqual(await runtime.cycle(),{deferred:true});running=false;assert.equal((await runtime.cycle()).embedded,1);
   assert.equal(w.store.layersStatus(w.a).semantic.indexer.deferred,2);
   // A query that just arrived also holds indexing back for a moment (the model cannot be interrupted).
   runtime.close();const quiet=attach(w.store,{mode:'active',indexFile:w.indexFile,model:MODEL,indexIntervalMs:3600000,quietAfterQueryMs:120},{provider});w.runtime=quiet;
-  w.add(w.a,'用户不会游泳。');await quiet.ranker.prepare('刚到的一条消息');assert.deepEqual(await quiet.cycle(),{deferred:true});
-  await new Promise(r=>setTimeout(r,150));assert.equal((await quiet.cycle()).embedded,1);
+  w.add(w.a,'用户不会游泳。');await quiet.ranker.prepare('刚到的一条消息');t.mock.timers.tick(119);assert.deepEqual(await quiet.cycle(),{deferred:true});
+  t.mock.timers.tick(1);assert.equal((await quiet.cycle()).embedded,1);
  }finally{w.close();}
 });
 
