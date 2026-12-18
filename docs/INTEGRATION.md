@@ -1,6 +1,6 @@
 # 安装、迁移与恢复
 
-完整的双仓库新安装、私有配置、离线数据备份与回滚步骤统一在 [QQTK 安装与恢复](https://github.com/EJYDOvO/harness-qq-toolkit-public/blob/main/docs/RESTORE.md)。在本分支配套验证时必须使用两边同名清理分支，不能混入旧 main 脚本。
+完整的双仓库新安装、私有配置、离线数据备份与回滚步骤统一在 [QQTK 安装与恢复](https://github.com/EJYDOvO/harness-qq-toolkit-public/blob/main/docs/RESTORE.md)。配套提交见 [双仓进度与路线图](STATUS.md)。
 
 Character 入口：
 
@@ -49,7 +49,7 @@ node scripts/macos-service.cjs unlock --home <HOME>
 
 普通单角色实例的代理在 `~/Library/LaunchAgents/<label>.plist`（默认 `local.dsh-character`），登录即启动，用 Home 记录的官方宿主可执行文件（`ELECTRON_RUN_AS_NODE`）运行 QQTK `portable start`，运行期间 `caffeinate -ims` 防止空闲与接电源时的系统休眠。宿主非零退出时 launchd 30 秒节流后重启；`stop` 或注销时 SIGTERM 经 `portable start` 转给宿主，宿主退出后才释放 `portable-operation.lock`，下次可正常启动。若服务进程本身被强杀，锁会留下，服务以成功状态退出而不循环重启，直到 `unlock` 确认没有宿主仍以该 Home 为工作目录后删锁。日志在 `<HOME>/logs/service.{out,err}.log`。语义检索运行时与模型用 `packages/memory-semantic/provision.mjs` 准备，配置 `semanticRecall.runtimeDir`/`modelDir` 相对配置文件解析；走 HTTP 代理时下载需 `NODE_USE_ENV_PROXY=1`。
 
-本机只验证了离线（QQ 关闭、模型地址不可达）Home 上的服务行为：启动、宿主被杀后重启、`stop` 释放锁且不重启、服务进程被强杀后拒绝启动与 `unlock`、卸载。真实 QQ 与模型上线、跨系统迁移 Windows 数据均未验证。Windows 的生产部署、watchdog 与开机自启脚本不变。
+普通单角色服务曾在离线（QQ 关闭、模型地址不可达）Home 上验证以下行为。启动、宿主被杀后重启、`stop` 释放锁且不重启、服务进程被强杀后拒绝启动与 `unlock`、卸载。真实 QQ 与模型上线、跨系统迁移 Windows 数据均未验证。Windows 的生产部署、watchdog 与开机自启脚本不变。
 
 ### macOS 多角色实例
 
@@ -63,7 +63,7 @@ node scripts/macos-service.cjs unlock --home <HOME>
 
 ## Alpha.2 会话数据与回滚
 
-此候选沿用默认 JSONL 和现有 D1 数据路径。验证升级时使用独立 Home，保留切换前的数据快照。旧 Host 会拒绝读取含有 Alpha.2 新增的 `workspace-root/change` 事件的会话，因此宿主版本回退前须按候选数据做可读性验证。恢复切换前快照会回到快照时点。详见 [上游持久化变更](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.2/docs/persistence-changes/2026-11-13-workspace-root-change.zh.md)。
+Alpha.2 沿用默认 JSONL 和现有 D1 数据路径。验证升级时使用独立 Home，保留切换前的数据快照。旧 Host 会拒绝读取含有 Alpha.2 新增的 `workspace-root/change` 事件的会话，因此宿主版本回退前须按候选数据做可读性验证。恢复切换前快照会回到快照时点。详见 [上游持久化变更](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.2/docs/persistence-changes/2026-11-13-workspace-root-change.zh.md)。
 
 ## 从 DSH 0.2.1 升级到 0.2.2-rc.1（历史）
 

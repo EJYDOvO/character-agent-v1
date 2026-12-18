@@ -130,4 +130,4 @@ QQ Personal 协议、跨平台管理员声明/账号关联/额外权限及非聊
 
 ## 7. 历史索引
 
-旧 Library `DECISIONS_v0.7.8.md` 仅保留历史产品/安全选择，不作为当前维护副本；本仓库 [现有实现决策](../DECISIONS.md) 也需结合 STATUS 的最新版本阅读。本轮未撤销 Core/Extras、Memory 治理、单 Owner、原生权限与数据保护等不变量；仅按上表更新目标设计及取代关系。
+旧 Library `DECISIONS_v0.7.8.md` 仅保留历史产品/安全选择，不作为当前维护副本；本仓库 [现有实现决策](../ARCHITECTURE.md#当前实现决策) 也需结合 STATUS 的最新版本阅读。本轮未撤销 Core/Extras、Memory 治理、单 Owner、原生权限与数据保护等不变量；仅按上表更新目标设计及取代关系。
