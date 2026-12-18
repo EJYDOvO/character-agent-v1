@@ -2,13 +2,14 @@
 
 基于官方 Creator 构建的完整主 Agent，提供可信身份、分层长期记忆、QQ 组合适配及原生独立 Worker。QQ 接入与通用 I/O/Conversation Manager 位于独立的 [QQTK](https://github.com/EJYDOvO/harness-qq-toolkit-public) 仓库。两个仓库都不分发 DSH 本体、真实 Persona、凭据或用户数据。
 
-当前源码：Character **0.1.0-test.42**，Interaction **0.1.0-test.12**；目标宿主 **DSH 0.2.3-alpha.2 / Node 24.22.3**（使用原生 Schedule API）。源码、隔离验证与实例部署分别记录在 [STATUS](docs/STATUS.md)。
+当前源码：Character **0.1.0-test.42**，Interaction **0.1.0-test.12**；目标宿主 **DSH 0.2.3-alpha.2 / Node 24.22.3**（使用原生 Schedule API）。两仓进度与待验收范围见 [STATUS](docs/STATUS.md)，生产版本以实际实例为准。
 
 ## 内容
 
 | 目录 | 用途 |
 |---|---|
 | packages/character-definition | Character Card V3/V2/V1 角色卡读取、校验与 Persona 渲染；Creator 构建派生 |
+| packages/character-manager / memory-semantic | 可选多角色管理与 L2 语义召回 |
 | packages/character-identity | Owner、可信 Session、Memory 授权与通知 Outbox |
 | packages/character-memory-core / character-memory-tools | SQLite/FTS5/CAS、L1–L3、通用记忆工具 |
 | packages/character-qq-adapter | 复用唯一 QQ Gateway 的 Character 组合适配 |
@@ -28,7 +29,7 @@
 
 ## 使用与边界
 
-- [架构与可信契约](docs/ARCHITECTURE.md)、[决策](docs/DECISIONS.md)、[路线图](docs/IMPLEMENTATION_ROADMAP.md)、[v0.8 架构规划与 ADR-040–062](docs/architecture-planning/README.md)、[跨项目复用](docs/REUSE.md)。
+- [架构与可信契约](docs/ARCHITECTURE.md)、[开发入口](AGENTS.md)、[进度与路线图](docs/STATUS.md)、[v0.8 历史设计](docs/architecture-planning/README.md)、[跨项目复用](docs/REUSE.md)。
 - [记忆](docs/MEMORY-LAYERS.md)、[Inspector](docs/MEMORY-INSPECTOR.md)、[Interaction](docs/INTERACTION-POLICY.md)、[Worker](docs/WORKERS.md)、[Long Tasks](packages/long-tasks/README.md)。
 - [管理](docs/MANAGEMENT.md)、[来源与许可](docs/PROVENANCE.md)、[第三方声明](THIRD_PARTY_NOTICES.md)。
 

@@ -1,4 +1,6 @@
-# v0.8 架构规划工作稿
+# v0.8 架构规划归档
+
+> 2026-12-18 冻结。下文的“当前”和“尚未实现”均按原记录日期理解。后续维护见 [双仓进度与路线图](../STATUS.md)、[运行架构与模块接口](../ARCHITECTURE.md)。
 
 > 更新：2026-10-30。GitHub 是后续文档维护的唯一主入口；旧 ChatGPT Library v0.7.8 仅为历史快照，不再同步维护。
 
@@ -33,4 +35,4 @@ DSH 原生 Web/Desktop 聊天窗继续用原生 UI、Session、渲染和 Streami
 
 剩余讨论：结果结构在附件/引用/Interaction 确认点接入后的扩展、逐泡发送状态持久化与恢复、跨服务排序与背压、具体 Package/Plugin 命名。跨平台关联、管理员授权声明和 QQ Personal 协议选型留后续，不擅自定稿。
 
-现有运行实现文档继续保留在上级目录：[架构](../ARCHITECTURE.md)、[决策](../DECISIONS.md)、[路线图](../IMPLEMENTATION_ROADMAP.md)、[模块计划](../MODULE_IMPLEMENTATION_PLAN.md)。最新版本及验证证据以 [STATUS](../STATUS.md) 为准；历史授权不自动延伸为新开发/部署许可。
+历史授权不自动延伸为新开发或部署许可。
