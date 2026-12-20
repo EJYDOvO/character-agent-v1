@@ -10,7 +10,25 @@ Character 专用集成通过 QQ 插件自有 `apply(ctx, config, integration)` �
 
 命令回复与已进入 I/O 的 Session 获取错误改用短期输入回复授权；SDK 默认错误中间件不再直发异常。在 I/O 前失败时保留固定 Host 告警并传播原异常，没有未经授权的备用 Sender。Typing/ACK 仍为协议控制，审批权威仍属于原生 Approval。详细诊断是可选观察，见 [字段规范](DIAGNOSTICS.md)。
 
-QQTK 继续是独立插件与维护组件集合，不迁入 Character 仓库、不合并单体。Character 通过固定版本的 QQTK 接口和补丁使用它。
+现行 Alpha.2 通过固定版本的 QQTK 接口和补丁接入 Character。后续按[统一路线图](https://github.com/EJYDOvO/character-agent-v1/blob/main/docs/STATUS.md)整合为单仓多包，保持普通 Agent 独立安装和各模块独立发布。
+
+## 官方 IM 迁移检查
+
+目标为 DSH 0.3.0-rc.4 的[实验性 IM 组合包](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/im-bundle/README.zh.md)与独立增强插件。以下是迁移验收条件，尚未替换现行网关。先在隔离 Home 用普通 Agent 验证，再叠加 Character。新旧实现分开运行，同一账号仅一个网关。优先通过[官方扩展接口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/im/src/api.ts)接入。
+
+| 范围 | 复用与迁移 | 必须验证 |
+|---|---|---|
+| 连接与恢复 | 官方 Connector 负责机器人、凭据、平台连接、媒体与消息回执。解除 Character 对补丁生命周期的直接依赖，向 Supervisor 提供通道状态 | 授权规则先于连接生效。令牌有效、连接上线和角色就绪分别核对。断线与重启后只有一个实例接收 |
+| 准入与路由 | 增强插件在 `im/message` 认领输入，按账号、聊天、用户和角色隔离。自管范围关闭默认共享分派，协调官方优先命令与原有命令 | 同一输入只交接一次，命令不进入模型。未授权、已撤权和无效 Preset 均拒绝。切换中断恢复 A，A→B→A 续接原会话且记忆和提醒隔离 |
+| 会话与回复 | 对照 `ctx.im.sessions` 与 Conversation Manager，逐项迁移绑定、恢复、模型和 Preset 偏好。明确唯一当前路由写入者。通过渲染器保留分泡、插话、等待和取消 | 测试重置、旧会话迟到结果和重启重放。官方 `im_*` 工具需要托管会话，普通会话桥接须单测。禁止模型和渲染器重复回复 |
+| 远程操作与审批 | 保留 Remote Ops、问答和 HITL Bridge，使用 `im/button` 对接原生审批 | 校验指定答复人、当前会话、一次性动作与有效期。覆盖重复点击、超时、取消和无按钮平台。协议 ACK 或普通文本不能批准操作，必要时由原生界面处理 |
+| 附件与通知 | 在交给 `ctx.im.send` 前复核目标和允许路径。限制直接发文件及其他可绕过校验的发送工具。保留 Outbox 的来源授权，绑定稳定 `operationId` | 测试越界文件、撤权、被动窗口耗尽、主动发送限额、部分成功与未知结果。逐项区分上传、平台回执和手机收件。后台通知现为文本，定时发送文件另验授权 |
+
+不要仅依赖 `im/before-send` 鉴权。[RC.4 的监听器抛错时会沿用原内容](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/im/src/send.ts#L204-L222)，流式发送和操作重放也不经过该钩子。入站处理可能在重启后重新派发，任务创建和通知同样需要稳定操作标识。各项验收通过后才移除已替代补丁。
+
+博客、贴文、评论树和邮件用独立内容插件。浏览器与桌面操作按应用和账号另行授权，不将这两类业务塞入聊天的 `direct/group` 路由。
+
+## 现行 QQTK 接入细节
 
 ### Iteration 08 复审边界
 
