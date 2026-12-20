@@ -1,6 +1,17 @@
 # Worker V2：原生 Preset 权限
 
-Character 是唯一面向用户的 Root，保留完整 Creator 工具、Skills、原生委派和模型偏好。Worker 使用 DSH 原生 `subagent` / `spawn`（当前宿主见 [STATUS](STATUS.md)。0.2.2 在 spawn 时而非父 Agent 挂载时解析目标 Preset，缺失目标仍被拒绝且不创建子 Agent）、独立 Preset 和独立 Session；默认目标 `worker-general`，可信 `allowedAgentPresets` 白名单，`maxDepth:1`。Fork/workflow 是 Creator 的其他通道，不具有相同隔离语义。
+当前角色会话由 Character 作为唯一面向用户的 Root，基于 Creator 装配工具、Skills、原生委派和模型偏好。Worker 使用 DSH 原生 `subagent` / `spawn`、独立 Preset 和独立 Session。默认目标为 `worker-general`，配合可信 `allowedAgentPresets` 白名单和 `maxDepth:1`。Fork/workflow 是 Creator 的其他通道，不具有相同隔离语义。当前宿主见 [STATUS](STATUS.md)。自 0.2.2 起在 spawn 时解析目标 Preset，缺失目标时拒绝创建子 Agent。
+
+## 执行与选模目标
+
+以下是 RC.4 适配与复杂任务的目标，现有 Alpha.2 默认权限见下节。主角色可直接完成任务，也可委派分析和执行。原生 Agent 保留独立入口，Character 负责核验结果和对用户交付。
+
+- 通过原生 Preset 提供可编辑模板。General 做通用分析，Explore 按授权只读文件与代码，Librarian 检索资料，Oracle 分析指定材料，Metis 澄清风险，Planner 拟定计划，Momus 与可选 Review 评审。新增 Executor 在授权工作区执行命令、生成文件。分析结果和计划不授予执行权。
+- 每个 Worker 可配置默认模型、推理强度、是否允许主角色动态选模、工具、Skills、MCP、文件与网络范围、终端、继续委派、深度、并发和任务预算。优先使用原生能力，管理页标出实际生效值。无法执行的限制应明确拒绝相应操作。
+- 保留[原生子 Agent 模型切换](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/subagent/subagent/README.zh.md)。验证启动选模、运行中切换、冷恢复、父子通信、并发与取消。切换模型不得改变身份或工具权限，也不应改写其他 Worker 和用户的默认模型。
+- 委派时限制工具与数据范围。子 Agent 不接收主角色的一次性授权、私有记忆句柄或账号凭据。额外授权需求交回主角色走原生审批。桌面操作授权可能覆盖子 Agent，须单独验证其应用、账号和操作范围。
+
+升级时先核对 Creator 的插件结构与实际可用工具。现有 `worker-scope.mjs` 使用的 `ctx.tools.schemas()` 在 RC.4 已变更，按[工具注册表接口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/core/tools/README.zh.md)复核 `getAll`、`restrict`、`guard` 和 Native/PTC 两条调用路径。测试晚加载 MCP、工具撤销、未授权写入和跨账号发送。保留插件 ID 仅是构建检查，还需实际调用验证。
 
 ## 工具范围（test.23）
 
