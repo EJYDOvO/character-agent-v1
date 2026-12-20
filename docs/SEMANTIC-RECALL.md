@@ -1,6 +1,6 @@
 # D1：L2 语义记忆检索
 
-目标 Host：DSH 0.2.2-rc.1 / Node 24 / Windows。基线：`main` 合并 PR #25（角色卡 V3）之后的 `fcaac79`。选型依据见 [研究归档](research/retrieval-d/ARCHIVE.md)（PR #26）。本文描述源码行为与实测结果；某个实例是否已部署、是否已准备模型，以该实例的 `*_layers_status` 为准。
+当前宿主见 [STATUS](STATUS.md)。下列数据的原始测试 Host 为 DSH 0.2.2-rc.1 / Node 24 / Windows。基线：`main` 合并 PR #25（角色卡 V3）之后的 `fcaac79`。选型依据见 [研究归档](research/retrieval-d/ARCHIVE.md)（PR #26）。本文描述源码行为与实测结果；某个实例是否已部署、是否已准备模型，以该实例的 `*_layers_status` 为准。
 
 ## 概要
 
