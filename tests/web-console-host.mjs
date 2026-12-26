@@ -8,7 +8,7 @@ import {LlmAdapter} from '@deepseek-ai/dsh-llm';
 import {fixtureLoginUrl} from './fixture-owner-cookie.mjs';
 import {openChrome} from './chrome.mjs';
 
-export const inject = ['agents', 'agentIO', 'conversationManager', 'llm', 'schedule', 'webServer', 'characterConsole', 'longTasks', 'dshMemory'];
+export const inject = ['agents', 'agentIO', 'conversationManager', 'llm', 'schedule', 'webServer', 'characterConsole', 'longTasks', 'dshMemory', 'characterWork', 'sandboxPolicy'];
 const EVIL = '<img src=x onerror="window.pwned=1"><b>注入</b>';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -66,6 +66,12 @@ export function apply(ctx, config) {
       report.checks.push('Overview after a native sign-in: connection, character, task count and the reported usage of one turn');
 
       await chrome.click('任务'); text = await chrome.until('下次：'); assert(text.includes(EVIL)); assert(!text.includes('PROMPT_MARK')); await clean('tasks'); await step('tasks', 'tasks');
+      // A folder grant of the Owner Session is shown and withdrawn from the page.
+      const work = ctx.get('characterWork'); work.grants.add({purpose: EVIL, folders: [config.outside.granted], hours: 1}); work.sync(record.agent);
+      const open = () => ctx.sandboxPolicy.resolve({session: record.agent.session}).additionalWritableRoots ?? []; assert.deepEqual(open(), [config.outside.granted]);
+      await chrome.click('任务'); text = await chrome.until('到期'); assert(text.includes(config.outside.granted) && text.includes(EVIL)); await clean('grants'); await step('grants', 'grants-phone', {width: 390, height: 844});
+      await chrome.click('收回'); await chrome.until('确定收回'); assert.equal(open().length, 1); await step('grants', 'grants-confirm'); await chrome.click('确定收回'); await chrome.until('会先请你批准'); assert.deepEqual(open(), []); await clean('withdrawn');
+      report.checks.push('Folder grant: shown with its real path, withdrawn after a second click, gone from the native sandbox policy at once');
       await chrome.click('记忆'); text = await chrome.until('共 1 条'); assert(text.includes(EVIL));
       await chrome.click('查看来源'); await chrome.until(quote); await clean('memory'); await step('memory', 'memory'); await step('memory', 'memory-phone', {width: 390, height: 844});
       report.checks.push('Tasks and memory with sources; hostile titles and memories stay plain text, no instruction text');

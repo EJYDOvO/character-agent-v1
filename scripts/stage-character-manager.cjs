@@ -62,6 +62,7 @@ async function phase1(){
  Object.assign(row('memory-core').config,{database:current+'/memory.sqlite',sharedDatabase:account+'/shared-memory.sqlite'});
  Object.assign(row('character-identity').config,{bindingFile:current+'/binding.json',stateFile:current+'/coordination.sqlite',presetId:'character',legacyPresetIds:['qq-character'],memoryAgentId:'qq-character',roles:{enabled:true,presets:['character-contact','character-guest']}});
  const owner=row('preset-qq-character'),plugins=owner.config.plugins;
+ plugins.push({id:'character-work-tools',name:local('packages/character-work/tools.mjs')});
  plugins[plugins.findIndex(p=>p.id==='persona')]=personaRow('owner');
  plugins.find(p=>p.id==='communication-interaction').config.compiledFile=current+'/compiled.json';
  const {rolePresets,TOOL_SCOPE}=await import(local('packages/character-definition/role-presets.mjs'));
@@ -69,8 +70,11 @@ async function phase1(){
  for(const preset of presets)for(const plugin of preset.config.plugins)if(plugin.name===TOOL_SCOPE)plugin.name=pathToFileURL(toolkit+'/plugin-sources/dsh-identity-access/tool-scope.mjs').href;
  inserted.splice(inserted.indexOf(owner),1,...presets);
  inserted.splice(inserted.indexOf(row('character-identity'))+1,0,{id:'character-manager',name:local('packages/character-manager/index.mjs'),config:{root:data,maintenanceDirectory:data+'/maintenance',featuresFile:data+'/maintenance/features.json'}},
-  {id:'character-console',name:local('packages/character-console/index.mjs'),config:{directory:current,root:data,rolePresets:['character-contact','character-guest']}});
- const entry=probeOf(rows);entry.name=local('tests/character-manager-host.mjs');Object.assign(entry.config,{data,current,account,phase:1});
+  {id:'character-console',name:local('packages/character-console/index.mjs'),config:{directory:current,root:data,rolePresets:['character-contact','character-guest']}},
+  {id:'character-work',name:local('packages/character-work/index.mjs'),config:{directory:current,protect:[project]}});
+ // Folders the native sandbox refuses until the Owner grants them: outside this Home, its workspace and /tmp.
+ const outside=require('./test-home.cjs').newHome('work-outside'),granted=outside+'/granted',other=outside+'/other';fs.mkdirSync(granted);fs.mkdirSync(other);fs.symlinkSync(other,granted+'/way-out','junction');
+ const entry=probeOf(rows);entry.name=local('tests/character-manager-host.mjs');Object.assign(entry.config,{data,current,account,phase:1,outside:{granted,other}});
  fs.writeFileSync(account+'/identity-owner.json',JSON.stringify({provider:'qq-official:qq-official-gateway:mock-app',subject:'mock-owner'}));
  writeRows(dir,rows);
  if(fs.existsSync(probe.home+'/.env')||fs.existsSync(probe.home+'/.credentials.yaml'))throw Error('Character manager fixture must have no credentials');

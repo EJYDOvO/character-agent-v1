@@ -1,6 +1,6 @@
 // The Owner's management page. It keeps no data: every view is read again from
 // the Host. All content goes in as text nodes; markup is never built from it.
-const CONSOLE = '/character/api', MEMORY = '/memory-inspector/api', MANAGER = '/character-manager/api';
+const CONSOLE = '/character/api', MEMORY = '/memory-inspector/api', MANAGER = '/character-manager/api', WORK = '/character-work/api';
 const REFRESH_MS = 30000, PAGE = 20, USAGE_DAYS = 7;
 
 const UNAVAILABLE = {not_loaded: '未启用', failed: '读取失败', timeout: '读取超时'};
@@ -37,7 +37,7 @@ export function start({document, fetch, setInterval, clearInterval}) {
   const table = (heads, rows) => el('div', {class: 'scroll'}, el('table', {}, el('thead', {}, el('tr', {}, heads.map(h => el('th', {scope: 'col'}, h)))), el('tbody', {}, rows.map(cells => el('tr', {}, cells.map(c => el('td', {}, c)))))));
 
   // `view` changes with every navigation; an answer for an older one is dropped.
-  let current = 'overview', view = 0, timer, busy = new Set();
+  let current = 'overview', view = 0, timer, asking = false, busy = new Set(); // asking: an open question is not refreshed away
   const memory = {context: '', layer: 'l2', query: '', offset: 0};
   const notice = text => at('notice').replaceChildren(...(text ? [document.createTextNode(text)] : []));
 
@@ -94,7 +94,24 @@ export function start({document, fetch, setInterval, clearInterval}) {
     ];
   }
 
-  async function tasks() {
+  async function tasks() { return [await taskList(), await folders()]; }
+
+  // Folders the Owner lets the character write. Withdrawing is the only change made here.
+  async function folders() {
+    let list;
+    try { list = await call(WORK, 'list'); } catch (error) { if (error instanceof Disabled) return null; throw error; }
+    return [el('h2', {}, '可写文件夹'),
+      list.unreadable && el('p', {class: 'bad'}, '授权记录读不出来，现在没有任何文件夹可写。'),
+      !list.unreadable && !list.grants.length && el('p', {}, '没有。角色需要写工作目录以外的文件夹时，会先请你批准。'),
+      list.grants.map(grant => {
+        const box = el('div', {});
+        return el('article', {class: 'item'}, el('p', {class: 'text'}, grant.purpose), grant.folders.map(folder => el('p', {class: 'text'}, folder)),
+          el('div', {class: 'row'}, muted(`${time(grant.expiresAt)} 到期`), button('收回', () => askThen(box, '收回后角色不能再写这些文件夹。已经在运行的命令不受影响。', [['确定收回', 'revoke', {id: grant.id, revision: grant.revision}]], {path: WORK, view: 'tasks'}))), box);
+      }),
+      list.grants.length > 0 && el('p', {class: 'muted'}, '授权只管写入。角色有终端，读取文件不受这里限制。')];
+  }
+
+  async function taskList() {
     const {tasks: value} = await call(CONSOLE, 'status');
     if (value.state !== 'ok') return el('p', {}, value.reason === 'not_loaded' ? '长期任务没有启用。' : `任务${word(UNAVAILABLE, value.reason)}，稍后刷新重试。`);
     if (!value.items.length) return el('p', {}, '还没有长期任务。在聊天里让角色创建。');
@@ -130,14 +147,15 @@ export function start({document, fetch, setInterval, clearInterval}) {
   }
 
   // Two clicks for a change; the page then shows the state the Host reports.
-  function askThen(box, question, choices) {
+  function askThen(box, question, choices, {path = MEMORY, view = 'memory'} = {}) {
     let sent = false;
+    asking = true;
     box.replaceChildren(el('div', {class: 'confirm', role: 'group', 'aria-label': question}, el('p', {}, question), el('div', {class: 'row'},
       choices.map(([label, operation, args]) => button(label, () => {
         if (sent) return undefined;
         sent = true;
-        return guarded(async () => { try { await call(MEMORY, operation, {context: memory.context, ...args}); } catch (error) { sent = false; throw error; } await open('memory'); });
-      })), button('取消', () => box.replaceChildren()))));
+        return guarded(async () => { try { await call(path, operation, {...(path === MEMORY ? {context: memory.context} : {}), ...args}); } catch (error) { sent = false; throw error; } await open(view); });
+      })), button('取消', () => { asking = false; box.replaceChildren(); }))));
   }
   function sharedItems(items, writable) {
     if (!items.length) return el('p', {}, '还没有共享资料。在 QQ 里说“所有角色都记住：……”，或在“L2 长期”里选一条共享。');
@@ -203,7 +221,7 @@ export function start({document, fetch, setInterval, clearInterval}) {
     return work;
   }
   function open(name, {quiet = false} = {}) {
-    if (!quiet) { view++; current = name; }
+    if (!quiet) { view++; current = name; asking = false; }
     at('nav').replaceChildren(...Object.entries(VIEWS).map(([id, [label]]) => button(label, () => { main.replaceChildren(muted('正在读取…')); return open(id); }, {'aria-current': id === current ? 'page' : undefined})));
     return guarded(async stale => {
       const content = await VIEWS[current][1]();
@@ -214,6 +232,6 @@ export function start({document, fetch, setInterval, clearInterval}) {
   }
 
   at('refresh').addEventListener('click', () => open(current));
-  timer = setInterval(() => { if (!document.hidden && ['overview', 'tasks'].includes(current) && !busy.size) return open(current, {quiet: true}); return undefined; }, REFRESH_MS);
+  timer = setInterval(() => { if (!document.hidden && ['overview', 'tasks'].includes(current) && !busy.size && !asking) return open(current, {quiet: true}); return undefined; }, REFRESH_MS);
   return {ready: open('overview'), async idle() { while (busy.size) await Promise.all(busy); }};
 }
