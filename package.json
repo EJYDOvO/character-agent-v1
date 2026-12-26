@@ -8,7 +8,9 @@
     "test:audit": "node --test tests/audit/*.test.mjs",
     "setup": "npm ci && npm --prefix qqtk ci",
     "test:qqtk": "npm --prefix qqtk test && npm --prefix qqtk run test:audit && npm --prefix qqtk run test:patch",
-    "test:all": "npm test && npm run test:audit && npm run test:qqtk",
+    "test:joint": "node scripts/test-joint.cjs",
+    "test:qqtk-export": "node scripts/test-qqtk-export.cjs",
+    "test:all": "npm test && npm run test:audit && npm run test:qqtk && npm run test:joint",
     "eval:recall": "node --expose-gc tests/recall-evaluation.mjs",
     "portable": "node scripts/portable.cjs"
   },

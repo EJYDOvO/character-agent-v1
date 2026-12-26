@@ -49,7 +49,7 @@ function adoptInitial(layout,card,c){
  fs.writeFileSync(path.join(state,'features.json'),JSON.stringify({watchdog:{enabled:true,maxStartsPerHour:3}}),{flag:'wx',mode:0o600});
 }
 function prepare(file,home,qqtk){
- const q=toolkit(qqtk),c=q.config(file),rt=q.runtime(c);assert(!path.resolve(home).startsWith(root+path.sep)&&path.resolve(home)!==root,'Home must be outside Character source');if(c.characterManager?.enabled===true)assert(fs.existsSync(path.join(q.root,'maintenance/macos-supervisor.mjs')),'Update QQTK for managed profiles');
+ const q=toolkit(qqtk),c=q.config(file),rt=q.runtime(c);assert(!require('../qqtk/scripts/private-path.cjs').isInside(home,root),'Home must be outside Character source');if(c.characterManager?.enabled===true)assert(fs.existsSync(path.join(q.root,'maintenance/macos-supervisor.mjs')),'Update QQTK for managed profiles');
  q.freshHome(home);home=fs.realpathSync(home);const managed=managerLayout(c,home),rel=c.dataDirectory||'character',data=managed?.current||path.resolve(home,rel);assert(data.startsWith(path.resolve(home)+path.sep),'Character dataDirectory must be inside its separate DSH_HOME');
  const card=cardBuildConfig(c,path.dirname(file));assert(fs.existsSync(card.cardPath),'Character card is missing');
  // Optional roles: explicit public Persona file; extra admitted private accounts only with roles.

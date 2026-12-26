@@ -115,16 +115,18 @@ test('approval: one prompt with two Host-issued buttons through the I/O; only th
 });
 
 test('approval: /stop or another abort, timeout, Session release and Gateway close cancel it and clean up',async()=>{
- const f=setup({bridge:c=>c.openHITL({responder:r=>r.senderId,render:{approval:()=>'审批',question:x=>x.question},approvalTimeoutMs:40,questionTimeoutMs:40})});
+ const f=setup({bridge:c=>c.openHITL({responder:r=>r.senderId,render:{approval:()=>'审批',question:x=>x.question}})});
  const record=f.add('c2c','owner');
  const stop=new AbortController(),a=f.approve(record,{signal:stop.signal});await tick();
  stop.abort();assert.equal(await a,'cancelled');
  assert.deepEqual(f.click(f.sent[0],0),{status:'rejected',reason:'unknown-request'});
  assert.equal(await f.approve(record,{signal:AbortSignal.abort()}),'cancelled','already aborted: no prompt');
  assert.equal(f.sent.length,1);
- const timed=f.approve(record);await tick();
+ // Only this case may expire, so a busy machine cannot cancel the others early.
+ const g=setup({bridge:c=>c.openHITL({responder:r=>r.senderId,render:{approval:()=>'审批',question:x=>x.question},approvalTimeoutMs:40})});
+ const timed=g.approve(g.add('c2c','owner'));await tick();
  assert.equal(await timed,'cancelled','five minutes in production; never an approval');
- assert.deepEqual(f.click(f.sent[1],0),{status:'rejected',reason:'unknown-request'},'a late click is refused');
+ assert.deepEqual(g.click(g.sent[0],0),{status:'rejected',reason:'unknown-request'},'a late click is refused');
  const released=f.approve(record);await tick();f.hitl.cancel(record);assert.equal(await released,'cancelled');
  const open=f.approve(record),asked=f.ask(record,[q('a')]);await tick();
  f.conversation.close();
@@ -208,12 +210,14 @@ test('questions: timeout, abort, supersede and release reject with the native AS
  await assert.rejects(f.ask(record,[q('a')]),native);await tick();
  assert.deepEqual(f.sent.map(m=>m.text),['问题 a','⚠️ 提问已超时']);
  assert.deepEqual(f.text(record,'迟到'),{status:'pass'},'a late answer is ordinary input');
- const stop=new AbortController(),aborted=f.ask(record,[q('b')],stop.signal);await tick();stop.abort();await assert.rejects(aborted,native);
- const old=f.ask(record,[q('c')]);await tick();const current=f.ask(record,[q('d')]);
+ // The remaining cases never time out: a busy machine must not expire them.
+ const g=setup(),other=g.add('c2c','owner');
+ const stop=new AbortController(),aborted=g.ask(other,[q('b')],stop.signal);await tick();stop.abort();await assert.rejects(aborted,native);
+ const old=g.ask(other,[q('c')]);await tick();const current=g.ask(other,[q('d')]);
  await assert.rejects(old,native);
- assert.deepEqual(f.text(record,'答'),{status:'answered'});assert.equal((await current).answers[0].id,'d','the replacement is answered, not the superseded one');
- const released=f.ask(record,[q('e')]);await tick();f.hitl.cancel(record);await assert.rejects(released,native);
- await assert.rejects(f.ask(record,[q('f')],AbortSignal.abort()),native);
+ assert.deepEqual(g.text(other,'答'),{status:'answered'});assert.equal((await current).answers[0].id,'d','the replacement is answered, not the superseded one');
+ const released=g.ask(other,[q('e')]);await tick();g.hitl.cancel(other);await assert.rejects(released,native);
+ await assert.rejects(g.ask(other,[q('f')],AbortSignal.abort()),native);
 });
 
 test('question delivery: refused buttons fall back to text once; an unknown outcome is never resent',async()=>{

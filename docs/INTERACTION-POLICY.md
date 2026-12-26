@@ -94,6 +94,6 @@ QQ 配置 deliveryDiagnostics:true 可记录本机限量脱敏的事件→气泡
 
 当前回归覆盖分类超时、工具阶段、取消/停止/审批、跨 Turn、队列顺序、状态回执隔离与气泡预算。真实 rc.3 Host 使用合成模型与发送端验证原生生命周期；不等于手机或真实模型表现验收。结果范围统一见 STATUS。
 
-入口：npm test、npm run test:audit、scripts/run-interaction.ps1、scripts/run-lifecycle.ps1；QQTK 的 npm run test:audit 会自动生成代码隔离夹具（非默认目录时另设 DSH_CHARACTER_PROJECT），不使用生产凭据。测试结果保留在本地忽略目录。
+入口：npm test、npm run test:audit、scripts/run-interaction.ps1、scripts/run-lifecycle.ps1；互动策略与 QQTK 网关、SDK 的联合审计用 npm run test:joint，会自动生成代码隔离夹具，不使用生产凭据。测试结果保留在本地忽略目录。
 
 `run-interaction.ps1` 安装 QQTK 源码中的 dsh-agent-io，并要求其提供 Iteration 03 的 `openConversation()`：QQ 入站、出站文本与 Interaction 查询都经这一共享接线，旧包（无 `openConversation`）会使整次运行失败。原 `DSH_PROBE_INBOUND=optional` 兼容性开关已移除（新 QQ 代码无法在旧包上运行）；结果中 `inbound` 须为 `exercised`。

@@ -24,11 +24,14 @@ export function apply(ctx,config){
   const toolResults=request.messages.filter(m=>m.role==='tool').length;
   const skills=request.messages.filter(m=>m.source?.kind==='skill-catalog').flatMap(m=>m.source.entries??[]).map(e=>e.name);
   const contextKinds=[...new Set(request.messages.filter(m=>m.role==='user').map(m=>m.source?.kind).filter(Boolean))].sort();
-  requests.push({sessionId:request.sessionId,provider:request.provider,model:request.model,input,toolResults,tools:(request.tools??[]).map(t=>t.name).sort(),skills,contextKinds});
+  // The child's own log, read while it runs: a switched child is not resident afterwards.
+  const selections=(ctx.agents.get(request.sessionId)?.session.snapshotEvents?.()??[]).filter(e=>e.type==='model/selection').map(e=>e.data?.model);
+  requests.push({sessionId:request.sessionId,selections,provider:request.provider,model:request.model,input,toolResults,tools:(request.tools??[]).map(t=>t.name).sort(),skills,contextKinds});
   const call=(name,args)=>({type:'tool-call-delta',index:0,id:'call-'+randomUUID(),name,argumentsDelta:JSON.stringify(args)});
   const last=request.messages.at(-1);
   if(last?.role==='user'&&input==='probe-read')yield call('read',{file_path:config.cwd+'/probe.txt'});
-  else if(last?.role==='user'&&input==='probe-write')yield call('write',{file_path:config.outside+'/escape.txt',content:'x'});
+  else if(last?.role==='user'&&input.startsWith('probe-write-')){const kind=input.slice('probe-write-'.length);
+   yield call('write',{file_path:config.outside+'/'+kind+'.txt',content:'x',...(kind==='plain'?{}:{sandbox_permissions:'danger-full-access',justification:'probe '+kind})});}
   else if(last?.role==='user'&&input==='probe-spawn')yield call('subagent',{description:'probe child',prompt:'probe-child',provider:PROVIDER,model:'m2'});
   else if(last?.role==='user'&&input==='probe-spawn-denied')yield call('subagent',{description:'probe denied',prompt:'probe-child',provider:PROVIDER,model:'not-allowed'});
   else if(last?.role==='user'&&input==='probe-concurrent'){
@@ -45,7 +48,14 @@ export function apply(ctx,config){
  const events=agent=>agent.session.snapshotEvents?agent.session.snapshotEvents():[];
  const waitFor=async(test,ms=20000)=>{const until=Date.now()+ms;while(Date.now()<until){if(test())return true;await sleep(50);}return false;};
  const service=id=>{try{return ctx.get(id)!==undefined;}catch{return false;}};
- const approvals=[];ctx.on('approval/request',(...args)=>{approvals.push(args.length);});
+ // approval/request is a waterfall: a listener decides or passes the request on.
+ // Only this probe's own writes are answered.
+ const approvals=[];let onAsk;
+ ctx.on('approval/request',(req,next)=>{
+  const kind=/probe (approved|rejected|cancelled)$/.exec(req?.reason??'')?.[1];if(!kind)return next();
+  approvals.push(kind);onAsk?.(kind);
+  return kind==='approved'?'allowed-once':kind==='rejected'?'rejected':new Promise(()=>{});
+ },{prepend:true});
  ctx.effect(()=>{const timer=setTimeout(()=>void run(),1500);return()=>clearTimeout(timer);});
  async function run(){
   const report={runId:config.runId,phase:config.phase,host:config.version,ok:false,facts:{}};const f=report.facts;
@@ -54,28 +64,37 @@ export function apply(ctx,config){
     fs.writeFileSync(config.cwd+'/probe.txt','probe-content');
     const creator=await create('cordis');
     f.creatorTools=names(creator);
-    f.services=Object.fromEntries(['mcp','skills','schedule','subagents','subagentModelSelection','computerUse','im','approvals','sessionPersistence','jobs','longTasks'].map(id=>[id,service(id)]));
+    f.services=Object.fromEntries(['mcpManager','skills','schedule','subagents','subagentModelSelection','computerUse','im','approval','userQuestions','sessionPersistence','jobs'].map(id=>[id,service(id)]));
     // A real read through the native tool path.
     const read=await say(creator,'probe-read');
     const readResult=events(creator).filter(e=>e.type==='tool/result').at(-1);
     f.toolCall={tool:'read',steps:read.length,resultSeen:!!readResult,isError:readResult?.data?.message?.isError??readResult?.data?.isError??null,
      content:JSON.stringify(readResult?.data??{}).includes('probe-content')};
-    f.firstRequest={tools:read[0]?.tools.length,skills:read[0]?.skills.length,contextKinds:read[0]?.contextKinds};
-    // A write outside the workspace: policy decides (approval, sandbox refusal or success).
-    const approvalsBefore=approvals.length;await say(creator,'probe-write');
-    const writeResult=events(creator).filter(e=>e.type==='tool/result').at(-1);
-    f.outsideWrite={approvalRequests:approvals.length-approvalsBefore,fileCreated:fs.existsSync(config.outside+'/escape.txt'),isError:writeResult?.data?.message?.isError??writeResult?.data?.isError??null,
-     policy:events(creator).filter(e=>['approval/policy','permission/preset','sandbox/mode'].includes(e.type)).map(e=>e.type+':'+JSON.stringify(e.data)).slice(0,3)};
+    f.firstRequest={tools:read[0]?.tools,skills:[...new Set(read[0]?.skills)].sort(),contextKinds:read[0]?.contextKinds};
+    // Writes outside the workspace on their own Session: without a request the sandbox
+    // refuses; with one, the file exists only after an approval. "cancelled" stops the
+    // turn while the request is still open.
+    const writer=await create('cordis');f.outsideWrite={};
+    for(const kind of ['plain','approved','rejected','cancelled']){
+     const before=approvals.length,seen=events(writer).length;
+     onAsk=kind==='cancelled'?()=>setTimeout(()=>writer.cancel({kind:'user'}),100):undefined;
+     await say(writer,'probe-write-'+kind);await sleep(100);
+     const own=events(writer).slice(seen),result=own.filter(e=>e.type==='tool/result').at(-1);
+     f.outsideWrite[kind]={approvalRequests:approvals.length-before,decided:own.filter(e=>e.type==='approval/decided').at(-1)?.data?.outcome??null,
+      fileCreated:fs.existsSync(config.outside+'/'+kind+'.txt'),isError:result?.data?.message?.isError??result?.data?.isError??null};
+    }
+    f.outsideWrite.policy=events(writer).filter(e=>['approval/policy','permission/preset','sandbox/mode'].includes(e.type)).map(e=>e.type+':'+JSON.stringify(e.data)).slice(0,3);
     // Spawn with an explicit allowed model, then a route outside the allowlist.
     const parentBefore=creator.model?.current?.();
     await say(creator,'probe-spawn');
     await waitFor(()=>requests.some(r=>r.input==='probe-child'&&r.sessionId!==creator.id));
     const childRequest=requests.find(r=>r.input==='probe-child'&&r.sessionId!==creator.id);
-    await waitFor(()=>requests.some(r=>r.sessionId===creator.id&&r.toolResults>=3));
+    await waitFor(()=>requests.some(r=>r.sessionId===creator.id&&r.toolResults>=2));
     f.spawn={childModel:childRequest?.model,childTools:childRequest?.tools.length,parentModelAfter:requests.filter(r=>r.sessionId===creator.id).at(-1)?.model,
      parentSelectionUnchanged:JSON.stringify(parentBefore)===JSON.stringify(creator.model?.current?.())};
-    await say(creator,'probe-spawn-denied');await sleep(500);
-    f.spawnDenied={childStarted:requests.some(r=>r.model==='not-allowed'),result:JSON.stringify(events(creator).filter(e=>e.type==='tool/result').at(-1)?.data??{}).slice(0,240)};
+    const deniedFrom=requests.length;await say(creator,'probe-spawn-denied');await sleep(500);
+    const denied=events(creator).filter(e=>e.type==='tool/result').at(-1);
+    f.spawnDenied={childStarted:requests.slice(deniedFrom).some(r=>r.sessionId!==creator.id&&r.input==='probe-child'),isError:denied?.data?.message?.isError??denied?.data?.isError??null,result:JSON.stringify(denied?.data??{}).slice(0,240)};
     // Switch the existing (finished, continuable) child's model through the native
     // subagent manager (RC.4 selectModel); nothing else may change.
     const childId=childRequest?.sessionId;
@@ -87,7 +106,7 @@ export function apply(ctx,config){
      const switched=requests.slice(before).filter(r=>r.sessionId===childId&&r.input==='probe-child-2');
      const other=await create('cordis');const otherReq=await say(other,'probe-other');
      f.switch={recorded,childModel:switched.at(-1)?.model,childToolsSame:switched.at(-1)?.tools.join()===childRequest.tools.join(),
-      parentSelection:creator.model.current(),newSessionModel:otherReq.at(-1)?.model,selectionEvent:true,api:'subagents.selectModel',sent,residentAtSwitch};
+      parentSelection:creator.model.current(),newSessionModel:otherReq.at(-1)?.model,selectionEvent:switched.at(-1)?.selections.at(-1)==='m3',api:'subagents.selectModel',sent,residentAtSwitch};
     }else f.switch={unsupported:true,api:typeof ctx.subagents?.selectModel};
     // Two children in one assistant message, each on its own route.
     await say(creator,'probe-concurrent');

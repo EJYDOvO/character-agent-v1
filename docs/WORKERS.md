@@ -27,7 +27,7 @@
 RC.4 起（test.43）另有两点：
 
 - 注册到单个 Agent 自身作用域的工具不受 `restrict` 约束，桌面操作 `cua_run_code` 即以此方式加到每个 Agent。Worker Preset 因此用 `ctx.tools.setRoot()` 选择自己的工具根，只提供 Preset 自带工具和名单内全局工具。后台任务与 Contact/Guest Preset 用原生 `dsh-tool-registry-native` 的 `allow` 达到同样效果。Owner 角色和 Creator 保留桌面操作。
-- 全局工具根若为 PTC（只列出 `run_code`）或不可用，无法列出需屏蔽的工具，Worker Preset 拒绝装配。运行中变为不可读时保留上次的屏蔽名单。
+- 屏蔽名单取自宿主交给 Preset 根的注册源，不依赖全局根当前是 Native、PTC 还是不可用。运行中切换根或之后才注册的全局工具，同样不会列给 Worker，也不会执行。workers 门禁包含 PTC 切换与切回。
 
 已有 Worker 可由宿主通过原生 `ctx.subagents.selectModel` 切换模型，隔离验证中 Preset、工具和主角色模型不变，宿主重启后保留。该接口只检查模型能否解析，不应用 `allowedModels`，今后向主角色或 QQ 开放时须自行校验名单。
 

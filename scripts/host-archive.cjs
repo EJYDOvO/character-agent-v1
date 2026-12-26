@@ -7,8 +7,9 @@ const fs=process.versions.electron?require('original-fs'):require('node:fs');
 const runtimeRoot=process.env.DSH_CHARACTER_HOST_ROOT||require('./installation.cjs').install;
 if(!path.isAbsolute(runtimeRoot))throw Error('DSH_CHARACTER_HOST_ROOT must be absolute');
 // root: another reviewed Host (scripts/capability-baseline.cjs compares two).
-function openArchive(root=runtimeRoot){
- const archive=require('./host-runtime.cjs').hostLayout(root).asar,fd=fs.openSync(archive,'r');
+function openArchive(root){
+ const {hostLayout}=require('./host-runtime.cjs'),layout=root===undefined?hostLayout(runtimeRoot,{resourcesDir:process.env.DSH_RESOURCES_DIR}):hostLayout(root);
+ const archive=layout.asar,fd=fs.openSync(archive,'r');
  try{
   const prefix=Buffer.alloc(16);fs.readSync(fd,prefix,0,16,0);
   const bytes=Buffer.alloc(prefix.readUInt32LE(12));fs.readSync(fd,bytes,0,bytes.length,16);
