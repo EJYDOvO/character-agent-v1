@@ -8,7 +8,7 @@
 
 | 顺序 | 交付与验收条件 |
 |---|---|
-| P0 · 宿主基线 | 用隔离 Home 对照 Alpha.2 与 [RC.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4)。先测原生 Creator，再测 Character。逐项记录可用工具、权限、审批、MCP、Skills、模型切换、会话恢复与已知差异，重跑双平台五项门禁及 Mac 切换测试。升级与合仓分开提交和验收 |
+| P0 · 宿主基线 | 用隔离 Home 对照 Alpha.2 与 [RC.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4)。先测原生 Creator，再测 Character。逐项记录可用工具、权限、审批、MCP、Skills、模型切换、会话恢复与已知差异，重跑双平台五项门禁及 Mac 切换测试。升级与合仓分开提交和验收。**2026-12-26 候选进展（分支 `candidate/host-rc4`，未合并）：** Character 1a787c5 与 QQTK 0bbb2d0 在 macOS RC.4 隔离 Home 通过五项门禁、切换测试、[能力对照](INTEGRATION.md#宿主能力对照)及 communication（含普通 Agent）、interaction 门禁。待补：Windows 宿主固定值与五项门禁、外部 MCP 服务实际调用、semantic 与 schedule-migration 门禁、真实 QQ 手机验收 |
 | P0 · 官方 IM 原型 | 普通 Agent 先独立收发，再接入身份、路由、审批和 Character。对照旧网关验收附件、提醒、任务交付、重连、切换中断和 A→B→A。每个账号只开一个网关，未达标保留旧实现。[迁移检查](https://github.com/EJYDOvO/harness-qq-toolkit-public/blob/main/docs/GENERIC-INTEGRATION.md) |
 | P0 · 单仓多包 | 将 Character 与 QQTK 整合为一个项目，统一开发入口、版本清单、构建、CI 和跨模块 PR。保持各模块独立安装、测试和发布，提供完整组合。先验证现有组合和普通 Agent 独立安装，再移除已被覆盖的补丁与重复实现 |
 | P0 · 角色与任务 | 与基础适配并行完成下方 [首版场景](#首版场景) 和 [09 验收](#09-验收顺序)。主角色负责交付，保留原生入口，验证按权限委派、角色记忆隔离及社交 S1–S2 |
