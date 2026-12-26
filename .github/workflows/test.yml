@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: EJYDOvO/character-agent-v1
-          ref: 1942b4bace1dbe659d62fe790e97735f15342a3c # Character main after #19/#20; audit SDK compatibility against current code
+          ref: 1a787c5d0c1a9985643144036c6341a93ddfc785 # Character RC.4 adaptation; audit SDK compatibility against current code
           path: reference/character
       - run: npm run test:audit
         env:

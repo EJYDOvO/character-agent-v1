@@ -1,6 +1,6 @@
 # Identity & Access — Host 授权服务（Gate 2）
 
-独立、平台无关的 Host 插件 `0.1.0-test.3`，provide 服务 `identityAccess`。不依赖 QQ SDK、Character Memory、Persona 或任何平台命令实现；不注册模型工具、RPC 或路由。默认不装配，QQ 只有显式 `identityAccess.enabled: true` 时才使用它。
+独立、平台无关的 Host 插件 `0.1.0-test.4`，provide 服务 `identityAccess`。不依赖 QQ SDK、Character Memory、Persona 或任何平台命令实现；不注册模型工具、RPC 或路由。默认不装配，QQ 只有显式 `identityAccess.enabled: true` 时才使用它。
 
 ```
 Platform Adapter → Platform Admission（白名单）→ Unified Agent I/O → Identity & Access → Conversation Manager → 授权的原生 Preset
@@ -38,7 +38,7 @@ Platform Adapter → Platform Admission（白名单）→ Unified Agent I/O → 
 - Session 授权：`issue(verified,{sessionId,preset})` 颁发可撤销租约，`authorize(lease,{sessionId,operation})` 每次检查当前角色、有效期、封禁、Preset 与 Session。非 Owner 仅允许 `chat/reply/hitl`。角色变更只撤销该 Principal 的租约；过期在检查时生效。
 - `conversation({platform,adapter,accountId})`：Agent I/O 的访问契约（`admit/bind/adopt/authorize/command/outbound/onRevoke/commands`）。v1 只接受私聊且发送者即会话对象；群聊会使多个 Principal 共用一个 Session，直接拒绝。`adopt` 只按本机 Owner 配置把无新输入恢复的 Owner Session 重新绑定，其他角色必须有新的已准入输入。
 - `/role`（`roleCommandSpec`）：经 Agent I/O 命令路由注册，路由的访问闸门提供 `call.access`；返回值即回复文本。`list`、`show <principal>`、`grant contact <principal> [30m|12h|7d]`（最长 366 天）、`revoke|block|unblock <principal>`。目标必须是已验证并记录过的 Principal。
-- 全局工具守卫：角色管理的 Session 只有当前 Owner 授权才能执行工具；contact/guest Preset 无论租约状态一律拒绝。原生准备阶段的 `tools.guard` 与派发阶段的 `tools/execute` 都校验，已准备的调用不会因队列中的撤销而沿用旧结果。`tool-scope.mjs` 是 contact/guest Preset 内的原生工具范围（`tools.restrict` + `tools.guard`），覆盖继承和后注册的全局工具。
+- 全局工具守卫：角色管理的 Session 只有当前 Owner 授权才能执行工具；contact/guest Preset 无论租约状态一律拒绝。原生准备阶段的 `tools.guard` 与派发阶段的 `tools/execute` 都校验，已准备的调用不会因队列中的撤销而沿用旧结果。`tool-scope.mjs` 是 contact/guest Preset 内的原生工具范围（`tools.restrict` + `tools.guard`），覆盖继承和后注册的全局工具。RC.4 中注册到单个 Agent 的工具（如桌面操作 `cua_run_code`）不受 `restrict` 约束，因此 test.4 起该 Preset 另选只含名单的原生工具根，需要 DSH 0.3.0-rc.4 或更新。
 
 ## test.3 授权回归
 

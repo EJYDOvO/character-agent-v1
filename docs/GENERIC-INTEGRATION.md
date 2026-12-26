@@ -10,11 +10,11 @@ Character 专用集成通过 QQ 插件自有 `apply(ctx, config, integration)` �
 
 命令回复与已进入 I/O 的 Session 获取错误改用短期输入回复授权；SDK 默认错误中间件不再直发异常。在 I/O 前失败时保留固定 Host 告警并传播原异常，没有未经授权的备用 Sender。Typing/ACK 仍为协议控制，审批权威仍属于原生 Approval。详细诊断是可选观察，见 [字段规范](DIAGNOSTICS.md)。
 
-现行 Alpha.2 通过固定版本的 QQTK 接口和补丁接入 Character。后续按[统一路线图](https://github.com/EJYDOvO/character-agent-v1/blob/main/docs/STATUS.md)整合为单仓多包，保持普通 Agent 独立安装和各模块独立发布。
+现行版本通过固定版本的 QQTK 接口和补丁接入 Character。后续按[统一路线图](https://github.com/EJYDOvO/character-agent-v1/blob/main/docs/STATUS.md)整合为单仓多包，保持普通 Agent 独立安装和各模块独立发布。
 
 ## 官方 IM 迁移检查
 
-目标为 DSH 0.3.0-rc.4 的[实验性 IM 组合包](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/im-bundle/README.zh.md)与独立增强插件。以下是迁移验收条件，尚未替换现行网关。先在隔离 Home 用普通 Agent 验证，再叠加 Character。新旧实现分开运行，同一账号仅一个网关。优先通过[官方扩展接口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/im/src/api.ts)接入。
+目标为 DSH 0.3.0-rc.4 的[实验性 IM 组合包](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/im-bundle/README.zh.md)与独立增强插件。组合包 `@deepseek-ai/dsh-im-bundle` 不随桌面安装包提供，0.3.0-rc.4 已发布在公共 npm，须按精确版本安装。它要求的宿主包在 RC.4 桌面版中均存在且版本相符，仅核对了包清单，未安装运行。它把 `im_*` 工具注册为全局工具，Contact/Guest 与 Worker 的名单须保持不含它们。以下是迁移验收条件，尚未替换现行网关。先在隔离 Home 用普通 Agent 验证，再叠加 Character。新旧实现分开运行，同一账号仅一个网关。优先通过[官方扩展接口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/im/src/api.ts)接入。
 
 | 范围 | 复用与迁移 | 必须验证 |
 |---|---|---|

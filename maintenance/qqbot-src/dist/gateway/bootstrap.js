@@ -196,6 +196,10 @@ export function createInteractionOutbound(ctx, manager, sender, config, logger, 
     // The Agent's Interaction policy from the shared Conversation wiring (the
     // same lookup the inbound handoff uses); null means the lookup failed.
     const policyFor = record => { if (!record) return record; const policy = conversation.policy(record); if (policy === null) logger.warn?.('Interaction scope temporarily unavailable; withholding output'); return policy; };
+    // Native Host context projected into an admitted turn (DSH 0.3.0-rc.4 adds ptc-mode for the per-Agent
+    // cua_run_code environment and documents todo-reminder, latest-reminder and plugin-reference). Any other
+    // non-user source is background. Keep in sync with Character's interaction policy.
+    const HOST_CONTEXT_SOURCES = Object.freeze(['runtime-context', 'skill-catalog', 'time-context', 'agent-instructions', 'ptc-mode', 'todo-reminder', 'latest-reminder', 'plugin-reference']);
     // Reply targets stay on the QQ side: Interaction only names the native input id.
     const rememberTarget=(record,message)=>{
         if(typeof message?.id!=='string'||!record.replyTarget)return;
@@ -280,7 +284,7 @@ export function createInteractionOutbound(ctx, manager, sender, config, logger, 
                 // another input channel. They never clear existing suppression.
                 // Other sources are background unless the policy recognizes them
                 // (a Worker settling for an admitted reply).
-                if(source?.kind&&!['user','runtime-context','skill-catalog','time-context','agent-instructions'].includes(source.kind)){
+                if(source?.kind&&source.kind!=='user'&&!HOST_CONTEXT_SOURCES.includes(source.kind)){
                     if(policy.admitsSource?.(message))record.interactionSuppressed=false;
                     else{record.interactionSuppressed=true;policy.stopOutput();trace('suppressed',{source:source.kind});}
                 }

@@ -6,7 +6,7 @@
 
 gateway/bootstrap.js 用原生 agentPresets.serviceFor 获取当前 Agent 的策略；只转发可信 Session 事件和唯一 Sender，接管 assistant 后阻止旧出站重复发送。审批、问答、Remote Ops 与权限检查继续使用既有通道。
 
-可信入站先登记 native UserMessage。runtime-context、skill-catalog、time-context、agent-instructions 只是上下文，不能登记输入、解除后台抑制或恢复取消输出。Web/Schedule/未知或未登记输入不能通过 QQ 呈现。更正与 /stop 沿用 DSH cancel/steer/followup，不保证撤销工具副作用。
+可信入站先登记 native UserMessage。runtime-context、skill-catalog、time-context、agent-instructions、ptc-mode、todo-reminder、latest-reminder、plugin-reference 只是上下文，不能登记输入、解除后台抑制或恢复取消输出。Web/Schedule/未知或未登记输入不能通过 QQ 呈现。更正与 /stop 沿用 DSH cancel/steer/followup，不保证撤销工具副作用。
 
 Iteration 04 起适配器不再设置 deliveryReceipts，也不提供 openStream：气泡的 `sendText` 只在 Agent I/O 返回 `sent`（QQ 接口对每个分片返回成功）后完成，策略据此调用 metadata.onDelivered()；`partial`/`unknown` 可能已可见，策略同样计为自然回复但不重发。生成文字和 QQ 回执都不证明手机收件。等待提示（kind:status）与正文（kind:assistant）共用同一 Interaction 队列与同一 I/O Conversation 队列。SDK 补丁中的 StreamSession.observe 仍保留，但 QQ 聊天输出不再调用 SDK 流式接口。
 

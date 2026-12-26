@@ -49,7 +49,7 @@ test('native Host context does not stop QQ output, and cannot clear background s
  const events=[],p={bind(t){this.transport=t;},admitInput(){},event:e=>events.push(e.type),stopOutput(){this.stops=(this.stops??0)+1;}};
  const f=outbound(p);f.manager.trackInteractionInput(f.record,{id:'qq',source:{kind:'user'}});
  const context=kind=>f.handler(f.session,{type:'user/message',data:{message:{source:{kind}}}});
- for(const kind of ['agent-instructions','runtime-context','skill-catalog','time-context'])context(kind);
+ for(const kind of ['agent-instructions','runtime-context','skill-catalog','time-context','ptc-mode','todo-reminder','latest-reminder','plugin-reference'])context(kind);
  f.handler(f.session,{type:'assistant/message'});assert.equal(p.stops??0,0);assert.equal(events.at(-1),'assistant/message');
  for(const kind of ['web','schedule','unknown']){
   context(kind);const before=events.length;context('time-context');context('agent-instructions');
@@ -154,4 +154,10 @@ test('with Interaction, input during a run goes to intervene and the guard is re
  const g=inbound(policy,'idle');await g.run();assert.deepEqual(g.events.map(e=>e[0]),['register','followup','wait']);assert.equal(calls.length,1,'idle Agent gets a plain followup');assert.equal(g.timers.length,1);
  // Without an intervene-capable policy the original blocking path is unchanged.
  const h=inbound(undefined,'idle');const done=h.run();await new Promise(r=>setImmediate(r));assert.deepEqual(h.events.map(e=>e[0]),['register','followup','wait']);h.idle();await done;assert.equal(h.timers.length,0);
+});
+
+test('the gateway context list matches the DSH 0.3.0-rc.4 projections and leaves inputs as background',()=>{
+ const text=fs.readFileSync(new URL('bootstrap.js',base),'utf8'),list=JSON.parse(/HOST_CONTEXT_SOURCES = Object\.freeze\((\[[^\]]*\])\)/.exec(text)[1].replaceAll("'",'"'));
+ assert.deepEqual([...list].sort(),["agent-instructions","runtime-context","skill-catalog","time-context","ptc-mode","todo-reminder","latest-reminder","plugin-reference"].sort());
+ for(const kind of ['user','schedule','session-auto-resume','agent-message','im','user-question-reply'])assert(!list.includes(kind),kind);
 });

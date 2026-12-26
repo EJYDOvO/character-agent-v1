@@ -8,6 +8,7 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {hostIdle} from './macos-host-health.mjs';
 import {managerConfig, processSwitch} from './macos-supervisor.mjs';
+import versions from '../versions.json' with {type: 'json'};
 const {acquireHomeLock}=createRequire(import.meta.url)('./macos-lock.cjs');
 
 test('a kernel Home lock excludes another manager and releases on close', {skip:process.platform!=='darwin'}, t=>{
@@ -116,7 +117,7 @@ test('a managed profile uses the existing Desktop runtime and never accepts anot
   t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
   fs.mkdirSync(path.join(home,'data','maintenance'),{recursive:true});
   const profile={kind:'character',characterManager:true,profileName:'portable',dataDirectory:'data',
-    qqEnabled:true,versions:{dsh:'0.2.3-alpha.2'},runtime:{exe:path.join(home,'Host'),resources:home}};
+    qqEnabled:true,versions:{dsh:versions.dsh},runtime:{exe:path.join(home,'Host'),resources:home}};
   const config=managerConfig(home,profile);
   assert.equal(config.exe,profile.runtime.exe);
   assert.equal(config.qqEnabled,true);
