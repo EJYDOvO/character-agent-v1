@@ -28,7 +28,14 @@ async function byHand(ctx) {
 
 /** Returns the lines for the gate report. */
 export async function verifyConsole(ctx, {ownerSessions = [], taskSessions = [], unproven = [], earlier}) {
-  const service = ctx.get('characterConsole'); assert(service, 'character console is loaded');
+  const loaded = ctx.get('characterConsole'); assert(loaded, 'character console is loaded');
+  // Calls outside Sessions are not in any log: they are checked on their own, the rest against the logs.
+  const service = {status: loaded.status, async usage() { const {rows, ...rest} = await loaded.usage(), own = rows.filter(row => row.kind !== 'background'); return {...rest, rows: own, totals: summarize(own.map(row => ({...row, hour: Date.parse(row.date) / 3600000})), {timeZone: 'UTC'}).totals}; }};
+  const outside = async () => (await loaded.usage()).rows.find(row => row.purpose === 'console-gate');
+  const before = await outside(), all = (await loaded.usage()).totals.calls, {provider, model} = (await loaded.usage()).rows.find(row => row.model);
+  for await (const _ of ctx.get('llm').stream({provider, model, purpose: 'console-gate', messages: [{role: 'user', source: {kind: 'console-gate'}, content: [{type: 'text', text: 'outside every Session'}]}]}));
+  const after = await outside(); assert.deepEqual([after.calls, after.characterId, after.background], [(before?.calls ?? 0) + 1, 'fixture-character', true]);
+  assert((await loaded.usage()).totals.calls > all, 'the total includes calls outside Sessions');
   let expected, usage;
   for (let i = 0; i < 5; i++) { // other fixture Sessions may still be settling
     expected = await byHand(ctx); usage = await service.usage();

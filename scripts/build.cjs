@@ -27,6 +27,11 @@ async function main(){
  const personaRow=audience=>({id:'persona',name:'dsh-character-manager/runtime-persona.mjs',config:{audience,compiledFile:current+'/compiled.json',bindingFile:current+'/binding.json'}});
  if(manager)character.config.plugins[character.config.plugins.findIndex(x=>x.id==='persona')]=personaRow('owner');
  else{const persona=character.config.plugins.find(x=>x.id==='persona').config;persona.prefix=card.prefix;if(card.suffix)persona.suffix=card.suffix;else delete persona.suffix;}
+ // The character sees its own skills folder only: shared (~/.agents/skills), project and
+ // Creator skills are written for coding agents and would be listed in every session.
+ const skills=character.config.plugins.find(x=>x.id==='skill-filesystem');
+ if(!skills)throw Error('Official Creator has no skill-filesystem row to limit');
+ skills.config={includeDefaultRoots:false,customSkillDirs:settings.skillsDirectory?[settings.skillsDirectory]:[]};
  const workerIds=selectedWorkerIds(settings.specialistWorkers,settings.communityWorkerPresets,{characterPresetId:settings.presetId,rootPresetIds:[creator.config.id]});
  const externalIds=new Set(communityWorkerIds(settings.communityWorkerPresets,{characterPresetId:settings.presetId,rootPresetIds:[creator.config.id]}));
  character.config.plugins.push({id:'character-memory-tools',name:'dsh-character-memory-tools/character.mjs',config:{workerPresets:workerIds,communityWorkerPresets:settings.communityWorkerPresets,characterPresetId:settings.presetId,...(card?.reminder?{reminder:card.reminder}:{})}});

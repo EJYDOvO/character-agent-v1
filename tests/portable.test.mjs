@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
 import {createRequire} from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -23,6 +24,25 @@ test('a failure with no output still names the step and exit status', () => {
     'Private Character pack failed; no running Profile was modified (exit 3)');
   assert.equal(buildStepReport('pack', {status: null, stderr: null, error: Error('spawn ENOENT')}).failure,
     'Private Character pack failed; no running Profile was modified: spawn ENOENT');
+});
+
+test('computer use is off unless the config turns it on',()=>{
+ const {computerUseRows}=require('../scripts/portable.cjs');
+ for(const c of [{},{computerUse:{enabled:false}}])assert.deepEqual(computerUseRows(c),[{id:'ui-cua',config:{enabled:false}}]);
+ assert.deepEqual(computerUseRows({computerUse:{enabled:true}}),[],'DSH keeps its own default');
+ for(const computerUse of [true,{enabled:'yes'},{}])assert.throws(()=>computerUseRows({computerUse}),/computerUse/);
+});
+
+test('the skills folder is found beside the config and must exist',()=>{
+ const {skillsFolder}=require('../scripts/portable.cjs'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'skills-'));
+ try{
+  assert.deepEqual(skillsFolder({},dir),{});
+  assert.throws(()=>skillsFolder({skillsDirectory:'skills'},dir),/skillsDirectory/);
+  fs.mkdirSync(path.join(dir,'skills'));
+  assert.deepEqual(skillsFolder({skillsDirectory:'skills'},dir),{skillsDirectory:path.join(dir,'skills')});
+  fs.writeFileSync(path.join(dir,'file'),'x');
+  for(const skillsDirectory of ['file','',7])assert.throws(()=>skillsFolder({skillsDirectory},dir),/skillsDirectory/);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
 test('only explicitly managed profiles opt into role switching',()=>{

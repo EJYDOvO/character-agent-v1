@@ -16,6 +16,7 @@ const OFFICIAL_PERSONA = '@deepseek-ai/dsh-persona';
 const CREATOR = [{insert: [{id: 'preset-cordis', name: '@deepseek-ai/dsh-agent-preset', config: {id: 'cordis', name: 'Cordis', plugins: [
   {id: 'persona', name: OFFICIAL_PERSONA, config: {prefix: 'official prefix'}},
   {id: 'delegation', name: 'cordis:group', group: true, config: [{id: 'tool-subagent', name: '@deepseek-ai/dsh-tool-subagent', config: {provider: 'spawn'}}]},
+  {id: 'skill-filesystem', name: '@deepseek-ai/dsh-skill-filesystem', config: {customSkillDirs: ['/official/skills']}},
 ]}}]}];
 
 function asar(files) {
@@ -145,6 +146,18 @@ test('manager on wires the runtime persona', () => {
   assert.equal(built.host('memory-semantic').config.mode, 'active');
   assert.equal(built.host('memory-semantic').config.indexFile, `${current}/memory-vectors.sqlite`);
   assert.equal(built.host('memory-semantic').config.provider.modelDir, `${DATA}/semantic-recall/models`);
+});
+
+test('the character reads skills only from its own folder', () => {
+  const row = (config, env) => { const built = build(config, env); assert(!built.failure, built.failure); return built.plugin('qq-character', 'skill-filesystem').config; };
+  assert.deepEqual(row(onConfig), {includeDefaultRoots: false, customSkillDirs: []}, 'without a folder: no shared, project or Creator skills');
+  const folder = join(scratch, 'my skills');
+  assert.deepEqual(row({...offConfig, skillsDirectory: folder}, offEnv), {includeDefaultRoots: false, customSkillDirs: [folder]});
+  for (const skillsDirectory of ['relative/skills', '', 5]) assert.match(build({...onConfig, skillsDirectory}).failure, /skillsDirectory/);
+  // The old Owner Preset id keeps the same limits as the current one.
+  const roles = build({...onConfig, roles: {enabled: true, legacyOwnerPreset: 'qq-character'}});
+  assert(!roles.failure, roles.failure);
+  for (const id of ['character', 'qq-character']) assert.equal(roles.plugin(id, 'skill-filesystem').config.includeDefaultRoots, false, id);
 });
 
 test('manager build retains explicit D1 overrides', () => {

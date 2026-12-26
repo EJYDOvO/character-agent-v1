@@ -87,7 +87,7 @@ export const usageRows = entries => entries.flatMap(({state, where}) => Object.e
   return {hour, ...where, provider, model, ...Object.fromEntries(COUNTERS.map((name, i) => [name, amounts[i]]))};
 }));
 
-const KEYS = ['date', 'characterId', 'sessionId', 'taskId', 'kind', 'background', 'delegated', 'provider', 'model'];
+const KEYS = ['date', 'characterId', 'sessionId', 'taskId', 'kind', 'background', 'delegated', 'purpose', 'provider', 'model'];
 /** The local day of a UTC hour, as YYYY-MM-DD. */
 export function dayOf(timeZone) {
   const format = new Intl.DateTimeFormat('en-CA', {timeZone, year: 'numeric', month: '2-digit', day: '2-digit'});
@@ -100,7 +100,7 @@ export function summarize(rows, {timeZone, from, to} = {}) {
   for (const row of rows) {
     const date = day(row.hour);
     if ((from && date < from) || (to && date > to)) continue;
-    const key = Object.fromEntries(KEYS.map(name => [name, name === 'date' ? date : row[name]])), id = JSON.stringify(Object.values(key));
+    const key = Object.fromEntries(KEYS.map(name => [name, name === 'date' ? date : row[name] ?? null])), id = JSON.stringify(Object.values(key));
     if (!groups.has(id)) groups.set(id, {...key, ...Object.fromEntries(COUNTERS.map(name => [name, 0]))});
     for (const name of COUNTERS) { groups.get(id)[name] += row[name]; totals[name] += row[name]; }
   }

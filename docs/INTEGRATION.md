@@ -11,6 +11,9 @@
 - **诊断**：`doctor --json` 输出 `{id, status, message, fix}` 数组，`status` 为 `ok`、`warn` 或 `fail`。有 `fail` 时退出码为 1。不带 `--home` 时只检查环境和宿主。
 - **中断**：`prepare` 出错时，`setup` 会清空它刚生成的内容，修正后可直接重试。进程被强杀留下的半成品会被识别并拒绝使用。
 - **角色管理页**：用登录链接打开 DSH 网页后，访问同一地址下的 `/character/`，可看状态、任务、记忆和用量，并切换角色。新配置默认打开只读的记忆查看（`inspector`）；已有配置不会改动。
+- **技能**：角色只看得到 `skillsDirectory` 里的技能，加上 DSH 自带的办公文档；共享目录 `~/.agents/skills`、项目目录和面向 DSH 开发的技能不会出现。`setup` 在配置文件旁建一个空的 `skills` 文件夹，放入或链接技能文件夹即可，删掉就不再出现，不用重新安装。不写 `skillsDirectory` 就没有自选技能。
+- **电脑操作**：默认关闭，因为它给每个 Agent 固定增加约 5,000 token 的说明。需要时设 `"computerUse": {"enabled": true}` 后重新安装。
+- **图片能力**：`setup` 先按 DSH 自带的模型目录填写 `model.input`，标为未实测。填好密钥后运行 `dsh-character.cjs model --home <目录>` 查看服务提供的信息；加 `--test-image` 会发一张小图实测，产生一次很小的费用；加 `--save` 写入配置和已停止的安装目录。启动时从不检测。
 - **后台服务**：同一个 `--label` 只能属于一个安装目录。一台 Mac 上装多个实例时用不同的 `--label`。
 
 macOS 上用真实签名宿主验证整条流程（QQ 关闭，模型地址不可达，`launchctl` 用替身，不注册登录项）：
@@ -32,7 +35,7 @@ node scripts/portable.cjs verify --home <NEW_HOME>
 
 QQTK 默认使用仓内 `qqtk/`。`--qqtk <ABSOLUTE_PATH>` 或 `DSH_QQTK_PROJECT` 可指定其他副本，供合仓前的实例继续使用。
 
-私有配置基于 examples/portable.config.example.json。DSH 0.3.0-rc.5、Node 24.22.3；构建只读官方 Creator，不复制发行文件进入 Git。Persona 路径、Preset、Home、数据目录、模型、唯一 Owner 与凭据变量显式配置。input:[text,image] 只在实际模型支持图片时声明。
+私有配置基于 examples/portable.config.example.json。DSH 0.3.0-rc.5、Node 24.22.3；构建只读官方 Creator，不复制发行文件进入 Git。Persona 路径、Preset、Home、数据目录、模型、唯一 Owner 与凭据变量显式配置。input:[text,image] 只在实际模型支持图片时声明，用 `dsh-character.cjs model` 核对。
 
 开启 roles 时 prepare 另外装配 QQTK `dsh-identity-access`、写入私有 `identity-owner.json`，并生成 `character`/`character-contact`/`character-guest`（可选 `qq-character` Owner 别名）。已有单 Owner 实例迁移前先停机一致备份；旧 Session、提醒绑定与 Memory 命名空间按 [Identity & Access](IDENTITY-ACCESS.md) 的兼容规则保留，不改 Memory Schema。
 

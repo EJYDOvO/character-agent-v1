@@ -1,7 +1,9 @@
 // Host plugin: the read-only status and usage of this Character installation,
 // and the Owner's management page at /character/. It registers no tool and no
 // writable operation of its own.
+import fs from 'node:fs';
 import path from 'node:path';
+import {backgroundUsage} from './background.mjs';
 import {consoleHttp} from './http.mjs';
 import {sessionOwners} from './owners.mjs';
 import {statusReader} from './status.mjs';
@@ -28,12 +30,22 @@ export async function apply(ctx, config = {}) {
     stateOf: session => projection.stateOf(session), sessions: ctx.sessions, persistence: ctx.sessionPersistence, sessionData: ctx.sessionData,
     attribution: () => ({owners: sessionOwners({directory, root}), tasks: ctx.get('longTasks')?.sessionTasks() ?? new Map(), rolePresets: new Set(rolePresets)}),
   });
+  const background = backgroundUsage({
+    file: path.join(root ?? directory, 'background-usage.sqlite'), warn: text => ctx.logger?.warn(text),
+    character: () => JSON.parse(fs.readFileSync(path.join(directory, 'binding.json'), 'utf8').replace(/^\uFEFF/, '')).characterId,
+  });
+  ctx.effect(() => () => background.close());
+  ctx.on('llm/stream', background.watch, {global: true}); // the LLM service dispatches outside this plugin's scope
+  async function read() {
+    const {rows, ...coverage} = await reader.read(), outside = background.rows();
+    return {rows: [...rows, ...(outside ?? [])], ...coverage, backgroundMissing: outside === null};
+  }
   const service = Object.freeze({
-    status: statusReader({startedAt: performance.timeOrigin, timeZone, identity: () => ctx.get('characterIdentity'), longTasks: () => ctx.get('longTasks'), usage: reader.read}),
+    status: statusReader({startedAt: performance.timeOrigin, timeZone, identity: () => ctx.get('characterIdentity'), longTasks: () => ctx.get('longTasks'), usage: read}),
     /** Daily usage rows; `from` and `to` are inclusive YYYY-MM-DD days in `timeZone`. */
     async usage({from, to} = {}) {
       for (const day of [from, to]) if (day !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw Error('Invalid usage date');
-      const {rows, ...coverage} = await reader.read();
+      const {rows, ...coverage} = await read();
       return {timeZone, ...coverage, ...summarize(rows, {timeZone, from, to})};
     },
   });

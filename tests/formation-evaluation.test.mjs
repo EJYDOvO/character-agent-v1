@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
 import {corpus,digest,score} from '../evaluation/memory-v1/score.mjs';
 import {LayeredMemory} from '../packages/character-memory-core/layered.mjs';
-import {processJob} from '../packages/character-memory-core/extraction.mjs';
+import {processJobs} from '../packages/character-memory-core/extraction.mjs';
 import {prepare} from '../evaluation/memory-v1/prepare.mjs';
 const run=split=>({datasetDigest:digest,targetHost:'0.2.2-rc.1',kind:'deterministic-fixture',split,results:corpus.cases.filter(c=>c.split===split).map(c=>({id:c.id,predictions:c.rubric.facts.map(f=>({factId:f.id,meaningPreserved:true,unsupported:false,sources:[{eventId:c.events[0].id,quote:c.events[0].text}]})),outcome:'completed',review:{independent:true,conflictDetected:c.rubric.conflictExpected}}))});
 test('frozen bilingual development/held formation corpus and scorer arithmetic',()=>{
@@ -31,7 +31,7 @@ for(const split of ['dev','held'])test('actual Memory core provenance/CAS/forget
   try{for(const [n,e]of c.events.entries()){
    const h=handles.get(e.session),source={sessionId:e.session,eventSeq:n+1,messageId:e.id,origin:e.origin,text:e.text};store.enqueue(h,source);
    const job=store.db.prepare('SELECT * FROM extraction_jobs WHERE session=?').get(e.session);
-   await processJob(store,{forSession:id=>handles.get(id)},job,async()=>JSON.stringify({memories:[{kind:'semantic',statement:e.text,quote:e.text}]}));
+   await processJobs(store,{forSession:id=>handles.get(id)},[job],async()=>JSON.stringify({memories:[{kind:'semantic',statement:e.text,quote:e.text}]}));
   }
   const current=[...handles.values()].at(-1),rows=store.recall(current,'',16000);assert(rows.length);
   for(const row of rows){assert.equal(row.status,'uncertain');assert.equal(JSON.parse(row.source).origin,'inference');assert.equal(store.trace(current,row.id).evidence.length,1);}
