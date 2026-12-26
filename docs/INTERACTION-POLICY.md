@@ -86,7 +86,7 @@ QQ 必须先登记可信 native UserMessage。runtime-context、skill-catalog、
 
 /stop 先抑制未发送显示，再执行既有原生取消。明确“更正：”由可信入口调用 revise（即显式的 intervene）：纯文本阶段 cancel + followup；工具已请求或执行阶段不确定时只 steer，不承诺撤销副作用。普通新消息的处理见上文“执行期间的新消息”。移除插件会取消未完成的显示队列。
 
-QQ 配置 deliveryDiagnostics:true 可记录本机限量脱敏的事件→气泡→SDK 请求/回执关系，不记录正文、原始身份或凭据，详见 [QQTK](https://github.com/EJYDOvO/harness-qq-toolkit-public/blob/main/docs/INTERACTION.md)。真实完整重复气泡尚待复现；新增记录不等于已修复根因。
+QQ 配置 deliveryDiagnostics:true 可记录本机限量脱敏的事件→气泡→SDK 请求/回执关系，不记录正文、原始身份或凭据，详见 [QQTK](../qqtk/docs/INTERACTION.md)。真实完整重复气泡尚待复现；新增记录不等于已修复根因。
 
 升级/回滚须匹配 Interaction 包、Core 策略配置、两份 QQTK 补丁和锁文件；不要单独降回旧的来源分类。停止 Host 后保留旧 Profile、自有维护文件与一致性数据备份，回滚代码时保留切换后新数据；无 Memory Schema 迁移。
 

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "profile": "desktop",
+  "testedRuntime": "0.3.0-rc.5",
+  "targets": {
+    "@tencent-connect/dsh-qqbot": "0.5.2",
+    "@tencent-connect/qqbot-nodejs": "1.0.5"
+  },
+  "qqPatch": "patches/dsh-qqbot@0.5.2.patch",
+  "notes": "Windows maintenance template for RC.5. Verify the candidate against the signed Host before use. Supply private localPackages pins and hashes after portable pack; never downgrade an installed plugin.",
+  "localPackages": {}
+}

@@ -1,0 +1,24 @@
+{
+  "name": "dsh-agent-io",
+  "version": "0.1.0-test.9",
+  "type": "module",
+  "main": "index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./io": "./io.mjs",
+    "./conversation": "./conversation.mjs",
+    "./commands": "./commands.mjs",
+    "./hitl": "./hitl.mjs",
+    "./diagnostics": "./diagnostics.mjs"
+  },
+  "files": [
+    "*.mjs",
+    "LICENSE",
+    "README.md"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=24",
+    "dsh": ">=0.2.1-rc.3"
+  }
+}

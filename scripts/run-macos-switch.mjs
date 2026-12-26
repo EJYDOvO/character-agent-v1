@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url);
 const project=path.dirname(import.meta.dirname);
-const qq=process.env.DSH_QQTK_PROJECT;
+const qq=process.env.DSH_QQTK_PROJECT=require('./toolkit-path.cjs')();
 const root=process.env.DSH_CHARACTER_HOST_ROOT;
 const read=file=>JSON.parse(fs.readFileSync(file,'utf8'));
 assert.equal(process.platform,'darwin');

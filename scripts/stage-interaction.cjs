@@ -14,7 +14,7 @@ try{version=JSON.parse(archive.read('dsh/package.json')).version;creator=require
 const control=yaml.load(yaml.dump(creator,{schema}),{schema});control.id='preset-interaction-control';control.config.id='interaction-control';
 creator.id='preset-interaction-creator';creator.config.id='interaction-creator';creator.config.plugins.push(preset('unused',true).config.plugins[0]);
 const result=path.join(home,'result.json'),runId=randomUUID();
-const toolkit=path.resolve(process.env.DSH_QQTK_PROJECT||path.join(root,'../harness-qq-toolkit'));
+const toolkit=require('./toolkit-path.cjs')();
 const qqFixture=path.join(home,'qq-fixture');fs.mkdirSync(qqFixture);
 const installedQQ=path.join(toolkit,'node_modules/@tencent-connect/dsh-qqbot');
 fs.cpSync(path.join(installedQQ,'dist'),path.join(qqFixture,'dist'),{recursive:true});

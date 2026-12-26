@@ -1,0 +1,43 @@
+# Runtime and local secrets never belong in this source repository.
+/data/
+/desktop-data/
+/previous-web-data/
+/resources/
+/cache/
+/tmp/
+/workspace/
+**/node_modules/
+**/.env
+**/.env.*
+**/owner.json
+**/credentials.json
+**/secrets.json
+*.log
+*.tmp
+*.bak
+*.exe
+*.dll
+*.asar
+*.tgz
+**/browser-profile/
+**/browser-output/
+**/backups/
+**/*.tsbuildinfo
+
+# Local agent guidance and publication notes are not published.
+[Aa][Gg][Ee][Nn][Tt].[Mm][Dd]
+[Aa][Gg][Ee][Nn][Tt][Ss].[Mm][Dd]
+# Only the repository root contains shared development instructions.
+!/AGENTS.md
+[Pp][Uu][Bb][Ll][Ii][Cc][Aa][Tt][Ii][Oo][Nn].[Mm][Dd]
+
+# Generated private installation state and packages
+/artifacts/
+/private/
+/validation/
+*.sqlite*
+*.db
+*.zip
+*.tar
+
+/reference/

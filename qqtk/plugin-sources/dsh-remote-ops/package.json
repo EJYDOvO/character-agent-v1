@@ -1,0 +1,17 @@
+{
+  "name": "dsh-remote-ops-local",
+  "version": "1.1.1-test.3",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "files": [
+    "*.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

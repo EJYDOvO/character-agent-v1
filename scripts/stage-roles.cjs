@@ -3,7 +3,7 @@
 // plus the qq-character Owner alias, Character Identity with roles, and the
 // Identity & Access service loaded from QQTK source. Synthetic QQ and LLM only.
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),{pathToFileURL}=require('node:url');
-const project=path.resolve(__dirname,'..'),toolkit=path.resolve(process.env.DSH_QQTK_PROJECT||project+'/../harness-qq-toolkit');
+const project=path.resolve(__dirname,'..'),toolkit=require('./toolkit-path.cjs')();
 // --phase2 <home>: the same staged Home and data, only the probe switches to its restart checks.
 const phase2=process.argv.indexOf('--phase2');
 if(phase2>=0){

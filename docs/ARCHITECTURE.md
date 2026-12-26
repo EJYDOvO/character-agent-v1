@@ -162,7 +162,7 @@ DSH 0.2.2 的 Schedule 目录项以 `target` 表示投递目标：只有 `{kind:
 
 ## 模块接口与维护入口
 
-新装时从 [双仓接入](INTEGRATION.md) 开始。macOS 多角色实例沿用 launchd → macos-service → QQTK portable start → Host。监管器与 Host 共享 Home 锁，确认空闲且旧进程退出后切换链接，再校验新进程、角色、人设和启用时的网关。恢复未完成事务时先等待旧进程释放锁。角色目录中的会话、记忆和语义索引随角色切换，账号授权由实例持有。
+新装时从 [安装说明](INTEGRATION.md) 开始。macOS 多角色实例沿用 launchd → macos-service → QQTK portable start → Host。监管器与 Host 共享 Home 锁，确认空闲且旧进程退出后切换链接，再校验新进程、角色、人设和启用时的网关。恢复未完成事务时先等待旧进程释放锁。角色目录中的会话、记忆和语义索引随角色切换，账号授权由实例持有。
 
 分层筛选、授权和回滚见 [Inspector](MEMORY-INSPECTOR.md)、[身份权限](IDENTITY-ACCESS.md) 与 [接入说明](INTEGRATION.md)。Inspector L3 Browse 现在返回逐条投影引用，不再返回单个投影容器；原 `projection()` 接口不变。
 
@@ -189,7 +189,7 @@ DSH 0.2.2 的 Schedule 目录项以 `target` 表示投递目标：只有 `{kind:
 
 沿用 v0.7.8 的权限与数据保护约束。设计沿革见 [ADR-040–062](architecture-planning/DECISIONS.md)，其中 ADR-050、055、058–062 涵盖身份、兼容、投递和迁移。编号保留原实现决策顺序。旧版本的验证与部署记录仅适用于当次环境。
 
-1. 四个核心运行插件、Core/Extras、Creator 构建派生保留。QQTK 独立维护，一个 QQ Gateway 和审批处理器。
+1. 四个核心运行插件、Core/Extras、Creator 构建派生保留。QQTK 位于 `qqtk/`，可独立安装，一个 QQ Gateway 和审批处理器。
 2. Worker V2 使用原生独立 Preset/Spawn，Character 是唯一 Root。Core 声明 general 与六个专业分析角色；review 仍可选；声明、白名单和 Root 策略同源构建，`maxDepth:1`，不继承 Root 的 Memory/QQ 身份，工具范围见 WORKERS。Planner 只是按需计划草案角色，不引入第二套调度。社区 Preset 先由 Host 审查安装再加入显式构建白名单；不采纳上游旧 toolFilter/persona 接口。
 3. Memory Inspector 是可选通用 Host 插件，复用原生 Web listener 和认证。使用原生 `dsh.client` 和 `settings.section` 内嵌到网页/桌面共用设置页，不提供外置 HTML 或 iframe；不新建管理服务。
 4. GUI 不颁发身份。Host 认证 Owner 只可选择可信 Provider 已授予 Core 的上下文，所有操作再次经过授权和 CAS。

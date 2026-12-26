@@ -1,6 +1,6 @@
 # Identity & Access 与角色 Preset（I1/I2）
 
-可选功能，源码默认关闭（`roles.enabled` 未设置时构建结果与单 Owner 版本完全相同）。本页说明 Character 侧的 Preset、Identity 兼容和装配；授权服务本身见 QQTK [dsh-identity-access](https://github.com/EJYDOvO/harness-qq-toolkit-public/blob/main/plugin-sources/dsh-identity-access/README.md)。
+可选功能，源码默认关闭（`roles.enabled` 未设置时构建结果与单 Owner 版本完全相同）。本页说明 Character 侧的 Preset、Identity 兼容和装配；授权服务本身见 QQTK [dsh-identity-access](../qqtk/plugin-sources/dsh-identity-access/README.md)。
 
 ## 调用链
 

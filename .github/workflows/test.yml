@@ -6,6 +6,7 @@ on:
 permissions:
   contents: read
 jobs:
+  # The branch rules require this job by name: "test (<os>)".
   test:
     strategy:
       fail-fast: false
@@ -24,6 +25,24 @@ jobs:
       - name: Audit reproductions
         if: ${{ !cancelled() }}
         run: npm run test:audit
+      - name: QQTK locked dependencies
+        if: ${{ !cancelled() }}
+        id: qqtk
+        working-directory: qqtk
+        run: npm ci
+      - name: QQTK unit regression
+        if: ${{ !cancelled() && steps.qqtk.outcome == 'success' }}
+        working-directory: qqtk
+        run: npm test
+      # Audits the SDK against the Character sources of the same commit.
+      - name: QQTK audit
+        if: ${{ !cancelled() && steps.qqtk.outcome == 'success' }}
+        working-directory: qqtk
+        run: npm run test:audit
+      - name: QQTK patch reproduction
+        if: ${{ !cancelled() && steps.qqtk.outcome == 'success' }}
+        working-directory: qqtk
+        run: npm run test:patch
       - name: Evidence metadata
         if: ${{ !cancelled() }}
         shell: bash

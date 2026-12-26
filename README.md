@@ -1,8 +1,8 @@
 # DSH Character Agent
 
-基于官方 Creator 构建的完整主 Agent，提供可信身份、分层长期记忆、QQ 组合适配及原生独立 Worker。QQ 接入与通用 I/O/Conversation Manager 位于独立的 [QQTK](https://github.com/EJYDOvO/harness-qq-toolkit-public) 仓库。两个仓库都不分发 DSH 本体、真实 Persona、凭据或用户数据。
+基于官方 Creator 构建的完整主 Agent，提供可信身份、分层长期记忆、QQ 组合适配及原生独立 Worker。QQ 接入与通用 I/O/Conversation Manager 位于 [qqtk/](qqtk/README.md)，可脱离 Character 单独安装。本仓库不分发 DSH 本体、真实 Persona、凭据或用户数据。
 
-当前源码：Character **0.1.0-test.43**，Interaction **0.1.0-test.13**；目标宿主 **DSH 0.3.0-rc.5 / Node 24.22.3**（使用原生 Schedule API）。两仓进度与待验收范围见 [STATUS](docs/STATUS.md)，生产版本以实际实例为准。
+当前源码：Character **0.1.0-test.43**，Interaction **0.1.0-test.13**；目标宿主 **DSH 0.3.0-rc.5 / Node 24.22.3**（使用原生 Schedule API）。进度与待验收范围见 [STATUS](docs/STATUS.md)，生产版本以实际实例为准。
 
 ## 内容
 
@@ -16,6 +16,7 @@
 | packages/interaction-policy | 可关闭的 Agent 层表达、插话、气泡与等待提示 |
 | packages/long-tasks / memory-inspector | 可选原生定时任务及内嵌 Web/Desktop 管理页 |
 | bundles/character-core / character-extras | 核心装配及默认停用的可选长期任务 |
+| qqtk | QQTK：QQ 网关补丁、Agent I/O、Conversation Manager、Identity & Access、Remote Ops。有独立的锁文件、测试和版本清单 |
 | examples / characters | 无真实身份的配置、Provider 和角色示例 |
 | scripts / tests | 构建、迁移与必要权限/生命周期回归 |
 
@@ -23,9 +24,9 @@
 
 ## 干净设备开始
 
-先安装合法取得的官方 DSH 0.3.0-rc.5 和 Node 24.22.3，再 Clone 本仓库及 QQTK，分别执行 `npm ci`。完整操作见 [安装、私有配置、数据迁移与回滚](docs/INTEGRATION.md)。构建不依赖已有 desktop Profile；依赖通过根锁文件固定，官方 Creator 从显式指定的发行包只读获取。
+先安装合法取得的官方 DSH 0.3.0-rc.5 和 Node 24.22.3，再 Clone 本仓库，执行 `npm run setup` 安装根目录与 `qqtk/` 的锁定依赖。完整操作见 [安装、私有配置、数据迁移与回滚](docs/INTEGRATION.md)。构建不依赖已有 desktop Profile；依赖通过根目录与 `qqtk/` 的锁文件固定，官方 Creator 从显式指定的发行包只读获取。
 
-`npm test` 和 `npm run test:audit` 不连接真实 QQ。原生宿主测试另需 DSH；不能把 Node 测试或 QQ API accepted 当作手机验收。
+`npm run test:all` 运行全部源码回归，不连接真实 QQ。`npm test`、`npm run test:audit` 只测 Character，`npm run test:qqtk` 只测 QQTK。原生宿主测试另需 DSH；不能把 Node 测试或 QQ API accepted 当作手机验收。
 
 ## 使用与边界
 
