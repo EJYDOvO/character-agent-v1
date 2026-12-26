@@ -50,7 +50,7 @@ export function apply(ctx,config){
   assert.throws(()=>ctx.memoryIdentity.forSession(worker.id));assert.throws(()=>memory.recall({...trusted,sessionId:worker.id},''));
   await worker.whenIdle();assert.equal(executed,0);report.checks.push('Actual native Spawn: independent preset/session, inherited tool denied, Memory ACL denies forged capability');
   const removeScoped=worker.ctx.tools.register(defineTool({name:'worker_scoped_danger',description:'Late scoped side effect fixture',parameters:{},output:{schema:{type:'string'},render:(_a,v)=>[{type:'text',text:v}]},execute(){executed++;return 'configured scoped tool ran';}}));
-  worker.followup(createUserMessage({content:[{type:'text',text:'guard-attack'}],source:{kind:'user'}}));await worker.whenIdle();removeScoped();assert.equal(executed,1);
+  worker.followup(createUserMessage({content:[{type:'text',text:'guard-attack'}],source:{kind:'user'}}));await worker.whenIdle();removeScoped();assert.equal(executed,0,'a tool registered on the Worker Agent itself is never executed (same rule as the workers gate)');
   assert(Array.from({length:worker.session.seq},(_,i)=>worker.session.eventAt(i)).some(e=>JSON.stringify(e).includes('guard-fixture-call')),'No actual attack tool call');
   await assert.rejects(()=>ctx.subagents.sendMessage(second,worker.id,[{type:'text',text:'unauthorized'}],{signal:AbortSignal.timeout(5000)}));
   const workerId=worker.id;await settlement.settle(workerId);

@@ -24,7 +24,7 @@ const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_pro
 const {pathToFileURL}=require('node:url');
 const yaml=require('js-yaml');
 const {hostLayout}=require('./host-runtime.cjs'),{verifyReviewedHost}=require('./verify-host.cjs'),{findCreator,creatorDelegation}=require('./official-creator.cjs');
-const {newHome}=require('./test-home.cjs');
+const {newHome,testRoot}=require('./test-home.cjs'),{isInside}=require('../qqtk/scripts/private-path.cjs');
 const project=path.resolve(__dirname,'..');
 class Expression{constructor(value){this.value=value;}}
 const schema=yaml.DEFAULT_SCHEMA.extend([new yaml.Type('tag:yaml.org,2002:js',{kind:'scalar',construct:v=>new Expression(v),instanceOf:Expression,represent:v=>v.value})]);
@@ -144,6 +144,9 @@ async function runPhase(root,home,phase,runId){
  return r;
 }
 async function probe(root){
+ // The official workspace-write sandbox always allows /tmp, so a Home there would
+ // report every outside write as unapproved.
+ if(isInside(testRoot(),'/tmp'))throw Error('The capability probe needs a test root outside /tmp (DSH_CHARACTER_TEST_ROOT): the native sandbox allows writes there');
  const home=newHome('capability'),runId=randomUUID();
  const one=await runPhase(root,home,1,runId),two=await runPhase(root,home,2,runId);
  if(!one.ok||!two.ok)return {home,error:one.error??two.error,...one.facts,restore:two.facts?.restore};
