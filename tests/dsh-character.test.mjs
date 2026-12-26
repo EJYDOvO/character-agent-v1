@@ -54,7 +54,7 @@ function harness(t, {problems = {}, service = {}, platform = 'darwin', prepareFa
     serviceOwner: () => service.owner,
     listening: async () => hosts.length > 0,
   };
-  return {dir, home, card, calls, said, deps, commands: createCommands(deps), config: home + '-config/portable.config.json'};
+  return {dir, home, card, calls, said, deps, commands: createCommands(deps), config: path.join(home + '-config', 'portable.config.json')};
 }
 const fill = home => fs.writeFileSync(path.join(home, '.env'), 'MODEL_API_KEY=x\n');
 
@@ -111,7 +111,7 @@ test('an unedited template card is not installed: a built-in card cannot be chan
   const h = harness(t), options = {home: h.home, flags: {...FLAGS, card: ''}};
   assert.equal(await h.commands.setup(options), 1);
   assert(!h.calls.includes('prepare'));
-  const card = h.home + '-config/card.yaml';
+  const card = path.join(h.home + '-config', 'card.yaml');
   assert(h.said.join('\n').includes(card));
   fs.appendFileSync(card, '# edited\n');
   await h.commands.setup({home: h.home, flags: {}});
