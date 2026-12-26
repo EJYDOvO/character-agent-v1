@@ -10,7 +10,7 @@
 |---|---|---|
 | 概览 | Host、QQ、角色、任务数、异常投递、最近 7 天用量 | 本插件 `/character/api` |
 | 任务 | 每个长期任务的状态、下次和最近一次执行 | 本插件 |
-| 记忆 | 分层查看、搜索、来源；只能查看 | `/memory-inspector/api` |
+| 记忆 | 分层查看、搜索、来源；`inspector.writable: true` 时可以共享和撤回，其余只能查看 | `/memory-inspector/api` |
 | 角色 | 角色列表，确认后切换 | `/character-manager/api` |
 
 - 只接受本机、已登录的 Owner、同源请求，检查与原生设置页共用一份代码（`character-identity/owner-http.mjs`）。

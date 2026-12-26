@@ -4,18 +4,20 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {LayeredMemory} from '../packages/character-memory-core/layered.mjs';
+import {SharedFacts} from '../packages/character-memory-core/shared.mjs';
+import {shareEvidence} from '../packages/character-identity/confirmation.mjs';
 import {processJobs} from '../packages/character-memory-core/extraction.mjs';
 
-function fixture(file=':memory:'){
+function fixture(file=':memory:',{shared,latest}={}){
  const handle={sessionId:'synthetic-session'},scope={principalId:'owner',namespaceId:'memory',projectId:'test',agentId:'root',memoryMode:'off'};
- const store=new LayeredMemory(file,c=>{if(c!==handle)throw Error('Unauthorized');return scope;});
- const definitions=new Map(),identity={contractVersion:1,forSession:id=>{assert.equal(id,handle.sessionId);return handle;}};
+ const store=new LayeredMemory(file,c=>{if(c!==handle)throw Error('Unauthorized');return scope;},{shared});
+ const definitions=new Map(),identity={contractVersion:1,forSession:id=>{assert.equal(id,handle.sessionId);return handle;},...(latest?{shareEvidence:(c,{memory,supports})=>shareEvidence(latest(),memory,{supported:supports(latest())})}:{})};
  const source=fs.readFileSync(new URL('../packages/character-memory-tools/index.mjs',import.meta.url),'utf8').replace(/^import[^\r\n]*\r?\n/u,'').replaceAll('export ','');
  const apply=vm.runInNewContext(source+';apply;',{defineTool:d=>d});
  apply({get:key=>key==='memoryIdentity'?identity:store,tools:{register:d=>definitions.set(d.name,d)},systemPrompt:{context(){}}});
  const call=(name,args,seq=9)=>definitions.get('memory_'+name).execute(args,{agent:{session:{header:{id:handle.sessionId},seq}}}).then(JSON.parse);
  const input={sessionId:handle.sessionId,eventSeq:1,messageId:'synthetic-input',origin:'direct_user',text:'请记住：我的测试项目代号是 QA-PENGUIN-739。这是虚构数据。'};
- return {store,handle,identity,call,input,scope};
+ return {store,handle,identity,call,input,scope,names:[...definitions.keys()]};
 }
 test('manual Memory tool links trusted L1; forgetting defeats a paraphrased extraction already in flight',async()=>{
  const f=fixture();try{
@@ -84,4 +86,17 @@ test('legacy unlinked forgotten inference holds old evidence across restart/mode
   f.scope.memoryMode=mode;assert.throws(()=>f.store.assertReusableEvidence(f.handle,f.input),e=>e.code==='MEMORY_SOURCE_REVIEW');
   assert(f.store.consolidationInput(f.handle).events.every(e=>e.text!==f.input.text));
  }}finally{f.store.close();}
+});
+
+test('the share tool needs the Owner\'s words about this very memory; without a shared file it does not exist',async t=>{
+ const plain=fixture();assert(!plain.names.includes('memory_share')&&!plain.names.includes('memory_unshare'));plain.store.close();
+ const dir=fs.mkdtempSync(join(tmpdir(),'tool-share-'));let current;t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const f=fixture(':memory:',{shared:new SharedFacts(join(dir,'shared.sqlite')),latest:()=>current});try{
+  const say=(n,text)=>{current={...f.input,messageId:'m'+n,eventSeq:n,text,receivedAt:Date.now()};f.store.noteInput(f.handle,current);};
+  say(1,'我对花生过敏');const row=await f.call('remember',{kind:'semantic',statement:'用户对花生过敏。'});
+  await assert.rejects(f.call('share',{id:row.id,category:'basic'}),/所有角色都记住：用户对花生过敏/);
+  say(2,'所有角色都记住我住在杭州');await assert.rejects(f.call('share',{id:row.id,category:'basic'}),/所有角色都记住/,'the message is about something else');
+  const home=await f.call('remember',{kind:'semantic',statement:'用户住在杭州。'}),fact=await f.call('share',{id:home.id,category:'basic'});assert.equal(fact.text,'用户住在杭州。');
+  assert.equal((await f.call('unshare',{id:fact.id})).revoked,true);
+ }finally{f.store.close();}
 });

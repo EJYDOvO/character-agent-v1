@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
 import {LayeredMemory} from '../packages/character-memory-core/layered.mjs';
+import {SharedFacts} from '../packages/character-memory-core/shared.mjs';
 import {controller} from '../packages/memory-inspector/controller.mjs';
 import {ownerHttp} from '../packages/character-identity/owner-http.mjs';
 import {handler} from '../packages/memory-inspector/http.mjs';
@@ -108,4 +109,15 @@ test('Native RPC envelope preserves correlation, CAS errors and Desktop relay au
   assert.equal((await call({}, {},{method:'wrong'})).status,400);
   const stale=await (await call({operation:'stale'})).json();assert.equal(stale.rpcId,'fixture-rpc');assert.equal(stale.result.error.code,'memory/409');assert.equal(calls,3);
  }finally{await new Promise(r=>server.close(r));}
+});
+
+test('sharing from the page follows the write switch, revisions and the character boundary',()=>{
+ const f=fixture(),shared=new SharedFacts(join(mkdtempSync(join(tmpdir(),'inspector-shared-')),'shared.sqlite')),memory=new LayeredMemory(f.file+'2',f.authorize,{shared});try{
+  const row=memory.remember(f.c,{kind:'semantic',statement:'我对花生过敏'},{sessionId:f.c.sessionId,eventSeq:1,messageId:'e1',origin:'direct_user',quote:'我对花生过敏'});
+  const ask=writable=>(operation,extra={})=>controller(memory,f.identity,{writable})({operation,context:f.c.sessionId,...extra}),read=ask(false),write=ask(true);
+  assert.equal(read('contexts').sharing,true);assert.equal(f.api({operation:'contexts'}).sharing,false);assert.throws(()=>f.call('share',{id:f.add().id,revision:1,category:'basic'}),/not enabled/);
+  assert.throws(()=>read('share',{id:row.id,revision:1,category:'basic'}),/read only/);assert.throws(()=>write('share',{id:row.id,revision:2,category:'basic'}),/Revision conflict/);assert.throws(()=>write('share',{id:row.id,revision:1}),/category/);
+  const fact=write('share',{id:row.id,revision:1,category:'basic'});assert.deepEqual(read('shared').items.map(x=>x.id),[fact.id]);
+  assert.throws(()=>read('unshare',{id:fact.id}),/read only/);write('unshare',{id:fact.id});assert.deepEqual(read('shared').items,[]);
+ }finally{memory.close();f.memory.close();}
 });

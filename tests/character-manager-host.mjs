@@ -17,6 +17,7 @@ const noYaml=()=>{throw Error('JSON cards only');};
 const HOT={prefix:'HOT_PREFIX_MARK：热更新后的开头 {single} $& $1',suffix:'HOT_SUFFIX_MARK：热更新后的结尾',reminder:'HOT_REMINDER_MARK：热更新后的末尾提醒'};
 const REMINDER_PROMPT='A_SCHEDULED_REMINDER_MARK';
 const MEMORY='A_PRIVATE_MEMORY_MARK 只属于 Ayla 的记忆';
+const SHARED='SHARED_FACT_MARK 我对花生过敏',WITHDRAWN='WITHDRAWN_FACT_MARK 我住在杭州';
 export function apply(ctx,config){
  // Every model request: the system prompt, the whole request and how many tools it offered.
  const requests=[];
@@ -70,6 +71,8 @@ export function apply(ctx,config){
    const noTools=(peer,request)=>{assert.equal(request.tools,0,peer+' request offers no tools');assert.equal(ctx.tools.getAll(record(peer).agent).length,0,peer+' sees no tools');};
    const health=()=>JSON.parse(fs.readFileSync(config.current+'/runtime-health.json','utf8'));
    const phaseFile=config.cwd+'/character-manager-phase1.json';
+   // The Owner's Agent calling one of its own tools, as a model turn would.
+   const tool=async(name,args)=>{const {agent}=record('mock-owner');return JSON.parse(await ctx.tools.get('character_'+name,agent).execute(args,{agent,signal:AbortSignal.timeout(5000)}));};
 
    if(phase===1){
     const origin=ctx.webServer.getOrigin(),cookie=await fixtureOwnerCookie(ctx);
@@ -141,6 +144,12 @@ export function apply(ctx,config){
     const trusted=identity.forSession(ownerSession);
     memory.remember(trusted,{kind:'semantic',statement:MEMORY},{sessionId:ownerSession,eventSeq:1,messageId:'character-manager-memory',origin:'direct_user',quote:MEMORY});
     assert(JSON.stringify(memory.recall(identity.forSession(ownerSession),'A_PRIVATE_MEMORY_MARK')).includes('A_PRIVATE_MEMORY_MARK'),'A recalls its own memory');
+    // Shared facts: refused until the Owner says it, then given to every character.
+    await say('mock-owner','记一下 '+WITHDRAWN);const kept=await tool('remember',{kind:'semantic',statement:WITHDRAWN});
+    await assert.rejects(()=>tool('share',{id:kept.id,category:'basic'}),/所有角色都记住/);
+    await say('mock-owner','所有角色都记住：'+WITHDRAWN);await tool('share',{id:kept.id,category:'basic'});
+    await say('mock-owner','所有角色都记住：'+SHARED);await tool('share',{id:(await tool('remember',{kind:'semantic',statement:SHARED})).id,category:'basic'});
+    scenario('share','A shares two facts through its tools, only after the Owner asked for it');
     const reminder=await ctx.schedule.create({title:'A reminder',prompt:REMINDER_PROMPT,timing:{kind:'after',after_seconds:60},target:{kind:'session',sessionId:ownerSession}},ownerSession);
     fs.writeFileSync(phaseFile,JSON.stringify({ownerSession,contactSession,visitorDerived,visitorSession,quietDerived,friend,stranger,reminder:reminder.id,dueAt:Date.now()+60000}));
     report.checks.push('Switch setup: A memory remembered and recalled; A reminder due in 60 s on the Owner Session');
@@ -150,6 +159,8 @@ export function apply(ctx,config){
    const previous=JSON.parse(fs.readFileSync(phaseFile,'utf8'));
    if(phase===3){
     assert.equal(health().characterId,'a');
+    await say('mock-owner','hello again');const facts=(await tool('recall',{query:''})).filter(r=>r.shared).map(r=>r.statement);
+    assert.deepEqual(facts,[SHARED],'back at A: what B withdrew stays withdrawn');
     const quietTurn=await say('mock-quiet','QUIET_RETURN_MARK');
     const request=quietTurn.requests.find(r=>r.body.includes('QUIET_RETURN_MARK'));
     assert(request,'the Guest reaches the model after switching back');
@@ -177,12 +188,16 @@ export function apply(ctx,config){
    const recalled=JSON.stringify([memory.recall(identity.forSession(ownerSession),'A_PRIVATE_MEMORY_MARK'),memory.recall(identity.forSession(ownerSession),'')]);
    assert(!recalled.includes('A_PRIVATE_MEMORY_MARK'),'B recalls nothing of A');
    assert.throws(()=>identity.forSession(previous.ownerSession),undefined,'A\'s Owner Session has no identity under B');
+   assert(request.body.includes(SHARED)&&request.body.includes(WITHDRAWN)&&request.body.includes('不是你亲历的'),'B is told the shared facts');
+   assert(!request.body.includes('A_PRIVATE_MEMORY_MARK')&&!JSON.stringify(await tool('recall',{query:'A_PRIVATE_MEMORY_MARK'})).includes('A_PRIVATE_MEMORY_MARK'),'and nothing A kept to itself');
+   const fact=(await tool('recall',{query:WITHDRAWN})).find(r=>r.statement===WITHDRAWN);assert(fact.shared);await tool('unshare',{id:fact.id});
+   assert(!memory.context(identity.forSession(ownerSession)).includes('WITHDRAWN_FACT_MARK'));
    // A Guest who keeps the Guest role across the switch: B's own new Session (the
    // one prepared for B), none of A's history, although Guest Sessions of A exist.
    request=one(await say('mock-visitor','hello B'));assert.equal(record('mock-visitor').agentPreset,'character-guest');
    assert(![previous.visitorDerived,previous.visitorSession].includes(record('mock-visitor').sessionId),'the Guest does not resume a Session of A');
    assert.equal(record('mock-visitor').sessionId,config.seededVisitorSession,'the Session prepared for B');
-   for(const mark of ['VISITOR_A_HISTORY_MARK','A_CARD_MARK','A_PUBLIC_REL'])assert(!request.body.includes(mark),'Guest request has nothing of A: '+mark);
+   for(const mark of ['VISITOR_A_HISTORY_MARK','A_CARD_MARK','A_PUBLIC_REL','SHARED_FACT_MARK'])assert(!request.body.includes(mark),'Guest request has nothing of A: '+mark);
    assert(request.system.includes('B_CARD_MARK'));noTools('mock-visitor',request);
    // The unrecorded Guest: no preparation can know its key, so only B's session
    // namespace keeps it from deriving A's id and resuming A's history.
