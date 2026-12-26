@@ -24,6 +24,10 @@ export function apply(ctx,config={}){
   register('merge','合并近乎相同的重复记忆；双方 revision 必须仍匹配，不能合并相反事实。',{id:string,otherId:string,revision:integer,otherRevision:integer},(c,a)=>store.merge(c,a.id,a.otherId,a.revision,a.otherRevision));
   register('status','检查后台自动记忆提取状态，不返回原始消息。',{},c=>store.jobs(c));
   register('retry','已授权调用者要求重试时，将失败的自动提取任务重新排队。',{id:string},(c,a)=>store.retry(c,a.id));
+  if(store.sharing&&typeof identity.shareEvidence==='function'){
+   register('share','把一条已保存的记忆告诉 Owner 的所有角色。只在 Owner 明说“所有角色都记住/知道”时使用，由 Host 核对原话；你可以提议，不能自行共享。先用 remember 保存。category：basic 基本情况，preference 长期偏好，work 工作资料。',{id:string,category:{...string,enum:['basic','preference','work']}},(c,a)=>store.share(c,a.id,{category:a.category,source:identity.shareEvidence(c,{memory:store.get(c,a.id),supports:input=>store.supports(c,a.id,input)})}));
+   register('unshare','撤回一条共享资料（id 以 shared: 开头），之后所有角色都看不到它。原角色自己的记忆不受影响，要一并忘记用 forget。',{id:string},(c,a)=>store.unshare(c,a.id));
+  }
   if(typeof store.trace==='function'){
    register('trace','追溯当前作用域 L2 的原始 L1 证据；已失效的正文不返回。',{id:string},(c,a)=>store.trace(c,a.id));
    register('projection','查看本 Agent 的 L3 核心记忆、来源修订和预算。',{},c=>store.projection(c));

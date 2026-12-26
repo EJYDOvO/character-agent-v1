@@ -1,4 +1,5 @@
 import { LayeredMemory } from './layered.mjs';
+import { SharedFacts } from './shared.mjs';
 import { processJobs, worthExtracting, EXTRACTION_PROMPT } from './extraction.mjs';
 import { CONSOLIDATION_PROMPT } from './personality.mjs';
 import { observeLifecycle } from './lifecycle.mjs';
@@ -9,10 +10,11 @@ export const name='character-memory-core';
 export const inject=['memoryIdentity','llm','agents','agentDefaultModel'];
 export function apply(ctx,config){
  if(!config.database||!isAbsolute(config.database))throw Error('An explicit absolute project database path is required');
+ if(config.sharedDatabase!==undefined&&!isAbsolute(config.sharedDatabase))throw Error('sharedDatabase must be an absolute path');
  const identity=requireMemoryIdentity(ctx.get('memoryIdentity'));
  // The installed SDK uses a character heuristic. The store uses a more
  // conservative Unicode-aware estimate; it is not a model tokenizer.
- const store=new LayeredMemory(config.database,(c,a)=>identity.authorize(c,a),{consolidateIntervalMs:config.consolidateIntervalMs??21600000});
+ const store=new LayeredMemory(config.database,(c,a)=>identity.authorize(c,a),{consolidateIntervalMs:config.consolidateIntervalMs??21600000,...(config.sharedDatabase?{shared:new SharedFacts(config.sharedDatabase)}:{})});
  let closed=false,busy=false,lastActivity=Date.now();const abort=new AbortController();
  ctx.provide('characterMemory',store);ctx.provide('dshMemory',store);
  const removeIngress=identity.onEvidence((trusted,evidence)=>{

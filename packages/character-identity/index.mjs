@@ -1,6 +1,6 @@
 import { Identity } from './identity.mjs';
 import { scheduledEvents } from './schedule.mjs';
-import { confirmationEvidence } from './confirmation.mjs';
+import { confirmationEvidence, shareEvidence } from './confirmation.mjs';
 import { auditBindings } from './bindings.mjs';
 import { protectSession } from './boundary.mjs';
 import { scheduleToolDenial, verifyScheduleCall, UNAVAILABLE } from './schedule-scope.mjs';
@@ -275,7 +275,8 @@ export function apply(ctx,config) {
    forSession,
    current(scope){const trusted=service.current();if(scope&&JSON.stringify([trusted.principalId,trusted.characterId,trusted.projectId])!==JSON.stringify(scope))throw Error('No current session for memory scope');return trusted;},
    onEvidence:fn=>service.onIngress(fn),
-   confirmationEvidence(c,{memory,quote}){authorize(c,'write');return confirmationEvidence(service.latestInput(c),memory,quote);}
+   confirmationEvidence(c,{memory,quote}){authorize(c,'write');return confirmationEvidence(service.latestInput(c),memory,quote);},
+   shareEvidence(c,{memory,supports}){authorize(c,'write');const input=service.latestInput(c);return shareEvidence(input,memory,{supported:!!input&&supports(input)});}
   }));
  // Close order: no new pumps, Gateway detached, queued hand-overs cancelled and
  // their rows returned to pending, in-flight parts settled, then the database.

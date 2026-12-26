@@ -96,6 +96,20 @@ test('tasks, memory and characters show text only, never markup', async () => {
   const tags = p.document.tags(); assert(!tags.has('img') && !tags.has('script'));
 });
 
+test('shared facts: listed for everyone, changed only where the memory page may write, after a confirmation', async () => {
+  const fact = {id: 'shared:1', text: EVIL + 'fact', category: 'basic', sourceCharacterId: 'boris', sourceMemoryId: 'x', sharedAt: '2026-12-26T00:00:00Z'}, base = APIS['/memory-inspector/api'];
+  const item = (id, over = {}) => ({id, kind: 'semantic', status: 'active', statement: 'text ' + id, valid: true, purpose: 'general', revision: 3, updated_at: '2026-12-26T00:00:00Z', ...over});
+  const api = writable => ({...base, contexts: () => ({...base.contexts(), writable, sharing: true}), shared: () => ({items: [fact]}), share: () => ({}), unshare: () => ({}), browse: () => ({items: [item('m1'), item('x'), item('r', {purpose: 'relationship'}), item('old', {valid: false}), item('long', {statement: 'x'.repeat(301)})], total: 5, offset: 0})});
+  let p = await page({'/memory-inspector/api': api(false)}); await p.nav('记忆'); assert(p.text().includes('已共享')); assert(!p.document.button('共享给所有角色'));
+  await p.click('共享'); for (const text of [EVIL + 'fact', '基本情况', '来自 boris']) assert(p.text().includes(text), text); assert(!p.document.button('撤回')); assert(!p.document.tags().has('img'));
+  p = await page({'/memory-inspector/api': api(true)}); await p.nav('记忆'); assert.equal(p.text().split('共享给所有角色').length, 2, 'only the one valid, short, general memory');
+  await p.click('共享给所有角色'); assert(!p.calls.some(c => c.operation === 'share')); const pick = p.document.button('长期偏好'); await Promise.all([pick.fire('click'), pick.fire('click')]); await p.app.idle();
+  assert.deepEqual(p.calls.filter(c => c.operation === 'share'), [{path: '/memory-inspector/api', operation: 'share', context: 'c1', id: 'm1', revision: 3, category: 'preference'}]);
+  await p.click('共享'); await p.click('撤回'); await p.click('取消'); assert(!p.calls.some(c => c.operation === 'unshare')); await p.click('撤回'); await p.click('确定撤回');
+  assert.deepEqual(p.calls.filter(c => c.operation === 'unshare'), [{path: '/memory-inspector/api', operation: 'unshare', context: 'c1', id: 'shared:1'}]);
+  p = await page(); await p.nav('记忆'); assert(!p.document.button('共享')); assert(!p.calls.some(c => c.operation === 'shared'));
+});
+
 test('switching needs a confirmation that names the character, and is sent once', async () => {
   const p = await page(); await p.nav('角色');
   await p.click('切换到 Bryn'); assert(!p.calls.some(c => c.operation === 'switch'));

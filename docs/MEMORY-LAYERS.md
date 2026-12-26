@@ -102,6 +102,15 @@ DSH 普通 `user/message` 可能来自插件、摘要或模型决策，不能直
 
 置信值 0.8 是“多事件支持”的排序等级，不是校准概率。引文检查证明候选引用了真实事件，不自动证明归纳逻辑正确；模型仍可能理解错误。原有人工检查、纠错、确认和遗忘用于治理。所有记忆均以参考资料注入，不能改变 Host ACL、审批或固定 Persona。
 
+## 共享资料
+
+开启角色管理后，Owner 可以让一条记忆对所有角色生效。每个角色仍然各用一个数据库；共享的只是 `data/account/shared-memory.sqlite` 里的副本，配置项是 Core 的 `sharedDatabase`。没有开启角色管理的安装没有这项功能。
+
+- **怎样共享**：在 QQ 里说“所有角色都记住：……”，角色保存后调用 `character_share`；或在 `/character/` 的“记忆”里选一条共享（需要 `inspector.writable: true`）。Host 核对 Owner 当前这条消息的原话，并要求这条记忆正是从这条消息来的，或消息里写出了原句；模型自己不能共享。
+- **其他角色看到什么**：正文、类别（基本情况、长期偏好、工作资料）和来源角色，并注明不是自己亲历。看不到来源角色的其他记忆，也不会把共享资料写进自己的记忆。Contact 和 Guest 看不到共享资料。
+- **撤回**：在任一角色里要求撤回（`character_unshare`），或在管理页撤回；正文会从共享库擦除，来源角色自己的记忆保留。来源记忆被遗忘、更正或过期时，副本自动撤回；更正后的内容要重新共享。
+- **限制**：最多 50 条，每条不超过 300 字；`relationship` 和 `self` 类不能共享。共享资料按词匹配排序，不进入语义索引。
+
 ## 工具与配置
 
 原有九个通用工具及 `character_*` 别名保持；增加 `memory_trace`、`memory_projection`、`memory_layers_status`，Character 入口对应 `character_trace`、`character_projection`、`character_layers_status`。`remember` 仍保存通用 L2，人格化条目由专用后台巩固策略生成；Owner 可用原有 inspect/correct/confirm/forget/merge 管理它们。

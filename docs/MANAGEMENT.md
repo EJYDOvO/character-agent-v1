@@ -43,7 +43,7 @@ data/characters/<id>/                新导入的角色：card.json|png|yaml、r
 data/characters/.archive/<id>-<时间>/ 归档的角色（可手动移回）
 data/character-<id>/                 旧位置，接入后原地使用，不搬动
 data/character-current               目录联接 → 当前角色目录（以联接实际指向为准，不另存当前角色）
-data/account/                        角色模式的 identity-access.json、identity-owner.json（与角色无关，不经联接）
+data/account/                        角色模式的 identity-access.json、identity-owner.json，以及共享资料 shared-memory.sqlite（与角色无关，不经联接）
 data/maintenance/character-switch*.json   切换请求、进行中快照、结果与历史
 ```
 

@@ -59,7 +59,7 @@ async function phase1(){
  const row=id=>{const found=inserted.find(r=>r.id===id);if(!found)throw Error('Fixture row missing: '+id);return found;};
  const personaRow=audience=>({id:'persona',name:local('packages/character-manager/runtime-persona.mjs'),config:{audience,compiledFile:current+'/compiled.json',bindingFile:current+'/binding.json'}});
  row('conversation-manager').config.stateFile=current+'/conversations.json';
- row('memory-core').config.database=current+'/memory.sqlite';
+ Object.assign(row('memory-core').config,{database:current+'/memory.sqlite',sharedDatabase:account+'/shared-memory.sqlite'});
  Object.assign(row('character-identity').config,{bindingFile:current+'/binding.json',stateFile:current+'/coordination.sqlite',presetId:'character',legacyPresetIds:['qq-character'],memoryAgentId:'qq-character',roles:{enabled:true,presets:['character-contact','character-guest']}});
  const owner=row('preset-qq-character'),plugins=owner.config.plugins;
  plugins[plugins.findIndex(p=>p.id==='persona')]=personaRow('owner');
