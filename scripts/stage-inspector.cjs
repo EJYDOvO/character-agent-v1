@@ -32,8 +32,10 @@ const schema=yaml.DEFAULT_SCHEMA.extend([new yaml.Type('tag:yaml.org,2002:js',{k
   {id:'character-identity',name:local('packages/character-identity/index.mjs'),config:{presetId:'qq-character',bindingFile:binding,stateFile:home+'/coordination.sqlite',memoryMode:'character'}},
   {id:'memory-core',name:local('packages/character-memory-core/index.mjs'),config:{database:home+'/memory.sqlite',autoCapture:true,idleMs:50,consolidation:false}},
   ...(extras?[{id:'memory-inspector',name:local('packages/memory-inspector/index.mjs'),config:{writable:true}}]:[]),
+  // A real external MCP server through the Host's own manager; Node runs it, not the Host executable.
+  ...(workerProbe?[{id:'mcp-server-fixture',name:'@deepseek-ai/dsh-mcp-manager/server',config:{serverName:'fixture',transport:'stdio',command:process.execPath,args:[path.join(root,'tests/fixtures/mcp-stdio-server.mjs'),home+'/mcp-calls.jsonl']}}]:[]),
   ...(workerProbe?[{id:'long-tasks',name:local('packages/long-tasks/index.mjs'),config:{cwd:home}}]:[]),
-  {id:'inspector-probe',name:local(workerProbe?'tests/workers-host.mjs':'tests/inspector-host.mjs'),config:{cwd:home,result:home+'/result.json',runId,extras,version,managerProbe,preview:process.argv.includes('--preview'),...(reminder?{reminder}:{})}}];
+  {id:'inspector-probe',name:local(workerProbe?'tests/workers-host.mjs':'tests/inspector-host.mjs'),config:{cwd:home,result:home+'/result.json',runId,extras,version,managerProbe,...(workerProbe?{mcpLog:home+'/mcp-calls.jsonl'}:{}),preview:process.argv.includes('--preview'),...(reminder?{reminder}:{})}}];
  if(modules)inserted.splice(0,inserted.length,{id:'module-contract',name:local('tests/module-lifecycle-host.mjs'),config:{cwd:home,result:home+'/result.json',runId,version}});
  const bundles=['@deepseek-ai/dsh-base','@deepseek-ai/dsh-web-app'];
  if(extras){
