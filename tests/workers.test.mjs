@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {workerPreset,configureWorkers,selectedWorkerIds} from '../packages/character-definition/workers.mjs';
+import {workerPreset,executorPreset,configureWorkers,selectedWorkerIds} from '../packages/character-definition/workers.mjs';
 import {workerRoles,rootWorkerPolicy,communityWorkers,communityWorkerIds,workerGlobalTools,workerToolAllowlist} from '../packages/character-memory-tools/worker-policy.mjs';
 import {apply as boundary} from '../packages/character-memory-tools/worker.mjs';
 
@@ -66,4 +66,12 @@ test('Worker global tool allowlist is read-only search only and rejects malforme
  for(const n of workerGlobalTools)assert.match(n,/search|research|weather/);
  for(const danger of ['read','write','glob','grep','pwsh','bash','web_fetch','qqbot_send_file','long_task_create','mcp__browser__browser_run_code_unsafe','bilibili_frames','working_directory','subagent'])assert(!workerGlobalTools.includes(danger));
  assert.deepEqual(workerToolAllowlist([]),[]);for(const bad of ['x',[1],['a','a'],['run_code'],[''],null])assert.throws(()=>workerToolAllowlist(bad));
+});
+
+test('the Executor has the native file tools on its own file service, no inherited tool, and is no choice of the native subagent tool',()=>{
+ const {id,plugins}=executorPreset().config,files=plugins.find(p=>p.id==='files'),scope=plugins.find(p=>p.id==='worker-tool-scope');
+ assert.equal(id,'worker-executor');assert.deepEqual(files.isolate,{fs:true});assert.deepEqual(files.config.map(p=>p.name),['dsh-character-work/fs.mjs','@deepseek-ai/dsh-tool-fs','@deepseek-ai/dsh-tool-fs-search']);
+ assert.deepEqual(plugins.map(p=>p.id),['persona','files','worker-tool-scope']);assert.deepEqual(scope.config,{allow:[]});
+ assert(!selectedWorkerIds(['worker-review']).includes(id));assert.throws(()=>selectedWorkerIds([],[id]));assert.throws(()=>rootWorkerPolicy([...selectedWorkerIds(),id]));
+ assert(rootWorkerPolicy(selectedWorkerIds()).includes('work_delegate'));
 });

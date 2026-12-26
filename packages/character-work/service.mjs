@@ -5,12 +5,13 @@
 
 import {realFolder} from './paths.mjs';
 
+const brief = t => ({id: t.id, title: t.title, status: t.status, output: t.output, startedAt: t.startedAt, endedAt: t.endedAt});
 const refuse = () => { throw Error('Invalid request'); };
 
 export class WorkService {
   /**
    * @param {{grants: Grants, identity: {forSession: Function, isCurrentAgent: Function}, approval: {request: Function},
-   *   register: (session: object, folder: string) => () => void}} parts
+   *   register: (session: object, folder: string) => () => void, tasks: WorkTasks, workspaceOf: (session: object) => string}} parts
    */
   constructor(parts) { Object.assign(this, parts); this.held = new Map(); }
 
@@ -52,15 +53,31 @@ export class WorkService {
 
   forget(agent) { for (const dispose of this.held.get(agent)?.values() ?? []) dispose(); this.held.delete(agent); }
 
+  /** Hands a task to the Executor. It gets a part of what the character already may do, so nobody is asked again. */
+  delegate(agent, args, {signal}) { this.#owner(agent); return this.tasks.delegate(agent, args, {workspace: realFolder(this.workspaceOf(agent.session)), signal}); }
+
+  async task(agent, {action, id}) {
+    this.#owner(agent);
+    if (action === 'list') return {tasks: this.tasks.list().map(brief)};
+    if (typeof id !== 'string') throw Error('id is required');
+    if (action === 'result') { const {goal, acceptance, report, inputs, files, unlisted, ...task} = await this.tasks.result(id); return {...brief(task), goal, acceptance, inputs, files, unlisted, report, note: 'files 由宿主比对得出；report 是执行者自己的说法，需要核对'}; }
+    if (action === 'cancel') return brief(await this.tasks.cancel(id));
+    throw Error('Unknown action');
+  }
+
+  /** What the calling Session may read and write as an Executor; asked before every file operation. */
+  rootsOf(sessionId) { return typeof sessionId === 'string' ? this.tasks.roots(sessionId) : undefined; }
+
   /** The Owner page's operations. */
-  dispatch(request) {
+  async dispatch(request) {
     if (request === null || typeof request !== 'object' || Array.isArray(request)) refuse();
     const {operation, ...args} = request, keys = Object.keys(args).sort().join();
     if (operation === 'revoke' && keys === 'id,revision' && typeof args.id === 'string' && Number.isInteger(args.revision)) {
       this.grants.revoke(args.id, args.revision);
       this.#syncAll();
-    } else if (operation !== 'list' || keys) refuse();
-    return {unreadable: this.grants.broken, grants: this.grants.active().map(g => ({id: g.id, revision: g.revision, purpose: g.purpose, folders: g.roots.map(r => r.path), approvedAt: g.approvedAt, expiresAt: g.expiresAt}))};
+    } else if (operation === 'cancel' && keys === 'id' && typeof args.id === 'string') await this.tasks.cancel(args.id);
+    else if (operation !== 'list' || keys) refuse();
+    return {tasks: this.tasks.list().slice(-10).reverse().map(t => ({...brief(t), files: t.files?.length ?? null})), unreadable: this.grants.broken, grants: this.grants.active().map(g => ({id: g.id, revision: g.revision, purpose: g.purpose, folders: g.roots.map(r => r.path), approvedAt: g.approvedAt, expiresAt: g.expiresAt}))};
   }
 
   #owner(agent) { this.identity.forSession(agent.session.header.id); }

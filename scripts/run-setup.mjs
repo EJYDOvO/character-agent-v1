@@ -69,7 +69,7 @@ try {
   const skill = (dir, name) => { fs.mkdirSync(path.join(dir, name), {recursive: true}); fs.writeFileSync(path.join(dir, name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${name} fixture\n---\n`); };
   skill(home + '-config/skills', 'own-skill'); skill(home + '/workspace/.agents/skills', 'shared-skill');
   const result = path.join(base, 'probe.json'), patch = home + '/profiles/character/cordis.patch.yml', yaml = require('js-yaml'), dialect = require('./deployment-plan.cjs').entryYaml(yaml);
-  const probe = {id: 'setup-probe', name: pathToFileURL(path.join(project, 'tests/setup-probe-host.mjs')).href, config: {cwd: home + '/workspace', result, presets: ['qq-character', 'cordis']}};
+  const probe = {id: 'setup-probe', name: pathToFileURL(path.join(project, 'tests/setup-probe-host.mjs')).href, config: {cwd: home + '/workspace', result, presets: ['qq-character', 'cordis', 'worker-executor']}};
   fs.writeFileSync(patch, dialect.dump([...dialect.load(fs.readFileSync(patch, 'utf8')), {insert: [probe]}], {noRefs: true}));
   assert.match(run(0, 'start'), /已就绪/);
   for (let i = 0; i < 300 && !fs.existsSync(result); i++) await new Promise(resolve => setTimeout(resolve, 100));
@@ -80,6 +80,7 @@ try {
   assert.deepEqual(own.skills.filter(id => !['official-plugins', 'personalized-pages'].includes(id)), ['office', 'own-skill'], 'the character sees its own folder and Office only');
   for (const [preset, view] of Object.entries({own, creator})) assert(!view.tools.includes('cua_run_code') && !view.system.includes('computer-use:dsh-cua'), 'computer use is off: ' + preset);
   assert(own.tools.includes('bash') && own.tools.includes('skill'), 'the native tools stay');
+  assert.deepEqual(seen['worker-executor'].tools, ['apply_patch', 'edit', 'glob', 'grep', 'read', 'read_image', 'write'], 'the installed Executor has file tools only');
   console.log(JSON.stringify({given: Object.fromEntries(Object.entries(seen).map(([id, v]) => [id, {systemChars: v.system.length, tools: v.tools.length, skills: v.skills.length}]))}));
   assert(!shown.includes(KEY) && !/token=/.test(shown), 'neither the key nor the login link is printed');
   assert.deepEqual(fs.readdirSync(path.join(user, 'Library/LaunchAgents')), ['local.dsh-character.plist']);

@@ -1,4 +1,4 @@
-// Preset plugin of the Owner character: the two grant tools, and the check that
+// Preset plugin of the Owner character: the grant and task tools, and the check that
 // brings the Session's native write list up to date before anything can use it.
 import {defineTool} from '@deepseek-ai/dsh-tools';
 
@@ -25,5 +25,17 @@ export function apply(ctx) {
     register('work_release', '收回已批准的可写文件夹。任务做完或 Owner 要求时使用；不填 folder 表示全部收回。已经在运行的命令不受影响。',
       {folder: {type: 'string', description: '已批准的文件夹的绝对路径'}},
       (args, exec) => work.release(exec.agent, args));
+    register('work_delegate', '把一件只涉及指定文件的事交给执行者，它在后台做，你可以继续聊天。执行者只能读 inputs、只能写一个产出文件夹；没有终端、网络、记忆和 QQ，看不到这段对话。默认自己做；只有要花好几分钟、需要独立完成，或想把可接触的文件限制在几个以内时才委派。需要运行命令的编码不适合。产出文件夹要在工作目录里，或先用 work_grant 批准；不填就在工作目录里新建。结束时会自动收到通知，不要轮询。',
+      {
+        title: {type: 'string', required: true, description: '几个字的名称，也用作默认文件夹名'},
+        goal: {type: 'string', required: true, description: '要做什么，以及执行者需要知道的全部背景'},
+        acceptance: {type: 'string', required: true, description: '怎样算完成，可以逐条检查'},
+        inputs: {type: 'array', items: {type: 'string'}, description: '要读的文件或文件夹，最多 20 个，范围越小越好'},
+        output: {type: 'string', description: '产出文件夹'},
+      },
+      (args, exec) => work.delegate(exec.agent, args, {signal: exec.signal}));
+    register('work_task', '查看或停止交给执行者的任务。收到结束通知后用 result 取产物清单和报告，对照验收条件打开文件核对，再答复用户。',
+      {action: {type: 'string', required: true, enum: ['list', 'result', 'cancel']}, id: {type: 'string', description: 'result 和 cancel 必填'}},
+      (args, exec) => work.task(exec.agent, args));
   });
 }
