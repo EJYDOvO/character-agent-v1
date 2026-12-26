@@ -25,14 +25,17 @@
 
 ## Agent 工具与 Skill
 
-插件注册原生 runtime Skill `long-tasks`，以及四个工具：
+插件注册原生 runtime Skill `long-tasks`，以及七个工具：
 
 | 工具 | 用途 |
 |---|---|
 | `long_task_create` | title/prompt + 一个原生时间选择器：at、after_seconds、every_seconds（至少 60 秒）、daily、weekly、cron |
 | `long_task_list` | 当前 Owner/项目/角色/Conversation 范围的任务、原生投递、执行及通知状态 |
 | `long_task_update` | id + revision；修改 title/prompt 或原生 change 规则（kind: at/every/daily/weekly/cron） |
-| `long_task_cancel` | id + revision；删除未来触发并请求原生 cancel，不撤销已经发生的副作用 |
+| `long_task_run_now` | id + revision；用原生 `schedule.run` 现在执行一轮。不占用、不移动原定时间，`nextScheduledAt` 给出之后还会执行的时间；已在执行或距上次不足 60 秒时拒绝。已触发过的一次性任务也可以这样重做 |
+| `long_task_supplement` | id + revision + text（1–4000 字，每轮最多 20 条）；用原生 `steer` 送给正在执行的一轮。run 的 `supplements[].state`：`sent` 已送入、`read` 已在某一步读到、`missed` 结束前没读到（结算通知会写明） |
+| `long_task_result` | id，可选 run_id、offset；从该 run 自己的原生 Session 读完整回复，每页 12000 字，只读取不发送。Session 已被删除时退回账本里的前 2200 字并标 `shortened` |
+| `long_task_cancel` | id + revision；删除未来触发并请求原生 cancel，不撤销已经发生的副作用。`stopping` 列出被要求停止的 run，它们实际如何结束以各自的结算为准 |
 
 日历规则必须显式时区（工具参数 `timeZone`，内部映射为原生 `time_zone`）；原生时间规则和最低频率限制由 Schedule 校验。每种规则保留原生类型（after/at/every/daily/weekly/cron），不改写为 RRULE。新任务的计划投递到原生 `target: {kind:'new', create:{agentPreset:<任务 Preset>, cwd:<已校验目录>}}`：每次触发由 DSH Schedule 经 Host 的 Session 创建器（`sessionController`）新建一个独立根 Session，执行一个 run（见下节）。发起的 Owner Session 只作为原生 `actorSessionId` 记录，不是投递目标，也不把主 Session 的身份、Memory 或工具权限带给任务。不同 run 之间、run 与 QQ 主会话之间都不继承聊天历史。工具权限和身份在实际 Host 对象上校验，不能由工具参数填写。创建以 Host tool call ID 幂等；独立的新调用仍是新请求，不应盲目重试创建。
 
@@ -44,7 +47,7 @@
 - 到点需要查询、检查、整理、总结、调用工具或生成内容（“每天查询新闻并总结”“明早九点检查部署状态”）→ `long_task_create`。如果误用 `schedule_create`，用户只会在到点收到原始指令文本，而不会有人执行它。
 - 请求含糊（“明天记得看看天气”既可能是提醒也可能是代查）时先向用户确认，不要猜。
 
-一次性任务结束后不能改成重新执行，需明确新建。list 的 `executionState: ended` 表示原生单次触发已结束，`paused` 表示计划被外部暂停，`schedule_mismatch` 表示计划已不再投递到本任务自己的目标（新任务：带本任务 Preset、目录和指令头的新建 Session 目标；历史任务：其根 Session），修改会被拒绝；查看 runs 判断实际执行结论（每个 run 带 `sessionId`）。修改使用原生 `expectedUpdatedAt` CAS，冲突时不写入新版本。
+一次性任务结束后不能再修改；原样重做用 `long_task_run_now`，要改内容则新建。list 的 `executionState: ended` 表示原生单次触发已结束，`paused` 表示计划被外部暂停，`schedule_mismatch` 表示计划已不再投递到本任务自己的目标（新任务：带本任务 Preset、目录和指令头的新建 Session 目标；历史任务：其根 Session），修改会被拒绝；查看 runs 判断实际执行结论（每个 run 带 `sessionId`）。修改使用原生 `expectedUpdatedAt` CAS，冲突时不写入新版本。
 
 ## 每次触发一个 Run（统一 Task / Run 生命周期）
 
