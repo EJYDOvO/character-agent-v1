@@ -72,7 +72,7 @@ Character 在上述命令追加 --qqtk。Home 与备份目录都不能位于源�
 
 回滚保留**最新** Memory、Session、Schedule、路由和去重账本，只切回兼容的旧代码/包/补丁/私有配置。DSH 0.2.2 写入 Schedule 后存储为 v2，0.2.1 宿主无法加载；此后不能把宿主单独降回 0.2.1，只能在维护者明确决定时整体恢复切换前快照（会丢失窗口内新增数据）。能否只换回宿主不凭 Schedule 文件哈希判断：Character 的 `scripts/rollback-gate.mjs` 在快照时记录、回滚前只读比对存储单元版本、Session 格式、SQLite Schema 与逻辑内容（含 WAL）、Outbox 和任务账本，给出允许 / 需旧宿主隔离加载验证 / 拒绝三种结论。切换前检查隔离新版候选 Profile，切换后检查实际 Profile，具体命令见下文；旧实例不应通过新版 testedRuntime 检查。不用旧数据快照覆盖新增记录。官方 DSH 自身的安装/降级由官方渠道管理，本仓库不修改 ASAR 或内置 Bundle。
 
-SDK/Interaction 审计需要 Character 源码，默认使用本仓库同一提交的 `packages/`。单独取出 `qqtk/` 时设置 DSH_CHARACTER_PROJECT 为其绝对路径。仅为测试依赖，不是 QQTK 运行依赖。
+`npm run test:audit` 只审计 QQTK 自身源码，单独取出 `qqtk/` 也能运行。使用角色互动策略的联合审计在 Character 仓库根目录运行 `npm run test:joint`。
 
 
 ### 部署门禁补充：候选与实例分离

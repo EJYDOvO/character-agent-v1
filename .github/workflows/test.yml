@@ -34,15 +34,14 @@ jobs:
         if: ${{ !cancelled() && steps.qqtk.outcome == 'success' }}
         working-directory: qqtk
         run: npm test
-      # Audits the SDK against the Character sources of the same commit.
-      - name: QQTK audit
+      # Character's Interaction policy on the QQTK gateway and SDK of the same commit.
+      - name: Joint audit
         if: ${{ !cancelled() && steps.qqtk.outcome == 'success' }}
-        working-directory: qqtk
-        run: npm run test:audit
-      - name: QQTK patch reproduction
-        if: ${{ !cancelled() && steps.qqtk.outcome == 'success' }}
-        working-directory: qqtk
-        run: npm run test:patch
+        run: npm run test:joint
+      # Install, unit, audit, patch and export checks with only qqtk/ present.
+      - name: QQTK exported alone
+        if: ${{ !cancelled() }}
+        run: npm run test:qqtk-export
       - name: Evidence metadata
         if: ${{ !cancelled() }}
         shell: bash
