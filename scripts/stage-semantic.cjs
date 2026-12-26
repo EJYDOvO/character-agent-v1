@@ -21,7 +21,7 @@ const slash=p=>p.split(path.sep).join('/');
  const {loadCard}=await import('../packages/character-definition/card.mjs');
  const {configureWorkers}=await import('../packages/character-definition/workers.mjs');
  const archive=require('./host-archive.cjs').openArchive(),version=JSON.parse(archive.read('dsh/package.json')).version;
- const creator=dialect.load(archive.read('dsh/node_modules/@deepseek-ai/dsh-web-app/presets/cordis.patch.yml'))[0].insert[0];archive.close();
+ const creator=require('./official-creator.cjs').findCreator(dialect.load(archive.read('dsh/node_modules/@deepseek-ai/dsh-web-app/presets/cordis.patch.yml')));archive.close();
  const home=require('./test-home.cjs').newHome('semantic'),dir=path.join(home,'profiles','semantic'),data=slash(path.join(home,'character')),runId=randomUUID(),local=rel=>pathToFileURL(path.join(root,rel)).href;
  fs.mkdirSync(dir,{recursive:true});fs.mkdirSync(path.join(home,'tmp'));fs.mkdirSync(data,{recursive:true});
  // Character preset exactly as the build composes it, from the public template card.

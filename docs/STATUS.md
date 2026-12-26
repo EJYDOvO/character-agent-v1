@@ -1,6 +1,6 @@
 # DSH Character 与 QQTK 开发进度和路线图
 
-**2026-12-20 · 迭代 09 部分验收，下一步验证 DSH 0.3.0-rc.4。** 01–08 已合并。现行双仓仍固定在 0.2.3-alpha.2，已完成 Windows CI 修复、双平台原生验证和 macOS 进程管理整合。RC.4 及官方 IM 仅做过源码与包信息核对，尚未运行组合验证、替换网关或合仓。生产运行版本未核实。
+**2026-12-26 · 迭代 09 部分验收，下一步单仓多包。** 01–08 已合并。双仓固定在 DSH 0.3.0-rc.5，macOS 隔离环境的原生门禁、切换测试和能力对照已通过。Windows 原生门禁与 RC.5 真实 QQ 手机验收未做。官方 IM 降为观察项，尚未替换网关或合仓。生产运行版本未核实。
 
 ## 开发优先级
 
@@ -8,12 +8,23 @@
 
 | 顺序 | 交付与验收条件 |
 |---|---|
-| P0 · 宿主基线 | 用隔离 Home 对照 Alpha.2 与 [RC.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4)。先测原生 Creator，再测 Character。逐项记录可用工具、权限、审批、MCP、Skills、模型切换、会话恢复与已知差异，重跑双平台五项门禁及 Mac 切换测试。升级与合仓分开提交和验收 |
-| P0 · 官方 IM 原型 | 普通 Agent 先独立收发，再接入身份、路由、审批和 Character。对照旧网关验收附件、提醒、任务交付、重连、切换中断和 A→B→A。每个账号只开一个网关，未达标保留旧实现。[迁移检查](https://github.com/EJYDOvO/harness-qq-toolkit-public/blob/main/docs/GENERIC-INTEGRATION.md) |
+| P0 · 宿主基线 | 用隔离 Home 对照 Alpha.2 与 [RC.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4)。先测原生 Creator，再测 Character。逐项记录可用工具、权限、审批、MCP、Skills、模型切换、会话恢复与已知差异，重跑双平台五项门禁及 Mac 切换测试。升级与合仓分开提交和验收。**2026-12-26 进展：** Character 0be2fbc 与 QQTK fd07676 在 macOS RC.5（当前桌面稳定版）隔离 Home 通过五项门禁、切换测试、[能力对照](INTEGRATION.md#宿主能力对照)及 communication（含普通 Agent）、interaction 门禁。待补：Windows 宿主固定值与五项门禁、外部 MCP 服务实际调用、semantic 与 schedule-migration 门禁、真实 QQ 手机验收 |
 | P0 · 单仓多包 | 将 Character 与 QQTK 整合为一个项目，统一开发入口、版本清单、构建、CI 和跨模块 PR。保持各模块独立安装、测试和发布，提供完整组合。先验证现有组合和普通 Agent 独立安装，再移除已被覆盖的补丁与重复实现 |
 | P0 · 角色与任务 | 与基础适配并行完成下方 [首版场景](#首版场景) 和 [09 验收](#09-验收顺序)。主角色负责交付，保留原生入口，验证按权限委派、角色记忆隔离及社交 S1–S2 |
 | P1 · 持续执行 | 深化多 Worker 并发协作、长任务中断续接、长期目标与成本评测。社交 S3–S4 分角色、分账号另行授权启用 |
+| P2 · 官方 IM（观察） | 2026-12-26 由 P0 下调，现行 QQTK 网关继续使用。官方组合包仍为实验性，迁移须重做准入、路由、审批、附件与通知的对接和验收，当前收益不足。出现任一[触发条件](#官方-im-触发条件)时重新评估 |
 | P2 · 数据迁移 | 暂无历史数据迁移需求。延后多角色完整备份、异机迁移和版本回退演练。现行一致性保护、切换日志、故障恢复和部署前备份继续执行 |
+
+### 官方 IM 触发条件
+
+满足任一项即重新评估并启动隔离原型，不代表直接替换网关：
+
+- 现行网关依赖的 `dsh-qqbot` 停止维护，或 QQ 接口变化使其无法使用。
+- 宿主升级后，现有网关补丁无法以合理成本适配。
+- 确定接入第二个即时消息平台，例如飞书。
+- 官方组合包转为正式版，且发送鉴权有可靠方案：监听器出错时不照发原文，流式发送和重放不能绕过校验。
+
+启动后先验证普通 Agent 独立收发，再接入身份、路由、审批和 Character，按[迁移检查](https://github.com/EJYDOvO/harness-qq-toolkit-public/blob/main/docs/GENERIC-INTEGRATION.md)与旧网关逐项对照。每个账号只开一个网关，未达标保留旧实现。观察期间，新功能通过 Agent I/O 与 Conversation Manager 接入，避免直接依赖 `dsh-qqbot` 内部实现。
 
 ## 首版场景
 
@@ -66,17 +77,17 @@
 | [分层记忆](MEMORY-LAYERS.md) | 来源、修订、遗忘及 [D1 的 L2 语义排序](SEMANTIC-RECALL.md)，异常回退 FTS5 | [长期质量](../evaluation/memory-v1/README.md)、误记漏记、大库冷重建。旧 Task Memory 正式导入和 L1 全历史语义检索尚未交付 |
 | 长任务与提醒 | C0 分开报告执行、目标验证和投递，C1 统一任务记录，C2 Lite 汇报活动 | 对取消、重启和未知投递做端到端验证，独立核验业务目标 |
 | [管理界面](MEMORY-INSPECTOR.md) | 原生设置页、记忆治理、可选会话轮换 | 离线 Agent 管理与真实轮换后历史提醒的验收 |
-| 平台与权限 | QQ 官方 Bot 接入与 Character 可分开安装 | 10 以官方 IM 与增强插件为主，验证第二平台独立装配和真实收发。个人号、群聊、跨平台账号关联和审批路由按平台核实授权与接口 |
+| 平台与权限 | QQ 官方 Bot 接入与 Character 可分开安装 | 10 确定第二平台后，先按[触发条件](#官方-im-触发条件)评估官方 IM，再验证第二平台独立装配和真实收发。个人号、群聊、跨平台账号关联和审批路由按平台核实授权与接口 |
 
 ## 主线与验收证据
 
-2026-12-20 核对的文档基线为 Character [e261175](https://github.com/EJYDOvO/character-agent-v1/pull/32) 和 QQTK [d223b17](https://github.com/EJYDOvO/harness-qq-toolkit-public/pull/23)。下表保留工程验证对应的原提交，不能外推到 RC.4。
+2026-12-20 核对的文档基线为 Character [e261175](https://github.com/EJYDOvO/character-agent-v1/pull/32) 和 QQTK [d223b17](https://github.com/EJYDOvO/harness-qq-toolkit-public/pull/23)。下表的 Character 与 QQTK 两行保留 12 月 17 日工程验证对应的原提交，宿主为 Alpha.2，不能外推到 RC.5。RC.5 的验证提交与未测项见上方 P0 宿主基线。
 
 | 项目 | 主线与构建基线 | 证据 |
 |---|---|---|
 | Character | 7fa898a，Character test.42、Interaction test.12、Character Manager test.4、Semantic Recall test.1、Long Tasks test.7 | [#31](https://github.com/EJYDOvO/character-agent-v1/pull/31) · [主线 CI](https://github.com/EJYDOvO/character-agent-v1/actions/runs/50086540980) |
 | QQTK | d70d386，Agent I/O test.9、Conversation Manager test.7、Identity & Access test.3 | [#22](https://github.com/EJYDOvO/harness-qq-toolkit-public/pull/22) · [主线 CI](https://github.com/EJYDOvO/harness-qq-toolkit-public/actions/runs/50086380252) |
-| 宿主 | DSH 0.2.3-alpha.2，宿主 Node 24.22.3 | [固定版本与签名](evidence/native-host-pin.json) · [接入与复测](INTEGRATION.md) |
+| 宿主 | DSH 0.3.0-rc.5，宿主 Node 24.22.3 | [固定版本与签名](evidence/native-host-pin.json) · [接入与复测](INTEGRATION.md) |
 
 ### 12 月 17 日工程验证
 

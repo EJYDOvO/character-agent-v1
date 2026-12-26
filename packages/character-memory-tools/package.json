@@ -1,6 +1,6 @@
 {
   "name": "dsh-character-memory-tools",
-  "version": "0.1.0-test.42",
+  "version": "0.1.0-test.43",
   "private": true,
   "type": "module",
   "main": "index.mjs",
@@ -9,6 +9,7 @@
     "LICENSE*"
   ],
   "engines": {
-    "node": ">=24"
+    "node": ">=24",
+    "dsh": ">=0.3.0-rc.4"
   }
 }

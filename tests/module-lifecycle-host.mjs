@@ -11,6 +11,7 @@ import * as localIdentity from '../examples/local-agent/identity.mjs';
 import * as memoryCore from '../packages/character-memory-core/index.mjs';
 import * as inspector from '../packages/memory-inspector/index.mjs';
 import * as interaction from '../packages/interaction-policy/index.mjs';
+import {toolNames} from './host-tools.mjs';
 export const name='module-lifecycle-regression';
 export const inject=['agents','agentPresets','tools','webServer','connection'];
 export function apply(ctx,config){
@@ -53,11 +54,11 @@ export function apply(ctx,config){
    await ui.dispose();assert.equal((await call({operation:'contexts'})).status,absentStatus);assert.equal(store.get(trusted,row.id).statement,row.statement);
    const again=await ctx.plugin(inspector,{writable:false});fibers.push(again);assert.equal((await call({operation:'contexts'})).status,200);
    report.checks.push('Ordinary native Creator + generic Identity/Core/Inspector; ACL, UI detach/remount, Core survives');
-   const before=[...ctx.tools.view(agent).visible.keys()].sort();
+   const before=toolNames(ctx,agent).sort();
    const policy=await agent.ctx.plugin(interaction,{enabled:true});fibers.push(policy);
    await agent.ctx.systemPrompt.assemble({agent,scope:agent});const oldService=agent.ctx.get('interactionPolicy');assert(oldService.get(agent));
    await policy.dispose();assert.throws(()=>oldService.get(agent));assert(!agent.ctx.get('interactionPolicy'));
-   assert.deepEqual([...ctx.tools.view(agent).visible.keys()].sort(),before);
+   assert.deepEqual(toolNames(ctx,agent).sort(),before);
    const restarted=await agent.ctx.plugin(interaction,{enabled:true});fibers.push(restarted);await agent.ctx.systemPrompt.assemble({agent,scope:agent});assert(agent.ctx.get('interactionPolicy').get(agent));
    report.checks.push('Independent Interaction attach/detach/remount revokes old service and retains ordinary tools');
    await identity.dispose();assert.throws(()=>store.get(trusted,row.id));assert.equal((await call({operation:'contexts'})).status,absentStatus);

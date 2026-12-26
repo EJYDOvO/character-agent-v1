@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Interaction,boundary,options,replyPolicy,semanticParts} from '../packages/interaction-policy/policy.mjs';
+import {HOST_CONTEXT_SOURCES,Interaction,boundary,options,replyPolicy,semanticParts} from '../packages/interaction-policy/policy.mjs';
 import {apply,liveStyle} from '../packages/interaction-policy/index.mjs';
 import {mkdtempSync,readFileSync,rmSync,utimesSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -117,7 +117,7 @@ for(const requireIngress of [false,true])test(`native Host context preserves the
  try{
   f.event('turn/start',{turn:1});const input={id:'qq-input',source:{kind:'user'}};
   if(requireIngress)f.p.admitInput(input);f.event('user/message',input);
-  for(const kind of ['agent-instructions','runtime-context','skill-catalog','time-context']){
+  for(const kind of HOST_CONTEXT_SOURCES){
    f.event('user/message',{message:{id:kind,source:{kind}}});assert.equal(f.p.background,false);
   }
   f.p.text('生成中的前缀');await f.advance(11);
@@ -136,7 +136,7 @@ test('Host context cannot admit background/Web input or revive canceled output',
    f.event('turn/start');
    if(origin==='cancel'){const input={id:'admitted',source:{kind:'user'}};f.p.admitInput(input);f.event('user/message',input);f.p.stopOutput();}
    else if(origin!=='none')f.event('user/message',{id:'not-admitted',source:{kind:origin}});
-   for(const kind of ['agent-instructions','runtime-context','skill-catalog','time-context'])f.event('user/message',{source:{kind}});
+   for(const kind of HOST_CONTEXT_SOURCES)f.event('user/message',{source:{kind}});
    f.chunk('不应发送');f.message('不应发送');await f.advance(100);assert.deepEqual(f.sent,[],origin);
   }finally{await f.p.dispose();}
  }
@@ -258,4 +258,9 @@ test('the hang-on draft uses the live reminder and wait text',async()=>{
   await draft();assert(streams[1].system.includes('用「唔，」开头'));assert(!streams[1].system.includes('用「嗯，」开头'));
   assert.equal(policy.config.hangOnText,'马上哦。');
  }finally{rmSync(f.dir,{recursive:true,force:true});}
+});
+
+test('the RC.4 projections stay context: ptc-mode, todo-reminder, latest-reminder and plugin-reference',()=>{
+ for(const kind of ['ptc-mode','todo-reminder','latest-reminder','plugin-reference'])assert(HOST_CONTEXT_SOURCES.includes(kind),kind);
+ for(const kind of ['user','schedule','session-auto-resume','agent-message','im','user-question-reply'])assert(!HOST_CONTEXT_SOURCES.includes(kind),kind+' is input, not context');
 });

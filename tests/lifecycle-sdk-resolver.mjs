@@ -14,7 +14,7 @@ const project=new URL('../',import.meta.url).href,root=process.env.DSH_INSTALL_R
 // same run (e.g. the interaction transport used by roles) are covered too.
 const marked=process.env.DSH_HOME&&existsSync(resolvePath(process.env.DSH_HOME,'.dsh-character-test-home')),homes=marked?pathToFileURL(dirname(resolvePath(process.env.DSH_HOME))).href+'/':null,owned=url=>!!url&&(url.startsWith(project)||(!!homes&&url.startsWith(homes)));
 registerHooks({resolve(specifier,context,next){
- if(owned(context.parentURL)||/\/(?:plugin-sources|node_modules)\/dsh-conversation-manager\//.test(context.parentURL??'')){
+ if(owned(context.parentURL)||/\/(?:plugin-sources|node_modules)\/(?:dsh-conversation-manager|dsh-identity-access)\//.test(context.parentURL??'')){
   if(hostAsar&&specifier.startsWith('@deepseek-ai/'))return next(specifier,{...context,parentURL:pathToFileURL(hostAsar+'/dsh/package.json').href});
   if(context.parentURL.includes('/qq-fixture/')&&!specifier.startsWith('.')&&!specifier.startsWith('node:'))return next(specifier,{...context,parentURL:pathToFileURL(process.env.DSH_QQTK_PROJECT+'/node_modules/@tencent-connect/dsh-qqbot/package.json').href});
  }

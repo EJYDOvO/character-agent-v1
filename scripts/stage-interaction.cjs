@@ -10,7 +10,7 @@ const install=require('./installation.cjs').install,yaml=require('js-yaml');
 class Expression{constructor(value){this.value=value;}}
 const schema=yaml.DEFAULT_SCHEMA.extend([new yaml.Type('tag:yaml.org,2002:js',{kind:'scalar',construct:v=>new Expression(v),instanceOf:Expression,represent:v=>v.value})]);
 const archive=require('./host-archive.cjs').openArchive();let creator,version;
-try{version=JSON.parse(archive.read('dsh/package.json')).version;creator=yaml.load(archive.read('dsh/node_modules/@deepseek-ai/dsh-web-app/presets/cordis.patch.yml'),{schema})[0].insert[0];}finally{archive.close();}
+try{version=JSON.parse(archive.read('dsh/package.json')).version;creator=require('./official-creator.cjs').findCreator(yaml.load(archive.read('dsh/node_modules/@deepseek-ai/dsh-web-app/presets/cordis.patch.yml'),{schema}));}finally{archive.close();}
 const control=yaml.load(yaml.dump(creator,{schema}),{schema});control.id='preset-interaction-control';control.config.id='interaction-control';
 creator.id='preset-interaction-creator';creator.config.id='interaction-creator';creator.config.plugins.push(preset('unused',true).config.plugins[0]);
 const result=path.join(home,'result.json'),runId=randomUUID();

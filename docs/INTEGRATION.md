@@ -11,7 +11,7 @@ node scripts/portable.cjs install --qqtk <ABSOLUTE_QQTK_CLONE> --home <NEW_HOME>
 node scripts/portable.cjs verify --qqtk <ABSOLUTE_QQTK_CLONE> --home <NEW_HOME>
 ```
 
-私有配置基于 examples/portable.config.example.json。DSH 0.2.3-alpha.2、Node 24.22.3；构建只读官方 Creator，不复制发行文件进入 Git。Persona 路径、Preset、Home、数据目录、模型、唯一 Owner 与凭据变量显式配置。input:[text,image] 只在实际模型支持图片时声明。
+私有配置基于 examples/portable.config.example.json。DSH 0.3.0-rc.5、Node 24.22.3；构建只读官方 Creator，不复制发行文件进入 Git。Persona 路径、Preset、Home、数据目录、模型、唯一 Owner 与凭据变量显式配置。input:[text,image] 只在实际模型支持图片时声明。
 
 开启 roles 时 prepare 另外装配 QQTK `dsh-identity-access`、写入私有 `identity-owner.json`，并生成 `character`/`character-contact`/`character-guest`（可选 `qq-character` Owner 别名）。已有单 Owner 实例迁移前先停机一致备份；旧 Session、提醒绑定与 Memory 命名空间按 [Identity & Access](IDENTITY-ACCESS.md) 的兼容规则保留，不改 Memory Schema。
 
@@ -61,7 +61,38 @@ node scripts/macos-service.cjs unlock --home <HOME>
 
 设置好上文的宿主和 QQTK 路径后，单独运行 `node scripts/run-macos-switch.mjs` 验证角色隔离、切回后的会话续接和强制中断恢复。它与五项门禁共用测试目录索引，须顺序运行。Windows 可手动触发 Native Host gates，设 `hosted=true` 并指定配套 `qqtk_ref`，在临时运行器上校验安装包和签名后解压测试。两端均使用隔离数据和模拟消息、模型。
 
-## Alpha.2 会话数据与回滚
+## DSH 更新检查
+
+开始宿主适配、发布或升级实例前执行。只跟进官方桌面稳定版，发现新版先报告差异，下载和升级另行确认。
+
+1. 以官方桌面更新源的 `version`、`releaseDate`、`sha512` 为准，两个平台分别核对：
+
+   ```sh
+   curl -fsS -m 15 https://download.deepseek.com/dsh-desk/feeds/mac-arm64/stable-mac.yml
+   curl -fsS -m 15 https://download.deepseek.com/dsh-desk/feeds/win-x64/stable.yml
+   ```
+
+   [GitHub Releases](https://github.com/deepseek-ai/deepseek-harness/releases) 和 npm 会先出现 alpha 版，只作参考。当前固定版本见 [native-host-pin.json](evidence/native-host-pin.json)。
+2. 阅读发布说明和两个 tag 之间的提交，重点核对工具注册、权限与审批、会话格式、子 Agent、Schedule 和 Creator 结构。
+3. 改动不涉及上述接口时，更新两仓固定值并重跑门禁。接口有调整时单独立项适配。alpha 版只记录差异，不适配。
+4. 依次核对安装包 SHA-512 与官方签名，与旧版并存解压，`verify-host.cjs --write-pin` 写入固定值，运行两仓回归、五项门禁、切换测试和[能力对照](#宿主能力对照)。
+5. 全部通过后，停机备份实例再升级。任一项失败则实例保持原版本。
+
+## 宿主能力对照
+
+两个官方签名宿主可重复对照，使用隔离 Home 和本地模拟模型，不需要 QQ、账号或付费模型：
+
+```sh
+node scripts/capability-baseline.cjs --baseline <旧宿主> --candidate <新宿主> --out test-data/capability.json   # --static 只比较安装文件
+```
+
+检查包、工具服务接口、官方 Creator 结构，以及原生 Creator 的工具调用、越界写入、子 Agent 选模、切换与冷恢复。差异须匹配脚本内已审阅的分类，未分类差异或候选宿主不满足的约束以非零状态退出。MCP 服务、审批放行和桌面操作不在该脚本覆盖范围内。
+
+## RC.4 / RC.5 会话数据与回滚
+
+RC.5 相对 RC.4 只调整 pwsh 参数与终端结果显示，会话格式不变。RC.4 沿用 JSONL 后端、Schedule v2 与现有 D1 数据路径，会话文件为 `session.v4.jsonl.zstd`。RC.4 新增多种消息来源与会话来源（如 `side`、`rewind`），Alpha.2 能否读取由 RC.4 写过的会话未验证，宿主回退按候选数据另行检查，并保留切换前快照。切换子 Agent 模型时，RC.4 先按目标模型的 `contextWindow` 检查上下文，未声明容量则拒绝切换后的回合。
+
+## Alpha.2 会话数据与回滚（历史）
 
 Alpha.2 沿用默认 JSONL 和现有 D1 数据路径。验证升级时使用独立 Home，保留切换前的数据快照。旧 Host 会拒绝读取含有 Alpha.2 新增的 `workspace-root/change` 事件的会话，因此宿主版本回退前须按候选数据做可读性验证。恢复切换前快照会回到快照时点。详见 [上游持久化变更](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.2/docs/persistence-changes/2026-11-13-workspace-root-change.zh.md)。
 
@@ -130,7 +161,7 @@ SQLite WAL 允许保留前一轮 checkpoint 的物理尾部。门禁按官方 WA
 QQTK 的只读能力探测（只输出 policy/diff，不写 Profile；当前支持环境凭据的 OpenAI-compatible /models）：
 
 ```sh
-node <QQTK>/maintenance/model-budget-probe.mjs --profile <PROFILE> --home <HOME> --provider <PROVIDER> --runtime-version 0.2.3-alpha.2
+node <QQTK>/maintenance/model-budget-probe.mjs --profile <PROFILE> --home <HOME> --provider <PROVIDER> --runtime-version 0.3.0-rc.5
 ```
 
 它拒绝缺少容量、非法容量、重复路由、超大响应和重定向。可先使用 DSH Models 页原生发现；其他协议或凭据方式使用原生发现并人工审核。探测结果须经管理员审核再应用，仅将差异字段添加到现有模型对象，不覆盖提供商、凭据或输入模态。无法发现容量时填写经复核的手动声明，source=reviewed-manual，不能随意补默认值。
@@ -138,7 +169,7 @@ node <QQTK>/maintenance/model-budget-probe.mjs --profile <PROFILE> --home <HOME>
 将配套 model-policy.json 放在目标 Profile，包含 schemaVersion=1、profile、testedRuntime、maxAgeDays（默认30，最多90）以及模型记录（provider/id/contextWindow/maxTokens/endpointSha256/source/observedAt）。策略不含密钥或明文服务地址。端点、模型集合、数值、目标运行时或 Profile 名称改变，均须重新复核；证据过期须重新探测或人工核实，不应只修改日期。
 
 ```sh
-node <QQTK>/maintenance/model-budget-check.mjs --profile <PROFILE> --runtime-version 0.2.3-alpha.2
+node <QQTK>/maintenance/model-budget-check.mjs --profile <PROFILE> --runtime-version 0.3.0-rc.5
 ```
 
 pin-check 的 pre-switch/post-switch 已调用此门禁；模型定义存在但缺少策略或预算时失败。候选与实际 Profile 的策略 profile 字段应各自匹配目录名。检查全程只读，不发网络请求、不安装插件、不修改配置。没有声明自定义模型的官方内置目录无需此实例策略。

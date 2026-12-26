@@ -7,7 +7,9 @@ const files=Object.fromEntries(['binding','state','prefs','schedule','sessions']
 const presetId=get('preset'),read=file=>JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,'')),hash=s=>createHash('sha256').update(s).digest('hex');
 if(!process.env.DSH_INSTALL_ROOT||!path.isAbsolute(process.env.DSH_INSTALL_ROOT))throw Error('Set absolute DSH_INSTALL_ROOT; run using its Electron with ELECTRON_RUN_AS_NODE=1');
 const hostAsar=createRequire(import.meta.url)('./host-runtime.cjs').hostLayout(process.env.DSH_INSTALL_ROOT).asar;
-if(read(hostAsar+'/dsh/package.json').version!=='0.2.3-alpha.2')throw Error('Audit requires revalidation against this DSH build');
+// Revalidate against every new Host before changing this version: the audit reads its Schedule
+// storage and Session headers directly. It does not follow the native Host pin automatically.
+if(read(hostAsar+'/dsh/package.json').version!=='0.3.0-rc.5')throw Error('Audit requires revalidation against this DSH build');
 // DSH 0.2.2 reads Schedule v1 rows unchanged and writes v2 on the next edit or
 // delivery. Mirror its decoding: an explicit target wins; otherwise the v1
 // Session binding is a fixed target; a row with neither has a create-once

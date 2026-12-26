@@ -4,12 +4,12 @@
 
 ## 目标架构
 
-以下为 2026-12-20 确认的开发方向，适配目标为 DSH 0.3.0-rc.4。当前安装仍按 [Alpha.2 接入说明](INTEGRATION.md) 执行。单仓多包统一维护，依赖按能力组合，保留独立发布和一键装配完整角色系统两种用法。
+以下为 2026-12-20 确认的开发方向，适配目标为 DSH 0.3.0-rc.5。安装按 [接入说明](INTEGRATION.md) 执行。单仓多包统一维护，依赖按能力组合，保留独立发布和一键装配完整角色系统两种用法。
 
 | 组合 | 职责与边界 |
 |---|---|
 | DSH 原生入口 | 保留原生 Agent、Creator、模型、工具、Skills、MCP、Session、Schedule 和审批。升级时以原生运行结果为基线，分别标注角色策略限制、桌面专属交互和适配缺口 |
-| 官方 IM 与可选增强插件 | 普通 Agent 可独立接入。官方负责平台连接、消息持久化和回执，增强插件负责身份、路由、远程审批、命令和授权通知。每个账号仅一个网关，每个会话仅一个当前路由写入者 |
+| 官方 IM 与可选增强插件 | 长期方向，满足[触发条件](STATUS.md#官方-im-触发条件)前沿用 QQTK 网关。普通 Agent 可独立接入。官方负责平台连接、消息持久化和回执，增强插件负责身份、路由、远程审批、命令和授权通知。每个账号仅一个网关，每个会话仅一个当前路由写入者 |
 | 通用 Memory 与 Worker | 可分别用于普通 Agent。记忆按可信主体与用途授权，[专业 Worker](WORKERS.md#执行与选模目标)复用原生委派，按任务授予执行范围 |
 | Character | 个人助理能力与独立人格并存。主角色默认派生完整 Creator，统一面对用户、委派和交付。日程、文件、任务和知识库按显式授权共享，角色经历、关系、私聊与私人记忆默认独立 |
 | Supervisor | 独立提供 macOS 与 Windows 启停、监测、单活和切换恢复。按实际通道检查上线状态，区分进程启动、凭据可用和网关就绪 |
@@ -22,7 +22,7 @@
 
 | 交互 | 接入策略 | 核心验证 |
 |---|---|---|
-| 即时消息 | 私信、群聊走[官方 IM](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/im/README.zh.md) 与增强插件。按平台、机器人账号、聊天、用户身份和角色确定会话范围 | 不同聊天和角色不能串用历史，撤权、切换或重启后旧请求不能借新身份发送 |
+| 即时消息 | 私信、群聊现由 QQTK 网关接入，迁移后走[官方 IM](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/im/README.zh.md) 与增强插件。按平台、机器人账号、聊天、用户身份和角色确定会话范围 | 不同聊天和角色不能串用历史，撤权、切换或重启后旧请求不能借新身份发送 |
 | 非实时内容 | 博客、贴文、动态和评论由独立内容插件处理。保留平台对象 ID、作者、原帖、父评论、正文、附件、可见范围、修订和发布时间。邮件保留自身线程关系 | 迟到或重复事件不重复处理，原文变化能触发复核，回复指向正确的内容与账号 |
 | 软件操作 | 优先官方 API/SDK 与成熟 [Connector、MCP 或 CLI](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/connector/README.zh.md)。低频网页任务可用 [Browser Use](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/docs/subsystems/browser-use.zh.md)，客户端可用 [Computer Use](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/docs/user/guide/computer-use.zh.md)。高频流程再固化为插件或技能 | 仅在平台允许自动化且账号获权时操作。锁屏、登录验证、账号不明或无法可靠限制动作时暂停，交人工处理。应用访问许可不代替业务授权，子 Agent 也要复核 |
 

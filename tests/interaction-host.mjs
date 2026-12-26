@@ -4,6 +4,7 @@ import {pathToFileURL} from 'node:url';import path from 'node:path';
 import {registerHooks} from 'node:module';
 import {deflateSync} from 'node:zlib';
 import {hostAsar} from './host-asar.mjs';
+import {toolNames} from './host-tools.mjs';
 const sdk=hostAsar()+'/dsh/node_modules/@deepseek-ai/';
 const {LlmAdapter,createUserMessage}=await import(pathToFileURL(sdk+'dsh-llm/lib/index.js').href);
 const {defineTool}=await import(pathToFileURL(sdk+'dsh-tools/lib/index.js').href);
@@ -50,7 +51,7 @@ export function apply(ctx,config){
    const base=await create('interaction-control'),full=await create('interaction-creator');
    // Some native per-Agent tool registrations settle asynchronously after create.
    const toolsReady=Date.now()+2000;while(!ctx.tools.get('subagent',full)&&Date.now()<toolsReady)await sleep(20);
-   assert.deepEqual([...ctx.tools.view(base).visible.keys()].sort(),[...ctx.tools.view(full).visible.keys()].sort());
+   assert.deepEqual(toolNames(ctx,base).sort(),toolNames(ctx,full).sort());
    assert(!ctx.agentPresets.serviceFor(base,'interactionPolicy'));
    const fullService=ctx.agentPresets.serviceFor(full,'interactionPolicy');assert(fullService);assert.throws(()=>fullService.get(a));assert.throws(()=>service.get(full));
    report.checks.push('Actual Creator tool parity and two enabled Preset services remain isolated');

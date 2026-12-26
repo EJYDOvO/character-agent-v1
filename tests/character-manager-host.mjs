@@ -67,7 +67,7 @@ export function apply(ctx,config){
    };
    const record=peer=>manager.getSessionRecord('c2c',peer);
    const one=turn=>{assert.equal(turn.requests.length,1,'one model request per turn');return turn.requests[0];};
-   const noTools=(peer,request)=>{assert.equal(request.tools,0,peer+' request offers no tools');assert.equal(ctx.tools.schemas(record(peer).agent).length,0,peer+' sees no tools');};
+   const noTools=(peer,request)=>{assert.equal(request.tools,0,peer+' request offers no tools');assert.equal(ctx.tools.getAll(record(peer).agent).length,0,peer+' sees no tools');};
    const health=()=>JSON.parse(fs.readFileSync(config.current+'/runtime-health.json','utf8'));
    const phaseFile=config.cwd+'/character-manager-phase1.json';
 

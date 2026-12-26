@@ -82,7 +82,7 @@ Hang on 仅适用于已登记的交互入站、Agent running、无审批/问答�
 
 ## 权限、取消与维护
 
-QQ 必须先登记可信 native UserMessage。runtime-context、skill-catalog、time-context、agent-instructions 仅是上下文，不消费入站登记，也不能解除后台抑制。Schedule、Web、未知来源不得借 QQ 绑定串台。
+QQ 必须先登记可信 native UserMessage。runtime-context、skill-catalog、time-context、agent-instructions、ptc-mode、todo-reminder、latest-reminder、plugin-reference 仅是上下文，不消费入站登记，也不能解除后台抑制。Schedule、Web、未知来源不得借 QQ 绑定串台。
 
 /stop 先抑制未发送显示，再执行既有原生取消。明确“更正：”由可信入口调用 revise（即显式的 intervene）：纯文本阶段 cancel + followup；工具已请求或执行阶段不确定时只 steer，不承诺撤销副作用。普通新消息的处理见上文“执行期间的新消息”。移除插件会取消未完成的显示队列。
 
