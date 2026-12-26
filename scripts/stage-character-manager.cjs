@@ -66,9 +66,11 @@ async function phase1(){
  plugins[plugins.findIndex(p=>p.id==='persona')]=personaRow('owner');
  plugins.find(p=>p.id==='communication-interaction').config.compiledFile=current+'/compiled.json';
  const {rolePresets,TOOL_SCOPE}=await import(local('packages/character-definition/role-presets.mjs'));
+ const {executorPreset}=await import(local('packages/character-definition/workers.mjs')),executor=executorPreset(),own={'dsh-character-work/fs.mjs':'packages/character-work/fs.mjs','dsh-character-memory-tools/worker-scope.mjs':'packages/character-memory-tools/worker-scope.mjs'};
+ for(const plugin of executor.config.plugins.flatMap(p=>p.group?p.config:[p]))if(own[plugin.name])plugin.name=local(own[plugin.name]);
  const presets=rolePresets({owner,publicPersonaRow:personaRow('public'),legacyOwner:'qq-character'});
  for(const preset of presets)for(const plugin of preset.config.plugins)if(plugin.name===TOOL_SCOPE)plugin.name=pathToFileURL(toolkit+'/plugin-sources/dsh-identity-access/tool-scope.mjs').href;
- inserted.splice(inserted.indexOf(owner),1,...presets);
+ inserted.splice(inserted.indexOf(owner),1,executor,...presets);
  inserted.splice(inserted.indexOf(row('character-identity'))+1,0,{id:'character-manager',name:local('packages/character-manager/index.mjs'),config:{root:data,maintenanceDirectory:data+'/maintenance',featuresFile:data+'/maintenance/features.json'}},
   {id:'character-console',name:local('packages/character-console/index.mjs'),config:{directory:current,root:data,rolePresets:['character-contact','character-guest']}},
   // The gate runs at any hour and right after a conversation.

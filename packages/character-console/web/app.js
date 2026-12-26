@@ -10,6 +10,7 @@ const EVENTS = {scheduled_reminder: '提醒', task_activity: '任务进度', tas
 const TASK = {running: '运行中', active: '等待下次', paused: '已暂停', ended: '已结束', cancelled: '已取消', failed: '创建失败', creating: '正在创建', schedule_mismatch: '计划不一致'};
 const RUN = {running: '运行中', completed: '已完成', failed: '失败', interrupted: '已中断', needs_review: '需要检查', cancelled: '已取消', unrecorded: '没有记录'};
 const INTENT = {pending: '等待', fired: '当时会联系你', dropped: '已放弃', cancelled: '已取消', expired: '已过期'};
+const HANDED = {running: '进行中', finished: '已结束', failed: '失败', cancelled: '已停止', interrupted: '已中断'};
 const WHY = {quiet_hours: '在休息时段', recent_conversation: '刚聊过', unanswered: '前几次还没有回应', daily_limit: '当天次数已满', min_interval: '离上次太近'};
 const USE = {chat: '聊天', task: '长期任务', visitor: '其他账号', other: '未归属'};
 const PURPOSE = {'memory-extraction': '记忆整理', 'memory-consolidation': '记忆整理', 'interaction-hang-on': '提示和插话判断', 'interaction-judge': '提示和插话判断'};
@@ -96,7 +97,7 @@ export function start({document, fetch, setInterval, clearInterval}) {
     ];
   }
 
-  async function tasks() { return [await taskList(), await attention(), await folders()]; }
+  async function tasks() { return [await taskList(), await attention(), await work()]; }
 
   // What the character would ask about later. Nothing is sent yet; the page says so.
   async function attention() {
@@ -116,10 +117,16 @@ export function start({document, fetch, setInterval, clearInterval}) {
   }
 
   // Folders the Owner lets the character write. Withdrawing is the only change made here.
-  async function folders() {
+  async function work() {
     let list;
     try { list = await call(WORK, 'list'); } catch (error) { if (error instanceof Disabled) return null; throw error; }
-    return [el('h2', {}, '可写文件夹'),
+    const handed = list.tasks.length > 0 && [el('h2', {}, '交给执行者的事'), list.tasks.map(task => {
+      const box = el('div', {});
+      return el('article', {class: 'item'}, el('div', {class: 'row'}, el('h3', {}, task.title), el('span', {class: 'tag'}, word(HANDED, task.status))), el('p', {class: 'text'}, task.output),
+        el('div', {class: 'row'}, muted(task.endedAt ? `${time(task.endedAt)} 结束${task.files === null ? '，没有产物清单' : `，改动 ${task.files} 个文件`}` : `${time(task.startedAt)} 开始`),
+          task.status === 'running' && button('停止', () => askThen(box, '停止后，已经写好的文件会留下。', [['确定停止', 'cancel', {id: task.id}]], {path: WORK, view: 'tasks'}))), box);
+    })];
+    return [handed, el('h2', {}, '可写文件夹'),
       list.unreadable && el('p', {class: 'bad'}, '授权记录读不出来，现在没有任何文件夹可写。'),
       !list.unreadable && !list.grants.length && el('p', {}, '没有。角色需要写工作目录以外的文件夹时，会先请你批准。'),
       list.grants.map(grant => {

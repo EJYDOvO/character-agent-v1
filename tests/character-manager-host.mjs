@@ -9,8 +9,9 @@ import fs from 'node:fs';import path from 'node:path';import assert from 'node:a
 import {LlmAdapter} from '@deepseek-ai/dsh-llm';
 import {fixtureOwnerCookie} from './fixture-owner-cookie.mjs';
 import {NEUTRAL_PERSONA,readCompiled,writeJsonAtomic} from '../packages/character-manager/compiled.mjs';
+import {executorHarness,executorTurn} from './executor-scenarios.mjs';
 import {approvePublic} from '../packages/character-manager/compile.mjs';
-export const inject=['agents','agentPresets','agentIO','conversationManager','llm','tools','sessions','schedule','webServer','characterConsole','characterAttention'];
+export const inject=['agents','agentPresets','agentIO','conversationManager','llm','tools','sessions','schedule','webServer','characterConsole','characterAttention','characterWork','subagents'];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const noYaml=()=>{throw Error('JSON cards only');};
 // Text the Host must pass through verbatim: single braces and replacement patterns are not macros.
@@ -21,7 +22,11 @@ const SHARED='SHARED_FACT_MARK 我对花生过敏',WITHDRAWN='WITHDRAWN_FACT_MAR
 export function apply(ctx,config){
  // Every model request: the system prompt, the whole request and how many tools it offered.
  const requests=[],called=new Set();
- class Fixture extends LlmAdapter{async *stream(request){
+ class Fixture extends LlmAdapter{
+ async resolveModel(provider,model){return {provider,id:model,name:model,inputModalities:['text','image'],context:{contextWindow:1000000}};}
+ async *stream(request){
+  const handed=await executorTurn(request);
+  if(handed){let i=0;for(const {id,name,args} of handed)yield {type:'tool-call-delta',index:i++,id,name,argumentsDelta:JSON.stringify(args)};if(!i)yield {type:'text-delta',index:0,text:'{"worker":"worker-executor","status":"ok"}'};yield {type:'finish',reason:{kind:i?'tool-use':'stop'}};return;}
   // Alpha logs prompt deltas. Fold the source records to inspect the current
   // instructions, and retain the raw request for cross-audience privacy checks.
   const active=new Map(), notices=[];
@@ -88,6 +93,7 @@ export function apply(ctx,config){
     assert.equal(new Set(wrote).size,1,'file tool and terminal agree: '+label+' '+wrote);return wrote[0];};
 
    const attention=ctx.get('characterAttention'),intent=topic=>attention.list().find(i=>i.topic===topic),after=ms=>new Date(Date.now()+ms).toISOString();
+   const executor=executorHarness({ctx,config,use,owner:()=>record('mock-owner').agent});
    if(phase===1){
     const origin=ctx.webServer.getOrigin(),cookie=await fixtureOwnerCookie(ctx);
     const list=headers=>fetch(origin+'/character-manager/api',{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify({operation:'list'})});
@@ -171,6 +177,8 @@ export function apply(ctx,config){
     assert.equal(await canWrite('sibling',other),false,'the folder next to it stays closed');assert.equal(await canWrite('link',granted+'/way-out'),false,'so does a link that leads out');
     assert.deepEqual(fs.readdirSync(other),[]);
     scenario('grant','Folder grant: refused, then one native approval opens exactly that folder to the file tool and the terminal; its sibling, a link out and the installation stay closed');
+    const refused=await executor.boundary();await executor.unbound();
+    scenario('executor',`Executor: works on its inputs and output folder with the native file tools; ${refused} calls on every other way (absolute, .., links, letter case, another task, the character's data) are refused and nothing leaks; two tasks at once stay apart; without a task there is no file; the native subagent tool cannot start it`);
     // Attention intents: noted by a tool call, checked by the program alone.
     const note=(topic,ms)=>use('character_attention',{action:'add',topic,due_at:after(ms)});
     await note('面试',1500);await note('体检',1500);await note('复诊',30000);
@@ -206,7 +214,9 @@ export function apply(ctx,config){
     assert.equal(record('mock-visitor').sessionId,previous.visitorSession,'A resumes its explicit Session');
     assert(visitorRequest.body.includes('VISITOR_A_HISTORY_MARK'),'the explicit Session retains A’s history');
     assert.equal(await canWrite('return',granted),true,'the grant is in force again after two restarts');assert.equal(approvals.length,0,'without another approval');
-    assert.match(await use('work_release',{}),/released/);assert.equal(await canWrite('released',granted),false,'released at once');
+    await executor.ends(granted,async()=>assert.match(await use('work_release',{}),/released/));
+    scenario('executorEnds','Executor: loses its folder the moment the grant is withdrawn, and stops when the character cancels the task');
+assert.equal(await canWrite('released',granted),false,'released at once');
     scenario('grantReturn','Folder grant of A: restored in a new Host process without asking, closed at once by work_release');
     scenario('return','Guest conversations with derived and explicit routes return to their original Sessions and history');
     report.ok=true;return;

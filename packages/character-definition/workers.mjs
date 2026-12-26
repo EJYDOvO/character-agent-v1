@@ -1,10 +1,23 @@
-import {workerRoles,professionalWorkerIds,selectedWorkerIds,workerPersona} from '../character-memory-tools/worker-policy.mjs';
+import {workerRoles,professionalWorkerIds,selectedWorkerIds,workerPersona,executorId,executorPersona} from '../character-memory-tools/worker-policy.mjs';
 export {professionalWorkerIds,selectedWorkerIds};
 export function workerPreset(id='worker-general'){
  if(!Object.hasOwn(workerRoles,id))throw Error('Unknown Worker preset');
  return {id:'preset-'+id,name:'@deepseek-ai/dsh-agent-preset',config:{id,name:id,description:workerRoles[id].purpose,plugins:[
   {id:'persona',name:'@deepseek-ai/dsh-persona',config:{prefix:workerPersona(id)}},
   {id:'worker-tool-scope',name:'dsh-character-memory-tools/worker-scope.mjs'}
+ ]}};
+}
+// The one Worker with files. It is not on the native whitelist: only work_delegate starts it, after binding it to a task.
+// `fs` is isolated for this group, so the native file tools here use the task's file service and the Host keeps its own.
+export function executorPreset(){
+ return {id:'preset-'+executorId,name:'@deepseek-ai/dsh-agent-preset',config:{id:executorId,name:executorId,description:'只在交给它的文件里完成一件事。',plugins:[
+  {id:'persona',name:'@deepseek-ai/dsh-persona',config:{prefix:executorPersona}},
+  {id:'files',name:'cordis:group',group:true,isolate:{fs:true},config:[
+   {id:'task-files',name:'dsh-character-work/fs.mjs'},
+   {id:'tool-fs',name:'@deepseek-ai/dsh-tool-fs'},
+   {id:'tool-fs-search',name:'@deepseek-ai/dsh-tool-fs-search',config:{sampleOverCapGlobResults:false}}
+  ]},
+  {id:'worker-tool-scope',name:'dsh-character-memory-tools/worker-scope.mjs',config:{allow:[]}}
  ]}};
 }
 export function configureWorkers(character,specialists=[],community=[]){

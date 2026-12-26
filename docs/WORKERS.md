@@ -6,7 +6,7 @@
 
 以下是 RC.4 适配与复杂任务的目标，现有默认权限见下节。主角色可直接完成任务，也可委派分析和执行。原生 Agent 保留独立入口，Character 负责核验结果和对用户交付。
 
-- 通过原生 Preset 提供可编辑模板。General 做通用分析，Explore 按授权只读文件与代码，Librarian 检索资料，Oracle 分析指定材料，Metis 澄清风险，Planner 拟定计划，Momus 与可选 Review 评审。新增 Executor 在授权工作区执行命令、生成文件。分析结果和计划不授予执行权。
+- 通过原生 Preset 提供可编辑模板。General 做通用分析，Explore 按授权只读文件与代码，Librarian 检索资料，Oracle 分析指定材料，Metis 澄清风险，Planner 拟定计划，Momus 与可选 Review 评审。Executor 目前是文件版：在指定文件夹里生成文件，不能执行命令。分析结果和计划不授予执行权。
 - 每个 Worker 可配置默认模型、推理强度、是否允许主角色动态选模、工具、Skills、MCP、文件与网络范围、终端、继续委派、深度、并发和任务预算。优先使用原生能力，管理页标出实际生效值。无法执行的限制应明确拒绝相应操作。
 - 保留[原生子 Agent 模型切换](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/subagent/subagent/README.zh.md)。验证启动选模、运行中切换、冷恢复、父子通信、并发与取消。切换模型不得改变身份或工具权限，也不应改写其他 Worker 和用户的默认模型。
 - 委派时限制工具与数据范围。子 Agent 不接收主角色的一次性授权、私有记忆句柄或账号凭据。额外授权需求交回主角色走原生审批。桌面操作授权可能覆盖子 Agent，须单独验证其应用、账号和操作范围。
@@ -51,6 +51,7 @@ Root 的白名单/一级深度不变。Worker 默认没有委派插件；即使�
 | worker-momus | 计划、回滚与验收评审 |
 | worker-planner | 复杂任务的计划草案；不接管 Root 调度 |
 | worker-review | 可选兼容审阅角色 |
+| worker-executor | 只在交给它的文件里完成一件事；由 `work_delegate` 启动，不在原生 `subagent` 名单里，见 [character-work](../packages/character-work/README.md#交给执行者) |
 
 前七项由 Core 构建声明。`private/build-config.json` 的 `specialistWorkers:["worker-review"]` 按需增加 review，不需要 Extras。Persona 允许使用真实装配的能力补充证据，缺材料或能力时报告 blocked/needs_input，不假装已搜索或执行。
 

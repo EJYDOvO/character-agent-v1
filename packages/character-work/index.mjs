@@ -6,10 +6,11 @@ import os from 'node:os';
 import path from 'node:path';
 import {Grants} from './grants.mjs';
 import {WorkService} from './service.mjs';
+import {WorkTasks} from './tasks.mjs';
 
 export const name = 'character-work';
-export const inject = ['characterIdentity', 'sandboxPolicy', 'approval'];
-const API_PATH = '/character-work/api';
+export const inject = ['characterIdentity', 'sandboxPolicy', 'approval', 'subagents'];
+const API_PATH = '/character-work/api', EXECUTOR = 'worker-executor';
 
 /**
  * @param {object} ctx
@@ -22,13 +23,17 @@ export function apply(ctx, config = {}) {
   if (!Array.isArray(protect) || protect.some(place => typeof place !== 'string' || !path.isAbsolute(place))) throw Error('Invalid character work option: protect');
   const {characterId} = JSON.parse(fs.readFileSync(path.join(directory, 'binding.json'), 'utf8').replace(/^\uFEFF/, ''));
   if (typeof characterId !== 'string' || !characterId) throw Error('The character binding names no character');
-  const grants = new Grants({
-    file: path.join(directory, 'work-grants.json'), characterId, home: os.homedir(),
-    protect: [...protect, directory, ...(process.env.DSH_HOME ? [path.resolve(process.env.DSH_HOME)] : [])],
+  const places = {home: os.homedir(), protect: [...protect, directory, ...(process.env.DSH_HOME ? [path.resolve(process.env.DSH_HOME)] : [])]};
+  const grants = new Grants({file: path.join(directory, 'work-grants.json'), characterId, ...places});
+  const tasks = new WorkTasks({
+    file: path.join(directory, 'work-tasks.json'), characterId, ...places, writable: () => grants.writable(),
+    start: ({childId, parent, cwd, label, prompt, signal}) => ctx.subagents.startActivation({provider: 'spawn', agentPreset: EXECUTOR, childId, parent, cwd, label, prompt: [{type: 'text', text: prompt}], signal, delivery: 'parent', maxDepth: 1}),
   });
+  ctx.effect(() => () => tasks.close());
+  if (tasks.broken) ctx.logger?.warn('The record of handed-over tasks is unreadable; the Executor gets no file');
   if (grants.broken) ctx.logger?.warn('The record of folder grants is unreadable; no folder is granted');
   const service = new WorkService({
-    grants, identity: ctx.get('characterIdentity'), approval: ctx.get('approval'),
+    grants, tasks, workspaceOf: session => ctx.sandboxPolicy.resolve({session}).workspaceRoot, identity: ctx.get('characterIdentity'), approval: ctx.get('approval'),
     register: (session, folder) => ctx.sandboxPolicy.registerWritableRoot(session, folder),
   });
   ctx.on('agent/disposed', ({agent}) => service.forget(agent));
@@ -40,7 +45,7 @@ export function apply(ctx, config = {}) {
     const handler = web.ownerHttp.handler({
       connection: web.connection, origin: () => web.webServer.getOrigin(), path: API_PATH, maxBytes: 4096, isClosed: () => closed,
       dispatch: request => service.dispatch(request), unavailable: 'Folder grants unavailable', code: 'work',
-      failure: error => (/Revision conflict|not in force/.test(error.message) ? {status: 409, message: '这项授权已经变了，请刷新后再试。'} : {status: 400, message: 'Request could not be answered'}),
+      failure: error => (/Revision conflict|not in force|not running|No such task/.test(error.message) ? {status: 409, message: '这一项已经变了，请刷新后再试。'} : {status: 400, message: 'Request could not be answered'}),
     });
     web.effect(() => {
       const release = web.webServer.register({kind: 'prefix', path: '/character-work', auth: 'required', handler});

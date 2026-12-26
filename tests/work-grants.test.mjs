@@ -22,7 +22,7 @@ function world(t) {
   w.agent = id => { if (!agents.has(id)) agents.set(id, {id, session: {header: {id}}}); return agents.get(id); };
   w.start = characterId => {
     w.grants = open(characterId);
-    return new WorkService({
+    return new WorkService({tasks: {list: () => []},
       grants: w.grants,
       identity: {
         forSession(id) { if (!w.current.has(id)) throw Error('Unauthorized Session'); return {}; },
@@ -127,11 +127,11 @@ test('releasing takes effect at once, for one folder or for all', async t => {
 test('the Owner page lists grants in force and withdraws the one it showed', async t => {
   const w = world(t), work = w.start(), agent = w.agent('s1'); w.current.add('s1');
   await work.request(agent, {purpose: '整理', folders: [w.docs]}, {}); await work.request(agent, {purpose: '导出', folders: [w.other]}, {});
-  const [first, second] = work.dispatch({operation: 'list'}).grants;
+  const [first, second] = (await work.dispatch({operation: 'list'})).grants;
   assert.deepEqual([first.purpose, first.folders, second.purpose], ['整理', [w.docs], '导出']);
-  assert.throws(() => work.dispatch({operation: 'revoke', id: first.id, revision: first.revision + 1}), /Revision conflict/);
-  for (const bad of [null, {operation: 'grant'}, {operation: 'list', x: 1}, {operation: 'revoke', id: 1, revision: 1}]) assert.throws(() => work.dispatch(bad), /Invalid request/);
-  assert.deepEqual(work.dispatch({operation: 'revoke', id: first.id, revision: first.revision}).grants.map(g => g.purpose), ['导出']);
+  await assert.rejects(work.dispatch({operation: 'revoke', id: first.id, revision: first.revision + 1}), /Revision conflict/);
+  for (const bad of [null, {operation: 'grant'}, {operation: 'list', x: 1}, {operation: 'revoke', id: 1, revision: 1}]) await assert.rejects(work.dispatch(bad), /Invalid request/);
+  assert.deepEqual((await work.dispatch({operation: 'revoke', id: first.id, revision: first.revision})).grants.map(g => g.purpose), ['导出']);
   assert.deepEqual(writable(w), [w.other]);
 });
 
@@ -149,4 +149,14 @@ test('a hand-edited record cannot open a protected folder', t => {
   const file = path.join(w.data, 'work-grants.json'), record = JSON.parse(fs.readFileSync(file, 'utf8'));
   record.grants[0].roots.push({path: w.instance, access: 'write'}); fs.writeFileSync(file, JSON.stringify(record));
   w.start().sync(agent); assert.deepEqual(writable(w), [w.docs]); assert(work0);
+});
+
+test('only the Owner Session hands over tasks and reads their results; a Session that is no task has no files', async t => {
+  const w = world(t), work = w.start(), agent = w.agent('s1'), task = {id: 't', title: '整理', status: 'finished', output: w.docs, startedAt: 'x', endedAt: 'y', goal: 'g', acceptance: 'a', inputs: [], files: [], unlisted: 0, report: 'r'}, seen = []; w.current.add('s1');
+  work.workspaceOf = () => w.docs; work.tasks = {list: () => [task], delegate: async (...args) => { seen.push(args); return {id: 't'}; }, result: async () => task, cancel: async () => task, roots: id => (id === 'child' ? {read: [], write: []} : undefined)};
+  const signal = AbortSignal.timeout(1000); await work.delegate(agent, {title: 'x'}, {signal}); assert.deepEqual(seen, [[agent, {title: 'x'}, {workspace: w.docs, signal}]]);
+  assert.deepEqual((await work.task(agent, {action: 'list'})).tasks.map(x => Object.keys(x).join()), ['id,title,status,output,startedAt,endedAt']); assert.equal((await work.task(agent, {action: 'result', id: 't'})).report, 'r');
+  for (const args of [{action: 'result'}, {action: 'start', id: 't'}]) await assert.rejects(work.task(agent, args));
+  await assert.rejects(async () => work.delegate(w.agent('stranger'), {}, {signal}), /Unauthorized/); await assert.rejects(work.task(w.agent('stranger'), {action: 'list'}), /Unauthorized/); assert.equal(seen.length, 1);
+  assert(work.rootsOf('child')); assert.equal(work.rootsOf('s1'), undefined); assert.equal(work.rootsOf(undefined), undefined);
 });

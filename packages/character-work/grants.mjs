@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {protectedReason, realFolder} from './paths.mjs';
+import {saveJson} from './json-file.mjs';
 
 export const MAX_FOLDERS = 5, MAX_HOURS = 720, DEFAULT_HOURS = 24;
 const MAX_ACTIVE = 20, KEEP_ENDED = 50, MAX_PURPOSE = 200;
@@ -77,9 +78,7 @@ export class Grants {
   #save(records) {
     const over = g => !!g.revokedAt || Date.parse(g.expiresAt) <= this.now(), old = new Set(records.filter(over).slice(0, -KEEP_ENDED));
     const kept = records.filter(g => !old.has(g));
-    const temporary = this.file + '.tmp', handle = fs.openSync(temporary, 'w', 0o600);
-    try { fs.writeFileSync(handle, JSON.stringify({version: 1, grants: kept}, null, 1)); fs.fsyncSync(handle); } finally { fs.closeSync(handle); }
-    fs.renameSync(temporary, this.file);
+    saveJson(this.file, {version: 1, grants: kept});
     this.records = kept;
   }
 }

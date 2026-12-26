@@ -10,7 +10,7 @@
 |---|---|
 | packages/character-definition | Character Card V3/V2/V1 角色卡读取、校验与 Persona 渲染；Creator 构建派生 |
 | packages/character-console | Owner 的角色管理页（`/character/`），以及只读的运行状态与用量汇总 |
-| packages/character-work | Owner 批准一次后可写的文件夹，重启后恢复，可随时收回 |
+| packages/character-work | Owner 批准一次后可写的文件夹；把只涉及指定文件的事交给执行者 |
 | packages/character-attention | 记录以后值得主动关心的事和当时该不该联系，目前不发送 |
 | packages/character-manager / memory-semantic | 可选多角色管理与 L2 语义召回 |
 | packages/character-identity | Owner、可信 Session、Memory 授权与通知 Outbox |

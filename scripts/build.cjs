@@ -9,7 +9,7 @@ const dump=v=>yaml.dump(v,{schema,noRefs:true,lineWidth:120});
 const write=(rel,body)=>{fs.mkdirSync(path.dirname(root+'/'+rel),{recursive:true});fs.writeFileSync(root+'/'+rel,body);};
 async function main(){
  const {loadCard}=await import('../packages/character-definition/card.mjs');
- const {workerPreset,configureWorkers,selectedWorkerIds}=await import('../packages/character-definition/workers.mjs');
+ const {workerPreset,executorPreset,configureWorkers,selectedWorkerIds}=await import('../packages/character-definition/workers.mjs');
  const {communityWorkerIds}=await import('../packages/character-memory-tools/worker-policy.mjs');
  const settings=require('./build-settings.cjs')();
  // With the character manager the Persona is read at runtime: nothing of a card is built in.
@@ -52,10 +52,10 @@ async function main(){
  {id:'qq-remote-ops',name:'dsh-remote-ops-local',config:{root:install.replaceAll('\\','/')}},
  {id:'im-qqbot',name:'dsh-character-qq-adapter',config:{preset:settings.presetId,access:{c2cMode:'allowlist',c2cAllow:[],groupMode:'disabled',groupAllow:[]},...roleHost?.qq}},
  {id:'character-console',name:'dsh-character-console',config:{directory:settings.dataDirectory,...(manager?{root:manager.root}:{}),rolePresets:roleHost?roleHost.characterIdentity.roles.presets:[]}},
- // Folder grants never reach the installation, this source, the skills or the card.
  {id:'character-attention',name:'dsh-character-attention',config:{directory:settings.dataDirectory}},
+ // Folder grants never reach the installation, this source, the skills or the card.
  {id:'character-work',name:'dsh-character-work',config:{directory:settings.dataDirectory,protect:[install,root,settings.skillsDirectory,...(manager?[]:[settings.card.cardPath,settings.card.systemRulesPath,settings.card.reminderPath])].filter(Boolean)}},
- ...(manager?[{id:'character-manager',name:'dsh-character-manager',config:{root:manager.root,maintenanceDirectory:manager.root+'/maintenance',featuresFile:install.replaceAll('\\','/')+'/maintenance/features.json',profileFile:manager.root+'/profiles/desktop/cordis.patch.yml'}}]:[]),...workerIds.filter(id=>!externalIds.has(id)).map(workerPreset),...presets];
+ ...(manager?[{id:'character-manager',name:'dsh-character-manager',config:{root:manager.root,maintenanceDirectory:manager.root+'/maintenance',featuresFile:install.replaceAll('\\','/')+'/maintenance/features.json',profileFile:manager.root+'/profiles/desktop/cordis.patch.yml'}}]:[]),...workerIds.filter(id=>!externalIds.has(id)).map(workerPreset),executorPreset(),...presets];
  write('bundles/character-core/cordis.patch.yml',dump([{insert:host}]));
  // Extras is maintained independently from generated Core. Rebuilding a persona
  // must neither restore former defaults nor erase reviewed optional declarations.
