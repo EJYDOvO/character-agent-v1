@@ -14,7 +14,7 @@ function world(t) {
   t.after(() => { for (const x of open) try { x.close(); } catch { /* closed by the test */ } fs.rmSync(dir, {recursive: true, force: true}); });
   // One process per character, as a switch leaves it: the other database is not open.
   const character = (name, {principal = 'owner', ...options} = {}) => {
-    const c = {sessionId: 's-' + name}, shared = new SharedFacts(file);
+    const c = {sessionId: 's-' + name}, shared = 'shared' in options ? options.shared : new SharedFacts(file);
     const store = new LayeredMemory(path.join(dir, name + '.sqlite'), (h, a) => { if (h !== c || !['read', 'write'].includes(a)) throw Error('Unauthorized'); return {principalId: principal, namespaceId: name, projectId: 'p', agentId: 'a', memoryMode: 'character'}; }, {shared, ...options});
     let n = Date.now() % 1e6;
     const say = text => { const e = {sessionId: c.sessionId, eventSeq: ++n, messageId: name + n, text, origin: 'direct_user'}; store.noteInput(c, e); return e; };
