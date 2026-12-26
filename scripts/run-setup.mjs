@@ -45,6 +45,17 @@ try {
   assert.deepEqual(digest(), before, 'a second setup changes no configuration');
   status.expect = 0; const up = status();
   assert(up.ready && up.background && up.hosts.length === 1);
+  // The installed packages serve the Owner page and its read-only memory view.
+  const login = fs.readFileSync(home + '/logs/service.out.log', 'utf8').match(/dsh web:\s+(http:\/\/\S+)/g).at(-1).replace(/^dsh web:\s+/, ''), origin = new URL(login).origin;
+  const cookie = (await fetch(login, {redirect: 'manual'})).headers.get('set-cookie').split(';', 1)[0];
+  assert.equal((await fetch(origin + '/character/')).status, 401);
+  for (const file of ['', 'app.js', 'main.js', 'style.css']) assert.equal((await fetch(origin + '/character/' + file, {headers: {cookie}})).status, 200, file);
+  const post = async (where, operation) => { const r = await fetch(origin + where, {method: 'POST', headers: {cookie, origin, 'content-type': 'application/json'}, body: JSON.stringify({operation})}); assert.equal(r.status, 200, where); return r.json(); };
+  const page = await post('/character/api', 'status'); assert.deepEqual([page.host.state, page.character.id, page.usage.state], ['ok', 'sample', 'ok']);
+  assert.equal((await post('/memory-inspector/api', 'contexts')).writable, false);
+  // A plugin that is not installed answers in a way the page reads as "not enabled".
+  const absent = await fetch(origin + '/character-manager/api', {method: 'POST', headers: {cookie, origin, 'content-type': 'application/json'}, body: '{"operation":"list"}'});
+  assert([404, 405].includes(absent.status), 'not installed: ' + absent.status);
   assert.match(run(0, 'start'), /已经在运行/);
   assert.deepEqual(status().hosts, up.hosts, 'no second Host');
   const checks = JSON.parse(run(0, 'doctor', '--json'));

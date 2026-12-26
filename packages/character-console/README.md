@@ -1,6 +1,24 @@
-# 状态与用量（只读）
+# 角色管理页、状态与用量
 
-`dsh-character-console` 是 Core 的 Host 插件，给 Owner 的管理页提供两个只读方法。它不注册模型工具、网页路由或任何写操作；由调用它的页面负责验证 Owner 身份。
+`dsh-character-console` 是 Core 的 Host 插件，提供 `/character/` 管理页和两个只读方法。它不注册模型工具，自己也没有写操作。
+
+## 管理页
+
+先用 DSH 的登录链接打开网页，再访问同一地址下的 `/character/`。
+
+| 页面 | 内容 | 数据来自 |
+|---|---|---|
+| 概览 | Host、QQ、角色、任务数、异常投递、最近 7 天用量 | 本插件 `/character/api` |
+| 任务 | 每个长期任务的状态、下次和最近一次执行 | 本插件 |
+| 记忆 | 分层查看、搜索、来源；只能查看 | `/memory-inspector/api` |
+| 角色 | 角色列表，确认后切换 | `/character-manager/api` |
+
+- 只接受本机、已登录的 Owner、同源请求，检查与原生设置页共用一份代码（`character-identity/owner-http.mjs`）。
+- 所有内容按纯文本显示，页面不在浏览器里保存数据。没有启用的插件会在对应页面说明。
+- Host 停止时页面打不开，用 `dsh-character.cjs status` 查看。Web 监听地址不是本机时不提供这个页面，下面的方法仍可用。
+- 编辑角色、纠正或遗忘记忆仍在 DSH 设置里操作。
+
+## 只读方法
 
 | `ctx.characterConsole` | 返回 |
 |---|---|

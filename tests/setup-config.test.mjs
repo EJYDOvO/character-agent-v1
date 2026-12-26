@@ -54,6 +54,7 @@ test('the written config is private, complete and accepted by portable', async t
   const c = toolkit.config(file);
   assert.equal(c.runtimeRoot, '/Host');
   assert.equal(c.qq.enabled, true);
+  assert.deepEqual(c.inspector, {enabled: true, writable: false}, 'the management page can show memory, read only');
   assert.equal(c.model.contextWindow, 128000);
   assert(Number.isFinite(Date.parse(c.model.observedAt)), 'a declared capacity needs its date, or prepare stops half way');
   const own = cardBuildConfig(c, path.dirname(file));

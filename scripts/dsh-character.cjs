@@ -139,6 +139,7 @@ function createCommands(overrides = {}) {
         d.say('已就绪。登录这台 Mac 时会自动启动，用 stop 停止');
         d.say(s.watchdog ? '网页登录链接在 ' + path.join(home, 'data/maintenance/macos-login-url') + '（不要分享）'
           : '网页登录链接在 ' + path.join(home, 'logs/service.out.log') + ' 最后一条 “dsh web:”（不要分享）');
+        d.say('登录后把地址里 / 后面的部分改成 character/，就是角色管理页');
         return 0;
       }
       await d.sleep(1000);

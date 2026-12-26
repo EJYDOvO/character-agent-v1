@@ -10,6 +10,7 @@
 - **非交互安装**：用 `--character-id`、`--card`、`--model-url` 等选项给出全部答案。缺少的会一次列出。
 - **诊断**：`doctor --json` 输出 `{id, status, message, fix}` 数组，`status` 为 `ok`、`warn` 或 `fail`。有 `fail` 时退出码为 1。不带 `--home` 时只检查环境和宿主。
 - **中断**：`prepare` 出错时，`setup` 会清空它刚生成的内容，修正后可直接重试。进程被强杀留下的半成品会被识别并拒绝使用。
+- **角色管理页**：用登录链接打开 DSH 网页后，访问同一地址下的 `/character/`，可看状态、任务、记忆和用量，并切换角色。新配置默认打开只读的记忆查看（`inspector`）；已有配置不会改动。
 - **后台服务**：同一个 `--label` 只能属于一个安装目录。一台 Mac 上装多个实例时用不同的 `--label`。
 
 macOS 上用真实签名宿主验证整条流程（QQ 关闭，模型地址不可达，`launchctl` 用替身，不注册登录项）：
@@ -51,7 +52,7 @@ Core 必需四运行包及 QQTK I/O/Manager；Remote Ops 声明可关闭，不�
 export DSH_INSTALL_ROOT="$HOME/Applications/DeepSeek Harness.app"
 node scripts/verify-host.cjs                 # 版本、哈希与 codesign/Team ID
 node scripts/run-native-gates.cjs            # 五项必需门禁，结果写入 test-data/
-node scripts/run-gate.cjs lifecycle          # 单项；另有 workers、roles、schedule-restart、character-manager、communication、interaction、inspector、semantic、schedule-migration
+node scripts/run-gate.cjs lifecycle          # 单项；另有 workers、roles、schedule-restart、character-manager、communication、interaction、inspector、semantic、schedule-migration、web-console
 ```
 
 `scripts/host-runtime.cjs` 统一解析两种布局：Windows `<root>/DeepSeek Harness.exe` 与 `<root>/resources`；macOS `Contents/MacOS/DeepSeek Harness` 与 `Contents/Resources`。不是 app bundle 的目录按 Windows 布局处理。运行器把每个宿主放在独立进程组中，结束时按组停止（Windows 仍按 PID 树）；隔离 Home 用真实路径（macOS `/var` → `/private/var`）。新官方宿主经审核后由维护者在对应平台运行 `node scripts/verify-host.cjs --write-pin` 更新固定记录：Windows 写顶层字段，macOS 写 `platforms.darwin`，版本必须一致。`run-*.ps1` 继续用于 Windows。
@@ -60,6 +61,7 @@ node scripts/run-gate.cjs lifecycle          # 单项；另有 workers、roles�
 
 - **外部 MCP**：workers 门禁通过宿主自带的 MCP 管理器连接仓内的本地 stdio 服务，验证主角色能实际调用、Worker 看不到也调不到。第三方服务、HTTP 传输和 OAuth 不在内。
 - **semantic**：须先备好[运行时与模型](SEMANTIC-RECALL.md)，并设置 `DSH_SEMANTIC_RUNTIME_DIR` 与 `DSH_SEMANTIC_MODEL_DIR`。
+- **web-console**：用无头 Chrome 走通角色管理页，需要本机装有 Chrome，或用 `DSH_TEST_BROWSER` 指定。浏览器用隔离配置，只能访问本机。
 - **schedule-migration**：仅用于仍存有 Schedule v1 的旧实例，另需旧宿主。新装实例不适用。
 
 ## macOS portable 部署与常驻服务

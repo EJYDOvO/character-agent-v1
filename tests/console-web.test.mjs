@@ -1,0 +1,133 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {createServer} from 'node:http';
+import {ownerHttp} from '../packages/character-identity/owner-http.mjs';
+import {consoleHttp} from '../packages/character-console/http.mjs';
+import {start} from '../packages/character-console/web/app.js';
+import {fakeDocument} from './fake-dom.mjs';
+
+const EVIL = '<img src=x onerror="window.pwned=1"><script>window.pwned=1</script>';
+const web = name => fs.readFileSync(new URL('../packages/character-console/web/' + name, import.meta.url), 'utf8');
+
+async function serve(t, service) {
+  let origin; const state = {role: 'owner', closed: false};
+  const server = createServer(consoleHttp({ownerHttp, service, origin: () => origin, isClosed: () => state.closed,
+    connection: {admit: req => req.headers.cookie === 'fixture' ? {peer: {principal: {kind: state.role}}} : {rejection: 401}}}));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); t.after(() => { server.closeAllConnections(); server.close(); });
+  origin = `http://127.0.0.1:${server.address().port}`;
+  return {state, get: (path, headers = {cookie: 'fixture'}) => fetch(origin + path, {headers}),
+    post: (body, headers = {}) => fetch(origin + '/character/api', {method: 'POST', headers: {cookie: 'fixture', origin, 'content-type': 'application/json', ...headers}, body: JSON.stringify(body)})};
+}
+
+test('the page is served to the signed-in Owner only, with no inline code', async t => {
+  const f = await serve(t, {});
+  for (const [path, type] of [['/character', 'text/html'], ['/character/', 'text/html'], ['/character/app.js', 'text/javascript'], ['/character/main.js', 'text/javascript'], ['/character/style.css', 'text/css']]) {
+    const r = await f.get(path); assert.equal(r.status, 200, path); assert(r.headers.get('content-type').startsWith(type));
+    assert.match(r.headers.get('content-security-policy'), /default-src 'none'; script-src 'self'/); await r.text();
+    assert.equal((await f.get(path, {})).status, 401);
+    f.state.role = 'guest'; assert.equal((await f.get(path)).status, 403); f.state.role = 'owner';
+  }
+  for (const path of ['/character/index.mjs', '/character/../index.mjs', '/character/%2e%2e/index.mjs', '/character/web/app.js']) assert.equal((await f.get(path)).status, 404, path);
+  assert(!/<script(?![^>]*\ssrc=)|\sstyle=|\son[a-z]+=|https?:/i.test(web('index.html')));
+  assert(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|localStorage|sessionStorage/.test(web('app.js') + web('main.js')));
+});
+
+test('the page API only reads status and usage, and hides internal errors', async t => {
+  const seen = []; const f = await serve(t, {status: async () => ({observedAt: 'x'}), async usage(range) { seen.push(range); if (range.from === '2026-01-01') throw Error('/private/home/x.sqlite'); return {rows: []}; }});
+  assert.deepEqual(await (await f.post({operation: 'status'})).json(), {observedAt: 'x'});
+  assert.deepEqual(await (await f.post({operation: 'usage', from: '2026-12-20', to: '2026-12-26'})).json(), {rows: []});
+  assert.deepEqual(seen, [{from: '2026-12-20', to: '2026-12-26'}]);
+  for (const body of [{}, null, [], {operation: 'switch'}, {operation: 'constructor'}, {operation: 'status', id: 1}, {operation: 'usage', from: 'yesterday'}, {operation: 'usage', path: '/x'}, {operation: 'usage', day: '2026-12-26'}]) assert.equal((await f.post(body)).status, 400, JSON.stringify(body));
+  const failed = await f.post({operation: 'usage', from: '2026-01-01'}); assert.equal(failed.status, 400); assert(!(await failed.text()).includes('private'));
+  assert.equal((await f.post({operation: 'status'}, {origin: 'https://foreign.invalid'})).status, 403);
+  assert.equal((await f.post({operation: 'status', pad: 'x'.repeat(5000)})).status, 413);
+});
+
+const STATUS = {observedAt: '2026-12-26T04:00:00Z', host: {state: 'ok', pid: 7, startedAt: '2026-12-26T01:00:00Z'}, qq: {state: 'ok', attached: true, connection: 'ready', changedAt: null}, character: {state: 'ok', id: 'ayla'},
+  tasks: {state: 'ok', total: 1, running: 1, items: [{id: 't1', title: EVIL, revision: 1, state: 'running', schedule: 'active', nextAt: '2026-12-27T00:00:00Z', lastRun: {id: 'r', status: 'completed', occurrenceAt: '2026-12-26T00:00:00Z', startedAt: null, endedAt: null}, attention: 1}]},
+  deliveries: {state: 'ok', items: [{id: 'e', kind: 'task_activity', status: 'unknown', at: '2026-12-26T00:00:00Z'}]},
+  usage: {state: 'ok', date: '2026-12-26', today: {calls: 3, unreported: 1, input: 1200, output: 30, cacheRead: 5, cacheWrite: 0}, sessions: 4, pending: 0, unreadable: 0}};
+const row = (over = {}) => ({date: '2026-12-26', characterId: 'ayla', sessionId: 's', taskId: null, kind: 'chat', background: false, delegated: false, provider: 'p', model: 'm', calls: 3, unreported: 1, input: 1200, output: 30, cacheRead: 5, cacheWrite: 0, ...over});
+const APIS = {
+  '/character/api': {status: () => STATUS, usage: () => ({timeZone: 'UTC', totals: STATUS.usage.today, rows: [row(), row({characterId: null, kind: 'other', input: 7})]})},
+  '/memory-inspector/api': {contexts: () => ({writable: false, state: 'ready', contexts: [{id: 'c1', agent: 'character', mode: 'character', scope: ['a', 'b', 'c']}]}),
+    browse: ({filter}) => ({items: [{id: 'm1', kind: 'semantic', status: 'active', statement: EVIL + filter.layer, updated_at: '2026-12-26T00:00:00Z'}], total: 45, offset: filter.offset}),
+    detail: () => ({valid: true, memory: {id: 'm1', kind: 'semantic', status: 'active', statement: EVIL, confidence: 0.9, updated_at: '2026-12-26T00:00:00Z'}, evidence: [{id: 'x', body: EVIL, at: '2026-12-26T00:00:00Z', status: 'active'}], revisions: []})},
+  '/character-manager/api': {list: () => ({characters: [{id: 'ayla', name: EVIL, current: true, archived: false, warningCount: 0, publicPending: true, publicApproved: false}, {id: 'bryn', name: 'Bryn', current: false, archived: false, warningCount: 0}, {id: 'old', name: 'old', archived: true}],
+    switch: {pending: null, inProgress: false, result: null}, profileWarnings: []}), switch: () => ({ok: true})},
+};
+async function page(over = {}) {
+  const document = fakeDocument(['nav', 'main', 'notice', 'updated', 'refresh']), calls = [], timers = [];
+  const fetch = async (path, {method, body, headers}) => {
+    assert.equal(method, 'POST'); assert.equal(headers['content-type'], 'application/json');
+    const {operation, ...args} = JSON.parse(body); calls.push({path, operation, ...args});
+    const apis = {...APIS, ...over}, api = apis[path];
+    if (over.offline) throw TypeError('fetch failed');
+    if (!api) return {ok: false, status: 404, headers: new Headers({'content-type': 'text/plain'}), json: async () => { throw Error(); }};
+    if (typeof api === 'number') return {ok: false, status: api, headers: new Headers({'content-type': 'application/json'}), json: async () => ({error: EVIL})};
+    return {ok: true, status: 200, headers: new Headers({'content-type': 'application/json'}), json: async () => api[operation](args)};
+  };
+  const app = start({document, fetch, setInterval: (fn, ms) => { timers.push({fn, ms}); return timers.length; }, clearInterval: () => { timers.length = 0; }});
+  await app.ready;
+  const main = document.getElementById('main'), nav = async name => { await document.button(name).fire('click'); await app.idle(); };
+  return {app, document, main, nav, calls, timers, text: () => main.textContent, notice: () => document.getElementById('notice').textContent,
+    click: async name => { const b = document.button(name); assert(b, 'button ' + name); await b.fire('click'); await app.idle(); }};
+}
+
+test('overview shows every part, and a missing part does not hide the others', async () => {
+  const p = await page();
+  for (const text of ['已连接', 'ayla', '1,200', '1 次没有报告用量', '结果未知', '未归属']) assert(p.text().includes(text), text);
+  assert.deepEqual(p.calls.find(c => c.operation === 'usage'), {path: '/character/api', operation: 'usage', from: '2026-12-20', to: '2026-12-26'});
+  const off = {state: 'unavailable', reason: 'not_loaded'};
+  const q = await page({'/character/api': {...APIS['/character/api'], status: () => ({...STATUS, tasks: off, usage: {state: 'unavailable', reason: 'failed'}, qq: {state: 'unavailable', reason: 'timeout'}})}});
+  for (const text of ['未启用', '读取失败', '读取超时', 'ayla']) assert(q.text().includes(text), text);
+});
+
+test('tasks, memory and characters show text only, never markup', async () => {
+  const p = await page();
+  await p.nav('任务'); assert(p.text().includes(EVIL)); assert(p.text().includes('运行中')); assert(p.text().includes('通知异常 1'));
+  await p.nav('记忆'); assert(p.text().includes(EVIL + 'l2')); assert(p.text().includes('45'));
+  await p.click('下一页'); assert.equal(p.calls.at(-1).filter.offset, 20);
+  await p.click('L1 经历'); assert.deepEqual([p.calls.at(-1).filter.layer, p.calls.at(-1).filter.offset], ['l1', 0]);
+  await p.click('L2 长期'); await p.click('查看来源'); assert.deepEqual([p.calls.at(-1).operation, p.calls.at(-1).id], ['detail', 'm1']);
+  assert(p.text().includes('来源'));
+  await p.nav('角色'); assert(p.text().includes(EVIL)); assert(!p.text().includes('old'), 'archived characters are left out');
+  const tags = p.document.tags(); assert(!tags.has('img') && !tags.has('script'));
+});
+
+test('switching needs a confirmation that names the character, and is sent once', async () => {
+  const p = await page(); await p.nav('角色');
+  await p.click('切换到 Bryn'); assert(!p.calls.some(c => c.operation === 'switch'));
+  assert(p.text().includes('提醒和长期任务')); await p.click('取消'); assert(!p.document.button('确定切换'));
+  await p.click('切换到 Bryn'); const confirm = p.document.button('确定切换'); await Promise.all([confirm.fire('click'), confirm.fire('click')]); await p.app.idle();
+  assert.deepEqual(p.calls.filter(c => c.operation === 'switch'), [{path: '/character-manager/api', operation: 'switch', id: 'bryn'}]);
+  assert.match(p.text(), /正在切换/); assert.equal(p.timers.length, 0, 'the page stops asking a Host that restarts');
+});
+
+test('missing plugins, a lost login and a stopped Host are explained', async () => {
+  let p = await page({'/memory-inspector/api': undefined, '/character-manager/api': undefined});
+  await p.nav('记忆'); assert.match(p.text(), /没有启用/); await p.nav('角色'); assert.match(p.text(), /ayla/); assert.match(p.text(), /没有启用/);
+  p = await page({'/memory-inspector/api': 404}); await p.nav('记忆'); assert.match(p.text(), /没有启用/); assert.equal(p.notice(), '');
+  p = await page({'/character/api': 401}); assert.match(p.notice(), /登录/);
+  p = await page({'/memory-inspector/api': 400}); await p.nav('记忆'); assert(!p.document.tags().has('img')); assert(p.notice().includes(EVIL));
+  p = await page({offline: true}); assert.match(p.notice(), /status/);
+  p = await page({'/memory-inspector/api': {contexts: () => ({writable: false, state: 'no_active_context', contexts: []})}}); await p.nav('记忆'); assert.match(p.text(), /先.*说一句话/);
+});
+
+test('a slow answer for a view the Owner has left is dropped', async () => {
+  let release; const slow = new Promise(resolve => { release = resolve; });
+  const p = await page({'/memory-inspector/api': {...APIS['/memory-inspector/api'], browse: () => slow}});
+  const leaving = p.document.button('记忆').fire('click'); await new Promise(r => setTimeout(r, 5));
+  await p.document.button('任务').fire('click');
+  release({items: [], total: 0, offset: 0}); await leaving; await p.app.idle();
+  assert(p.text().includes('下次'), 'still the task view');
+});
+
+test('only a visible overview or task view refreshes by itself', async () => {
+  const p = await page(); assert.deepEqual(p.timers.map(t => t.ms), [30000]);
+  const asked = () => p.calls.filter(c => c.operation === 'status').length;
+  let n = asked(); await p.timers[0].fn(); await p.app.idle(); assert.equal(asked(), n + 1);
+  p.document.hidden = true; n = asked(); await p.timers[0].fn(); await p.app.idle(); assert.equal(asked(), n); p.document.hidden = false;
+  await p.nav('记忆'); n = p.calls.length; await p.timers[0].fn(); await p.app.idle(); assert.equal(p.calls.length, n);
+});

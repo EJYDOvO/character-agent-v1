@@ -1,0 +1,24 @@
+:root{color-scheme:light dark;--bg:light-dark(#f6f7f9,#17181a);--card:light-dark(#fff,#222326);--line:light-dark(#dfe2e7,#383a3f);--text:light-dark(#1d2129,#e9eaec);--muted:light-dark(#646b77,#a0a5ae);--accent:light-dark(#2457d6,#8fb0ff);--warn:light-dark(#8f4b00,#ffc078);--bad:light-dark(#b3261e,#ffb4ab)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;padding:12px max(16px,calc((100% - 928px)/2));background:var(--card);border-bottom:1px solid var(--line)}
+h1{font-size:17px;margin:0}h2{font-size:16px;margin:24px 0 8px}h3{font-size:15px;margin:0;overflow-wrap:anywhere}p{margin:4px 0;overflow-wrap:anywhere}
+nav,.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.tools{margin-left:auto;display:flex;gap:10px;align-items:center}
+main{max-width:960px;margin:0 auto;padding:4px 16px 40px;outline:none}
+button,select,input{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:5px 12px;min-height:36px}
+button{cursor:pointer}button:hover:not(:disabled){border-color:var(--accent)}button:disabled{opacity:.5;cursor:default}
+button[aria-current=page],button[aria-pressed=true]{color:var(--accent);border-color:var(--accent);font-weight:600}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input{flex:1;min-width:160px}
+#notice{max-width:928px;margin:12px auto 0;padding:10px 14px;border:1px solid var(--bad);border-radius:8px;color:var(--bad);width:calc(100% - 32px)}#notice:empty{display:none}
+.muted{color:var(--muted);font-size:13px}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px;margin-top:16px}
+.card,.item{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}.item{margin-top:10px}
+.card strong{display:block;font-size:19px;overflow-wrap:anywhere}
+.tag{border:1px solid var(--line);border-radius:6px;padding:0 8px;font-size:12px;color:var(--muted)}
+.text{white-space:pre-wrap}
+.scroll{overflow-x:auto;margin-bottom:12px}table{border-collapse:collapse;width:100%;background:var(--card);border:1px solid var(--line)}
+th,td{padding:6px 12px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}th:first-child,td:first-child{text-align:left}
+th{font-size:13px;color:var(--muted);font-weight:500}
+.confirm{border-color:var(--warn)}
