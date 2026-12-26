@@ -31,6 +31,12 @@ function nativeSchedule(rows,controller){
    if(request.expectedUpdatedAt!==undefined&&request.expectedUpdatedAt!==(r.updatedAt??null))return {id:request.id,code:'schedule_conflict'};
    if(request.action==='delete'){rows.delete(request.id);return {id:request.id,deleted:true};}
    r.record={...r.record,...(request.patch.title===undefined?{}:{title:request.patch.title}),...(request.patch.prompt===undefined?{}:{prompt:request.patch.prompt})};r.updatedAt=tick();return entry(r);},
+  // dsh-schedule runtime deliverNow: an extra delivery that neither consumes nor
+  // moves the scheduled occurrence; refused inside the delivery interval.
+  deliveryLimits(){return {newSessionIntervalSeconds:60};},
+  async run({id},signal){calls.push(['run',id]);signal?.throwIfAborted();const r=rows.get(id);if(!r)return {id,code:'schedule_not_found'};
+   if(r.pendingExecution)return {id,code:'schedule_execution_pending'};
+   const d=await this.deliver(id,new Date(Date.parse('2030-02-01T00:00:00.000Z')+(++mid)*1000).toISOString());this.last=d;return entry(r);},
   // One native delivery of an occurrence. commit:false stops before the
   // lastDelivery write (the pre-step can run first); sessionId reuses a
   // reserved Session (retry after a failed commit).
@@ -48,7 +54,7 @@ function nativeSchedule(rows,controller){
 async function fixture(options={},{controller=true}={}){
  const scope={principalId:'owner',characterId:'fixture',projectId:'project',conversationId:'stable-qq'},owner={id:'owner-session',preset:'qq-character',session:{header:{id:'owner-session'}},options:{provider:'fixture',model:'fixture'}};
  const agents=new Map([[owner.id,owner]]),tasks=table(),runs=table(),schedules=new Map(),logs=new Map(),notified=new Map(),sent=[],created=[];let status='sent';
- const makeAgent=(id,preset,header={})=>{const agent={id,preset,status:'idle',inbox:{nextTurn:[],nextStep:[]},session:{header:{id,...header},events:[],seq:0},cancel(reason){this.cancelled=reason;}};agents.set(id,agent);logs.set(id,agent.session.events);return agent;};
+ const makeAgent=(id,preset,header={})=>{const agent={id,preset,status:'idle',inbox:{nextTurn:[],nextStep:[]},session:{header:{id,...header},events:[],seq:0},steered:[],steer(message){this.steered.push(message);},cancel(reason){this.cancelled=reason;}};agents.set(id,agent);logs.set(id,agent.session.events);return agent;};
  // Session controller: creates a root Session with the requested Preset (DSH composeAgent + mount).
  const sessionController={async create({sessionId,agentPreset,cwd}){created.push({sessionId,agentPreset,cwd});return agents.get(sessionId)??makeAgent(sessionId,agentPreset,{cwd});},get:id=>agents.get(id)};
  const identity={forSession(id){if(id!==owner.id)throw Error('Not QQ owner');return scope;},authorize:c=>c,
@@ -56,7 +62,7 @@ async function fixture(options={},{controller=true}={}){
   async notifyConversation(s,event){this.validateConversation(s);if(!event.eventId.startsWith('long-task:'))throw Error('Stable task event id required');sent.push(event);if(!notified.has(event.eventId))notified.set(event.eventId,event);return {status};},notificationStatus:()=>null};
  let available=controller;
  const schedule=nativeSchedule(schedules,()=>available?sessionController:undefined);
- const host={startedAt:Date.parse('2000-01-01T00:00:00.000Z'),tasks,runs,identity,schedule,agents,canCreateSessions:()=>available,presetOf:a=>a.preset,flush:async()=>true,load:async id=>({events:logs.get(id)??[]}),
+ const host={startedAt:Date.parse('2000-01-01T00:00:00.000Z'),tasks,runs,identity,schedule,agents,canCreateSessions:()=>available,createMessage:input=>({id:'supplement-'+(++messageSeq),role:'user',...input}),presetOf:a=>a.preset,flush:async()=>true,load:async id=>({events:logs.get(id)??[]}),
   async createRoot(t){return {agent:makeAgent(t.sessionId,t.presetId)};}};
  const service=new LongTasks(host,{cwd:CWD,...options});await service.recover();
  return {service,host,owner,scope,tasks,runs,schedules,agents,notified,sent,created,makeAgent,setStatus:v=>status=v,setController:v=>available=v,
@@ -66,7 +72,7 @@ async function fixture(options={},{controller=true}={}){
 const once={title:'检查',prompt:'输出可核实的检查结果。',after_seconds:30};
 const periodic={title:'新闻',prompt:'查询今日新闻并总结。',every_seconds:3600};
 const T0='2030-01-01T00:00:00.000Z',T1='2030-01-01T01:00:00.000Z';
-let turnSeq=100;
+let turnSeq=100,messageSeq=0;
 function claim(agent){const messages=agent.inbox.nextTurn.splice(0,1);if(messages.length)agent.session.events.push({type:'agent/inbox/spliced',seq:agent.session.events.length,data:{target:'next-turn',start:0,removedCount:1,inserted:[]}});return messages;}
 async function start(f,task,at,service=f.service,opts){const d=await f.host.schedule.deliver(task.scheduleId,at,opts),turn=++turnSeq,messages=claim(d.agent);d.agent.session.seq=d.agent.session.events.length;return {...d,turn,admitted:await service.preStep(d.agent,{turn,messages}),id:runId(task.id,at)};}
 async function emit(f,r,type,data,service=f.service){const event={type,seq:r.agent.session.events.length,data:{turn:r.turn,...data}};r.agent.session.events.push(event);await service.observe(r.agent.session,event);return event;}
@@ -372,4 +378,83 @@ test('D: an older pending delivery that native recovery will not re-wake is sett
  f.agents.delete(older.agent.id);f.agents.delete(latest.agent.id);
  await f.restart({}, {startedAt:Date.parse('2031-01-01T00:00:00.000Z')});
  assert.equal(unexecuted(f,runId(task.id,T0)).reason,'restart_unclaimed');assert.equal(f.runs.get(runId(task.id,T1)),undefined);
+});
+
+// Admit the delivery that run_now just made.
+async function admitLast(f,service=f.service){const d=f.host.schedule.last,turn=++turnSeq,messages=claim(d.agent);d.agent.session.seq=d.agent.session.events.length;d.agent.status='running';const admitted=await service.preStep(d.agent,{turn,messages});return {...d,turn,admitted,id:[...f.runs.rows.values()].find(x=>x.sessionId===d.agent.id)?.id};}
+
+test('run now: one extra run, the timing rule stays, and the caller learns about the later occurrence',async()=>{
+ const f=await fixture(),task=await f.service.create(f.owner,once),before=f.schedules.get(task.scheduleId).record.scheduledAt;
+ const started=await f.service.runNow(f.owner,{id:task.id,revision:1});assert.equal(started.started,true);assert.equal(started.nextScheduledAt,before,'a pending one-time task would still run again');
+ const r=await admitLast(f);assert.equal(r.admitted,true);assert.equal(r.id,started.runId,'the answer names the run that starts');
+ await assert.rejects(f.service.runNow(f.owner,{id:task.id,revision:1}),/already running/);
+ await end(f,r);assert.equal(f.runs.get(r.id).status,'completed');assert.equal(finals(f).length,1);
+ f.schedules.get(task.scheduleId).status='ended';const again=await f.service.runNow(f.owner,{id:task.id,revision:1});assert.equal(again.nextScheduledAt,null,'an ended one-time task can run again');
+});
+
+test('run now refuses a stale revision, a cancelled task, another scope, and runs closer than the native interval',async()=>{
+ const f=await fixture(),task=await f.service.create(f.owner,periodic),runs=()=>f.host.schedule.calls.filter(c=>c[0]==='run').length;
+ await assert.rejects(f.service.runNow(f.owner,{id:task.id,revision:2}),/revision conflict/);
+ await assert.rejects(f.service.runNow(f.owner,{id:'task-none',revision:1}),/not found/);
+ await assert.rejects(f.service.runNow({...f.owner},{id:task.id,revision:1}),/Actual Host Agent/);assert.equal(runs(),0);
+ f.schedules.get(task.scheduleId).pendingExecution=true;await assert.rejects(f.service.runNow(f.owner,{id:task.id,revision:1}),/60 seconds apart/);assert.equal(f.runs.entries().length,0);
+ const gone=await f.service.create(f.owner,once),before=runs();f.schedules.delete(gone.scheduleId);await assert.rejects(f.service.runNow(f.owner,{id:gone.id,revision:1}),/no longer exists/);assert.equal(runs(),before,'the native Schedule is not asked');
+ const c=await f.service.cancel(f.owner,{id:task.id,revision:1});await assert.rejects(f.service.runNow(f.owner,{id:task.id,revision:c.revision}),/not active/);
+});
+
+test('supplement: reaches the running run once, and the run records that it was read',async()=>{
+ const f=await fixture(),task=await f.service.create(f.owner,periodic),r=await start(f,task,T0);r.agent.status='running';
+ const sent=await f.service.supplement(f.owner,{id:task.id,revision:1,text:' 顺便加上价格 '});assert.equal(sent.runId,r.id);
+ const [message]=r.agent.steered;assert.equal(r.agent.steered.length,1);assert.match(message.content[0].text,/^\[任务补充\]\n顺便加上价格$/u);assert.deepEqual(message.source,{kind:'agent-message',form:'relay',senderSessionId:f.owner.id});
+ assert.equal(f.runs.get(r.id).supplements[0].state,'sent');
+ assert.equal(await f.service.preStep(r.agent,{turn:r.turn,messages:[message]}),true);assert.equal(f.runs.get(r.id).supplements[0].state,'read');
+ await end(f,r);assert.equal(f.runs.get(r.id).supplements[0].state,'read');assert.doesNotMatch(finals(f)[0].text,/补充/u);
+ assert.equal(f.tasks.get(task.id).prompt,periodic.prompt,'later occurrences keep the original instruction');
+});
+
+test('supplement: one that arrived too late is reported, never claimed as done; after a restart too',async()=>{
+ const f=await fixture(),task=await f.service.create(f.owner,periodic),a=await start(f,task,T0);a.agent.status='running';
+ await f.service.supplement(f.owner,{id:task.id,revision:1,text:'再查一项'});await end(f,a);
+ assert.equal(f.runs.get(a.id).supplements[0].state,'missed');assert.match(finals(f)[0].text,/1 条补充没有赶上/u);
+ const b=await start(f,task,T1);b.agent.status='running';await f.service.supplement(f.owner,{id:task.id,revision:1,text:'第二次'});
+ await f.restart();assert.equal(f.runs.get(b.id).status,'interrupted');assert.equal(f.runs.get(b.id).supplements[0].state,'missed');
+});
+
+test('supplement: refused without a running run, for bad text and past the limit; nothing is sent',async()=>{
+ const f=await fixture(),task=await f.service.create(f.owner,periodic),say=(text,revision=1)=>f.service.supplement(f.owner,{id:task.id,revision,text});
+ await assert.rejects(say('x'),/not running/);const r=await start(f,task,T0);r.agent.status='running';
+ await assert.rejects(say(' '),/text/);await assert.rejects(say('长'.repeat(4001)),/text/);await assert.rejects(say('x',2),/revision conflict/);assert.equal(r.agent.steered.length,0);
+ for(let i=0;i<20;i++)await say('第 '+i);await assert.rejects(say('多一条'),/Too many/);assert.equal(r.agent.steered.length,20);
+ r.agent.status='idle';await assert.rejects(say('结束后'),/not running/);await end(f,r);await assert.rejects(say('结束后'),/not running/);
+});
+
+test('result: the whole reply in pages, read again without sending anything',async()=>{
+ const f=await fixture(),task=await f.service.create(f.owner,periodic),long='甲'.repeat(13000)+'尾';
+ const a=await start(f,task,T0);await end(f,a,{answer:'第一次'});const b=await start(f,task,T1);
+ assert.equal((await f.service.result(f.owner,{id:task.id})).text,'第一次','the newest finished run');await end(f,b,{answer:long});
+ const [,note]=finals(f);assert(note.text.length<=2900);assert.match(note.text,/完整结果共 13001 字/u);assert.doesNotMatch(finals(f)[0].text,/完整结果/u);
+ const sent=f.sent.length,one=await f.service.result(f.owner,{id:task.id}),two=await f.service.result(f.owner,{id:task.id,run_id:b.id,offset:one.nextOffset});
+ assert.equal(one.runId,b.id);assert.equal(one.text+two.text,long);assert.equal(one.length,13001);assert.equal(two.nextOffset,null);assert.equal(one.goalVerification,'unverified');
+ assert.equal((await f.service.result(f.owner,{id:task.id,run_id:a.id})).text,'第一次');assert.equal(f.sent.length,sent);
+});
+
+test('result: says so when nothing finished, a run is foreign, or only the shortened copy is left',async()=>{
+ const f=await fixture(),task=await f.service.create(f.owner,periodic),other=await f.service.create(f.owner,{...periodic,title:'另一个'});
+ await assert.rejects(f.service.result(f.owner,{id:task.id}),/No finished run/);const r=await start(f,task,T0);await assert.rejects(f.service.result(f.owner,{id:task.id,run_id:r.id}),/still running/);
+ await end(f,r,{answer:'乙'.repeat(5000)});await assert.rejects(f.service.result(f.owner,{id:other.id,run_id:r.id}),/not found/);
+ await assert.rejects(f.service.result(f.owner,{id:task.id,offset:-1}),/offset/);
+ f.agents.delete(r.agent.id);f.host.load=async()=>{throw Error('Session deleted');};const left=await f.service.result(f.owner,{id:task.id});assert.equal(left.shortened,true);assert.equal(left.text.length,2200);assert.equal(left.length,5000);
+});
+
+test('result: a fixed-root task keeps the replies of its runs apart',async()=>{
+ const f=await fixture(),task=await f.service.create(f.owner,periodic,undefined,undefined,{sessionMode:'task-root'});
+ const a=await start(f,task,T0);await end(f,a,{answer:'第一轮'});const b=await start(f,task,T1);await end(f,b,{answer:'第二轮'});
+ assert.equal((await f.service.result(f.owner,{id:task.id,run_id:a.id})).text,'第一轮');assert.equal((await f.service.result(f.owner,{id:task.id})).text,'第二轮');
+});
+
+test('cancel names the runs it asked to stop; the run itself reports how it ended',async()=>{
+ const f=await fixture(),task=await f.service.create(f.owner,periodic),r=await start(f,task,T0);r.agent.status='running';
+ const done=await f.service.cancel(f.owner,{id:task.id,revision:1});assert.deepEqual(done.stopping,[r.id]);assert.equal(f.tasks.get(task.id).stopping,undefined);
+ assert.equal(f.runs.get(r.id).status,'running','stopping is asked for, not yet a fact');await end(f,r,{reason:'aborted'});assert.equal(f.runs.get(r.id).status,'cancelled');
+ const idle=await f.service.create(f.owner,once);assert.deepEqual((await f.service.cancel(f.owner,{id:idle.id,revision:1})).stopping,[]);
 });

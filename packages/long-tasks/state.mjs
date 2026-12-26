@@ -1,5 +1,18 @@
 import {createHash} from 'node:crypto';
 export const runId=(task,at)=>createHash('sha256').update(task+'\n'+at).digest('hex');
+// A supplement is only context for the running run; it grants nothing.
+export const SUPPLEMENTS=20,SUPPLEMENT_LENGTH=4000,SUPPLEMENT_PREFIX='[任务补充]\n';
+// How much of a reply the ledger and the notification keep, and one page of long_task_result.
+export const KEPT=2200,PAGE=12000;
+const said=m=>m?.content?.filter(b=>b.type==='text').map(b=>b.text).join('\n')??'';
+// The last reply of a run: after its admission, up to the end of its own turn
+// (a fixed task root holds the turns of many runs).
+export function reply(events,run){
+ const from=run.startSeq??0,end=events.find(e=>e.type==='turn/end'&&e.data?.turn===run.turn&&(e.seq??0)>=from)?.seq??Infinity;
+ return said(events.filter(e=>e.type==='assistant/message'&&(e.seq??0)>=from&&(e.seq??0)<=end).map(e=>e.data?.message??e.data).at(-1));
+}
+// Supplements a run never read are said to be missed once it has ended.
+export const closeSupplements=run=>run.supplements?{supplements:run.supplements.map(s=>s.state==='sent'?{...s,state:'missed'}:s)}:{};
 export const instruction=t=>`[LONG TASK ${t.id} REV ${t.revision}]\n${t.prompt}`;
 // Tool-level selectors (stored as task.timing) and their DSH 0.2.2 timing kinds.
 // The tool keeps its `timeZone` field; the native rule names it `time_zone`.
