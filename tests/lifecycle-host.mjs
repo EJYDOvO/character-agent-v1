@@ -110,7 +110,7 @@ export function apply(ctx,config){
     const taskAgent=ctx.agents.get(periodic.sessionId);assert(taskAgent);assert(!taskAgent.session.header.parentSession);assert.equal(ctx.agentPresets.composedPreset(taskAgent.ctx),'long-task');
     assert.throws(()=>ctx.characterIdentity.forSession(taskAgent.id));assert.throws(()=>ctx.memoryIdentity.forSession(taskAgent.id));
     await assert.rejects(async()=>ctx.longTasks.create(taskAgent,{title:'forged',prompt:'x',after_seconds:1}));
-    const ownerTools=visibleTools(ctx,record.agent);assert(ownerTools.has('long_task_create'));assert(ownerTools.has('schedule_create'));
+    const ownerTools=visibleTools(ctx,record.agent);assert(['create','run_now','supplement','result','cancel'].every(n=>ownerTools.has('long_task_'+n)));assert(ownerTools.has('schedule_create'));
     // DSH 0.2.2 Schedule tools are Host-wide; the Owner root must not reach a task root's Schedule through them.
     const catalog=await ctx.schedule.catalog(),onceRow=catalog.find(r=>r.id===once.scheduleId);assert.deepEqual(onceRow.target,perRunTarget);assert(onceRow.involvedSessionIds.includes(record.sessionId),'Owner Session is the recorded actor');
     for(const [name,args] of [['schedule_edit',{id:once.scheduleId,action:'delete'}],['schedule_edit',{id:periodic.scheduleId,action:'update',target:'this_session'}],['schedule_view',{id:once.scheduleId}]]){
@@ -240,9 +240,19 @@ export function apply(ctx,config){
     // one activity report from native step/tool events through the same Outbox,
     // then its unchanged terminal notification. Runs after the periodic task is
     // cancelled so its 20 s cannot admit another periodic occurrence.
-    const slow=await ctx.longTasks.create(record.agent,{title:'Activity',prompt:'slow-tool-fixture',after_seconds:1}),slowEnd=Date.now()+60000;let slowRun;
+    // It is started by run_now an hour early and gets a supplement while its tool runs.
+    const slow=await ctx.longTasks.create(record.agent,{title:'Activity',prompt:'slow-tool-fixture',after_seconds:3600}),slowEnd=Date.now()+60000;let slowRun;
+    const early=await ctx.longTasks.runNow(record.agent,{id:slow.id,revision:1});assert.equal(early.nextScheduledAt,(await ctx.schedule.view({id:slow.scheduleId})).scheduledAt,'the later occurrence stays');assert(Date.parse(early.nextScheduledAt)>Date.now()+3500000);
+    const slowNow=async()=>(await ctx.longTasks.list(record.agent)).find(t=>t.id===slow.id)?.runs[0];
+    while(Date.now()<slowEnd&&(await slowNow())?.activity?.calls!==1)await sleep(100);
+    assert.equal((await ctx.longTasks.supplement(record.agent,{id:slow.id,revision:1,text:'Synthetic supplement.'})).runId,early.runId);
+    await assert.rejects(ctx.longTasks.runNow(record.agent,{id:slow.id,revision:1}),/already running/);
     while(Date.now()<slowEnd){slowRun=(await ctx.longTasks.list(record.agent)).find(t=>t.id===slow.id)?.runs[0];if(slowRun&&slowRun.status!=='running'&&slowRun.notification==='sent')break;await sleep(150);}
-    assert.equal(slowRun?.status,'completed');const slowTexts=deliveries.filter(d=>d.text.startsWith('[长期任务] Activity')).map(d=>d.text);
+    assert.equal(slowRun?.status,'completed');assert.equal(slowRun.id,early.runId);assert.deepEqual(slowRun.supplements.map(s=>s.state),['read']);
+    assert.equal(ctx.agents.get(slowRun.sessionId).session.snapshotEvents().filter(e=>e.type==='user/message'&&JSON.stringify(e.data).includes('[任务补充]')).length,1,'the supplement entered the run once');
+    const got=await ctx.longTasks.result(record.agent,{id:slow.id});assert.equal(got.runId,early.runId);assert.equal(got.text,'Synthetic task result; goal not independently verified.');assert.equal(got.nextOffset,null);
+    await assert.rejects(ctx.longTasks.runNow(record.agent,{id:slow.id,revision:1}),/60 seconds apart/);assert.deepEqual((await ctx.longTasks.cancel(record.agent,{id:slow.id,revision:1})).stopping,[]);
+    const slowTexts=deliveries.filter(d=>d.text.startsWith('[长期任务] Activity')).map(d=>d.text);
     assert.equal(slowTexts.length,2,'one activity report, then the terminal notification');assert.match(slowTexts[1],/本轮执行结束/u);
     assert.match(slowTexts[0],/尚未观察到本轮结束事件[\s\S]*处于第 1 个执行步骤；发起 1 次工具调用（工具 task_fixture_slow）[\s\S]*正在等待工具 task_fixture_slow 返回/u);
     assert.equal(slowRun.report.count,1);assert(slowRun.report.eventId.startsWith('long-task:'+slowRun.id+':activity:'));assert.equal(slowRun.activity.calls,1);assert.equal(slowRun.activity.results,1);assert.deepEqual(slowRun.activity.open,[]);
