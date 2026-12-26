@@ -159,3 +159,15 @@ test('the task view lists the folders the character may write and withdraws one 
   unreadable = true; await p.nav('任务'); assert(p.text().includes('读不出来'));
   const without = await page(); await without.nav('任务'); assert(!without.text().includes('可写文件夹')); assert.equal(without.notice(), '');
 });
+
+test('the task view shows what the character would ask about, says that nothing is sent, and cancels after a second click', async () => {
+  const intent = (id, over) => ({id, revision: 2, topic: '话题' + id, status: 'pending', dueAt: '2026-12-27T07:00:00Z', expiresAt: '2026-12-28T07:00:00Z', attempts: 0, lastReason: null, checkedAt: null, ...over});
+  let intents = [intent('late', {dueAt: '2026-12-29T07:00:00Z', topic: EVIL}), intent('soon', {attempts: 1, lastReason: 'quiet_hours', checkedAt: '2026-12-27T07:00:00Z'}), ...Array.from({length: 12}, (_, i) => intent('old' + i, {status: 'fired', lastReason: 'ok', checkedAt: '2026-12-20T07:00:00Z'}))], unreadable = false;
+  const api = {list: () => ({unreadable, intents}), cancel: () => { intents = []; return {unreadable, intents}; }};
+  const p = await page({'/character-attention/api': api}); await p.nav('任务');
+  const text = p.text(); for (const want of [EVIL, '不会主动发消息', '在休息时段', '当时会联系你', '话题old11']) assert(text.includes(want), want);
+  assert(text.indexOf('话题soon') < text.lastIndexOf(EVIL), 'the nearest first'); assert(!text.includes('话题old1 ') && !text.includes('话题old0'), 'only the last ten that ended');
+  await p.click('不用关心'); assert(!p.calls.some(c => c.operation === 'cancel')); await p.click('确定不用');
+  assert.deepEqual(p.calls.filter(c => c.operation === 'cancel'), [{path: '/character-attention/api', operation: 'cancel', id: 'soon', revision: 2}]); assert(p.text().includes('还没有。聊到以后的安排时'));
+  unreadable = true; await p.nav('任务'); assert(p.text().includes('读不出来')); const without = await page(); await without.nav('任务'); assert(!without.text().includes('想关心的事'));
+});

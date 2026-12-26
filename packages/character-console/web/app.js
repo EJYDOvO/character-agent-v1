@@ -1,6 +1,6 @@
 // The Owner's management page. It keeps no data: every view is read again from
 // the Host. All content goes in as text nodes; markup is never built from it.
-const CONSOLE = '/character/api', MEMORY = '/memory-inspector/api', MANAGER = '/character-manager/api', WORK = '/character-work/api';
+const CONSOLE = '/character/api', MEMORY = '/memory-inspector/api', MANAGER = '/character-manager/api', WORK = '/character-work/api', ATTENTION = '/character-attention/api';
 const REFRESH_MS = 30000, PAGE = 20, USAGE_DAYS = 7;
 
 const UNAVAILABLE = {not_loaded: '未启用', failed: '读取失败', timeout: '读取超时'};
@@ -9,6 +9,8 @@ const DELIVERY = {unknown: '结果未知', partial: '只发出一部分', 'not-s
 const EVENTS = {scheduled_reminder: '提醒', task_activity: '任务进度', task_completed: '任务结果'};
 const TASK = {running: '运行中', active: '等待下次', paused: '已暂停', ended: '已结束', cancelled: '已取消', failed: '创建失败', creating: '正在创建', schedule_mismatch: '计划不一致'};
 const RUN = {running: '运行中', completed: '已完成', failed: '失败', interrupted: '已中断', needs_review: '需要检查', cancelled: '已取消', unrecorded: '没有记录'};
+const INTENT = {pending: '等待', fired: '当时会联系你', dropped: '已放弃', cancelled: '已取消', expired: '已过期'};
+const WHY = {quiet_hours: '在休息时段', recent_conversation: '刚聊过', unanswered: '前几次还没有回应', daily_limit: '当天次数已满', min_interval: '离上次太近'};
 const USE = {chat: '聊天', task: '长期任务', visitor: '其他账号', other: '未归属'};
 const PURPOSE = {'memory-extraction': '记忆整理', 'memory-consolidation': '记忆整理', 'interaction-hang-on': '提示和插话判断', 'interaction-judge': '提示和插话判断'};
 const LAYERS = [['l1', 'L1 经历'], ['l2', 'L2 长期'], ['l3', 'L3 核心']];
@@ -94,7 +96,24 @@ export function start({document, fetch, setInterval, clearInterval}) {
     ];
   }
 
-  async function tasks() { return [await taskList(), await folders()]; }
+  async function tasks() { return [await taskList(), await attention(), await folders()]; }
+
+  // What the character would ask about later. Nothing is sent yet; the page says so.
+  async function attention() {
+    let list;
+    try { list = await call(ATTENTION, 'list'); } catch (error) { if (error instanceof Disabled) return null; throw error; }
+    const waiting = list.intents.filter(i => i.status === 'pending').sort((a, b) => (a.dueAt < b.dueAt ? -1 : 1));
+    const ended = list.intents.filter(i => i.status !== 'pending').slice(-10).reverse();
+    return [el('h2', {}, '想关心的事'), el('p', {class: 'muted'}, '目前只记录判断结果，不会主动发消息。'),
+      list.unreadable && el('p', {class: 'bad'}, '这份记录读不出来，现在不做判断。'),
+      !list.unreadable && !list.intents.length && el('p', {}, '还没有。聊到以后的安排时，角色会记在这里。'),
+      [...waiting, ...ended].map(intent => {
+        const box = el('div', {}), open = intent.status === 'pending';
+        return el('article', {class: 'item'}, el('div', {class: 'row'}, el('h3', {}, intent.topic), el('span', {class: 'tag'}, word(INTENT, intent.status))),
+          el('div', {class: 'row'}, muted(`${time(intent.dueAt)} 起，${time(intent.expiresAt)} 前有效`), open && button('不用关心', () => askThen(box, '取消后角色不再关心这件事。', [['确定不用', 'cancel', {id: intent.id, revision: intent.revision}]], {path: ATTENTION, view: 'tasks'}))),
+          intent.checkedAt && open && muted(`${time(intent.checkedAt)} 看过：${word(WHY, intent.lastReason)}`), box);
+      })];
+  }
 
   // Folders the Owner lets the character write. Withdrawing is the only change made here.
   async function folders() {

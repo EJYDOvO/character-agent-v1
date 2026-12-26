@@ -10,7 +10,7 @@ import {LlmAdapter} from '@deepseek-ai/dsh-llm';
 import {fixtureOwnerCookie} from './fixture-owner-cookie.mjs';
 import {NEUTRAL_PERSONA,readCompiled,writeJsonAtomic} from '../packages/character-manager/compiled.mjs';
 import {approvePublic} from '../packages/character-manager/compile.mjs';
-export const inject=['agents','agentPresets','agentIO','conversationManager','llm','tools','sessions','schedule','webServer','characterConsole'];
+export const inject=['agents','agentPresets','agentIO','conversationManager','llm','tools','sessions','schedule','webServer','characterConsole','characterAttention'];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const noYaml=()=>{throw Error('JSON cards only');};
 // Text the Host must pass through verbatim: single braces and replacement patterns are not macros.
@@ -87,6 +87,7 @@ export function apply(ctx,config){
     if(process.platform!=='win32'){await use('bash',{command:`echo x > '${dir}/${label}-shell.txt'`,description:'probe'});wrote.push(fs.existsSync(`${dir}/${label}-shell.txt`));}
     assert.equal(new Set(wrote).size,1,'file tool and terminal agree: '+label+' '+wrote);return wrote[0];};
 
+   const attention=ctx.get('characterAttention'),intent=topic=>attention.list().find(i=>i.topic===topic),after=ms=>new Date(Date.now()+ms).toISOString();
    if(phase===1){
     const origin=ctx.webServer.getOrigin(),cookie=await fixtureOwnerCookie(ctx);
     const list=headers=>fetch(origin+'/character-manager/api',{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify({operation:'list'})});
@@ -170,6 +171,14 @@ export function apply(ctx,config){
     assert.equal(await canWrite('sibling',other),false,'the folder next to it stays closed');assert.equal(await canWrite('link',granted+'/way-out'),false,'so does a link that leads out');
     assert.deepEqual(fs.readdirSync(other),[]);
     scenario('grant','Folder grant: refused, then one native approval opens exactly that folder to the file tool and the terminal; its sibling, a link out and the installation stay closed');
+    // Attention intents: noted by a tool call, checked by the program alone.
+    const note=(topic,ms)=>use('character_attention',{action:'add',topic,due_at:after(ms)});
+    await note('面试',1500);await note('体检',1500);await note('复诊',30000);
+    await use('character_attention',{action:'cancel',id:intent('体检').id,revision:1});
+    const quietBefore=[requests.length,bot.sent.length];await sleep(1600);attention.check();await sleep(400);
+    assert.deepEqual(['面试','体检','复诊'].map(t=>intent(t).status),['fired','cancelled','pending']);
+    assert.deepEqual([requests.length,bot.sent.length],quietBefore,'a due intent asks no model and sends nothing');
+    scenario('attention','Attention intents: noted through the model\'s tool; a due one is only recorded, a cancelled one never fires; no model request, no message');
     const reminder=await ctx.schedule.create({title:'A reminder',prompt:REMINDER_PROMPT,timing:{kind:'after',after_seconds:60},target:{kind:'session',sessionId:ownerSession}},ownerSession);
     fs.writeFileSync(phaseFile,JSON.stringify({ownerSession,contactSession,visitorDerived,visitorSession,quietDerived,friend,stranger,reminder:reminder.id,dueAt:Date.now()+60000}));
     report.checks.push('Switch setup: A memory remembered and recalled; A reminder due in 60 s on the Owner Session');
@@ -177,7 +186,10 @@ export function apply(ctx,config){
    }
 
    const previous=JSON.parse(fs.readFileSync(phaseFile,'utf8'));
+   if(phase===2)assert.deepEqual(attention.list(),[],'B sees none of A\'s intents');
    if(phase===3){
+    assert.deepEqual(['面试','复诊'].map(t=>[intent(t).status,intent(t).attempts]),[['fired',1],['fired',1]]);assert(Date.parse(intent('复诊').checkedAt)>Date.now()-process.uptime()*1000,'looked at only after A came back');
+    scenario('attentionReturn','Attention intents of A: nothing happens while B runs, the missed one is looked at once after the return, the earlier one is not repeated');
     assert.equal(health().characterId,'a');
     await say('mock-owner','hello again');const facts=(await tool('recall',{query:''})).filter(r=>r.shared).map(r=>r.statement);
     assert.deepEqual(facts,[SHARED],'back at A: what B withdrew stays withdrawn');
