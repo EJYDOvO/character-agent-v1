@@ -12,7 +12,9 @@ export async function apply(ctx,config){
  globalThis[Symbol.for('fixture.tasks.read.calls')]=0;
  globalThis[Symbol.for('fixture.tasks.llm.calls')]=0;
  class Fixture extends LlmAdapter{async *stream(request){
-  globalThis[Symbol.for('fixture.tasks.llm.calls')]++;
+  const call=++globalThis[Symbol.for('fixture.tasks.llm.calls')];
+  // Different amounts per call, and every second call reports none (see console-gate.mjs).
+  if(call%2)yield {type:'usage',usage:{inputTokens:100+call,outputTokens:10+call,...(call%4===1?{cacheReadTokens:1000+call}:{})}};
   const input=JSON.stringify(request.messages.filter(m=>m.role==='user')),tool=request.messages.some(m=>m.role==='tool');
   const name=input.includes('owner-busy-fixture')?'task_fixture_wait':input.includes('read-tool-fixture')?'task_fixture_read':input.includes('slow-tool-fixture')?'task_fixture_slow':null;
   if(name&&!tool){yield {type:'tool-call-delta',index:0,id:'fixture-call',name,argumentsDelta:'{}'};yield {type:'finish',reason:{kind:'stop'}};return;}

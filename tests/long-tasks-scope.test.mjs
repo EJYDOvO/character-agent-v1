@@ -64,3 +64,19 @@ test('a run whose task is missing is skipped with a warning instead of stopping 
   assert.equal(host.runs.get('run-x').status, 'running');
   assert.equal(warnings.filter(w => /no task/.test(w)).length, 1);
 });
+
+test('the Host console sees this Character\'s tasks without an Agent, and which task each Session ran for', async () => {
+  const run = {id: 'run-1', taskId: 'tasha-task', sessionId: 's-1', status: 'completed', occurrenceAt: '2026-11-17T00:00:00Z', notification: 'sent'};
+  const foreign = {id: 'run-2', taskId: 'yuha-task', sessionId: 's-2', status: 'completed', occurrenceAt: '2026-11-17T00:00:00Z', notification: 'sent'};
+  const orphan = {id: 'run-3', taskId: 'gone', sessionId: 's-3', status: 'completed', occurrenceAt: '2026-11-17T00:00:00Z', notification: 'sent'};
+  const legacy = {...task('old-task', 'tasha'), sessionId: 's-root'}; delete legacy.delivery;
+  const {service} = fixture({tasks: [task('tasha-task', 'tasha'), task('yuha-task', 'yuha'), legacy], runs: [run, foreign, orphan]});
+  await service.recover();
+  const seen = await service.overview();
+  assert.deepEqual(seen.map(t => t.id), ['tasha-task', 'old-task']);
+  assert.equal(seen[0].runs[0].id, 'run-1'); assert.equal(seen[0].executionState, 'active');
+  assert.deepEqual([...service.sessionTasks()].sort(), [
+    ['s-1', {taskId: 'tasha-task', characterId: 'tasha'}], ['s-2', {taskId: 'yuha-task', characterId: 'yuha'}], ['s-root', {taskId: 'old-task', characterId: 'tasha'}]]);
+  await service.close();
+  await assert.rejects(service.overview(), /disabled/);
+});

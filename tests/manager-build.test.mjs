@@ -110,6 +110,7 @@ test('manager off keeps the current build', () => {
   assert(!('characterManager' in built.manifest) && !('characterManager' in built.manifest.settings));
   assert.equal(built.host('memory-semantic').config.mode, 'active');
   assert.equal(built.host('memory-semantic').config.indexFile, `${install}/off-data/memory-vectors.sqlite`);
+  assert.deepEqual(built.host('character-console').config, {directory: `${install}/off-data`, rolePresets: []});
 });
 
 test('manager on wires the runtime persona', () => {
@@ -130,6 +131,7 @@ test('manager on wires the runtime persona', () => {
     root: DATA, maintenanceDirectory: `${DATA}/maintenance`, featuresFile: `${install}/maintenance/features.json`,
     profileFile: `${DATA}/profiles/desktop/cordis.patch.yml`,
   }});
+  assert.deepEqual(built.host('character-console').config, {directory: current, root: DATA, rolePresets: []});
   assert.equal(built.manifest.card, null);
   assert.equal(built.manifest.characterId, null);
   assert.equal(built.manifest.characterManager, true);
@@ -161,6 +163,7 @@ test('the manager build ignores DSH_CHARACTER_DATA_DIR and DSH_CHARACTER_CARD', 
 
 test('roles with manager', () => {
   const built = build({...onConfig, roles: {enabled: true}});
+  assert.deepEqual(built.host('character-console').config.rolePresets, ['character-contact', 'character-guest']);
   assert(!built.failure, built.failure);
   const current = `${DATA}/character-current`;
   for (const id of ['character-contact', 'character-guest']) {

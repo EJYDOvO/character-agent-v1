@@ -9,6 +9,7 @@
 | 目录 | 用途 |
 |---|---|
 | packages/character-definition | Character Card V3/V2/V1 角色卡读取、校验与 Persona 渲染；Creator 构建派生 |
+| packages/character-console | 只读的运行状态与用量汇总，供 Owner 管理页使用 |
 | packages/character-manager / memory-semantic | 可选多角色管理与 L2 语义召回 |
 | packages/character-identity | Owner、可信 Session、Memory 授权与通知 Outbox |
 | packages/character-memory-core / character-memory-tools | SQLite/FTS5/CAS、L1–L3、通用记忆工具 |

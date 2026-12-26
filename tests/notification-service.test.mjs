@@ -232,3 +232,23 @@ test('notifySystem waits for its own row even while another pump runs, and repor
   await assert.rejects(f.service.notifySystem({eventId:'qqtk:job:2',kind:'maintenance_result',text:'维护 2',target:{scope:'c2c',targetId:'owner'}}),e=>e.status==='unknown');
  }finally{await f.dispose();}
 });
+
+test('the Host console reads the connection and abnormal deliveries without a current QQ Session',async()=>{
+ const {EventEmitter}=await import('node:events');
+ const f=identity(undefined,{notify:{outcome:()=>({status:'unknown'})}}),bot=new EventEmitter();try{
+  assert.deepEqual(f.service.gateway(),{attached:false,connection:'detached',changedAt:null});
+  f.manager.records=()=>[].values(); // nobody has written yet
+  const stop=f.service.attach({...f.runtime,bot});
+  assert.equal(f.service.gateway().connection,'connecting');
+  bot.emit('ready');const ready=f.service.gateway();assert.equal(ready.connection,'ready');assert.equal(typeof ready.changedAt,'string');
+  bot.emit('disconnected');assert.equal(f.service.gateway().connection,'disconnected');
+  await f.service.notifyConversation(f.service.conversationScope(),{eventId:'long-task:x',kind:'task_completed',text:'私密正文'});await tick();
+  assert.throws(()=>f.service.current(),/No active/,'there is no Owner Session to borrow');
+  const [row,...rest]=f.service.deliveryAttention();assert.deepEqual([row.id,row.attention,rest.length],['long-task:x','unknown',0]);
+  assert(!JSON.stringify(row).includes('私密正文'));
+  stop();assert.equal(f.service.gateway().connection,'detached');
+  assert.deepEqual([bot.listenerCount('ready'),bot.listenerCount('disconnected')],[0,0]);
+  bot.emit('ready');assert.equal(f.service.gateway().attached,false,'a detached Gateway reports nothing');
+  f.service.attach(f.runtime);assert.equal(f.service.gateway().connection,'unknown','a Gateway without connection events');
+ }finally{await f.dispose();}
+});

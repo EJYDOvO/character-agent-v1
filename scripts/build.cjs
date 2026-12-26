@@ -45,6 +45,7 @@ async function main(){
  require('./semantic-settings.cjs').semanticRow(settings.semanticRecall),
  {id:'qq-remote-ops',name:'dsh-remote-ops-local',config:{root:install.replaceAll('\\','/')}},
  {id:'im-qqbot',name:'dsh-character-qq-adapter',config:{preset:settings.presetId,access:{c2cMode:'allowlist',c2cAllow:[],groupMode:'disabled',groupAllow:[]},...roleHost?.qq}},
+ {id:'character-console',name:'dsh-character-console',config:{directory:settings.dataDirectory,...(manager?{root:manager.root}:{}),rolePresets:roleHost?roleHost.characterIdentity.roles.presets:[]}},
  ...(manager?[{id:'character-manager',name:'dsh-character-manager',config:{root:manager.root,maintenanceDirectory:manager.root+'/maintenance',featuresFile:install.replaceAll('\\','/')+'/maintenance/features.json',profileFile:manager.root+'/profiles/desktop/cordis.patch.yml'}}]:[]),...workerIds.filter(id=>!externalIds.has(id)).map(workerPreset),...presets];
  write('bundles/character-core/cordis.patch.yml',dump([{insert:host}]));
  // Extras is maintained independently from generated Core. Rebuilding a persona

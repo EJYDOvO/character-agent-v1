@@ -60,7 +60,7 @@ function prepare(file,home,qqtk){
  const buildFile=home+'/build-config.private.json';fs.writeFileSync(buildFile,JSON.stringify(build,null,2),{mode:0o600});
  const env={...process.env,DSH_INSTALL_ROOT:home,DSH_HOME:home,DSH_CHARACTER_HOST_ROOT:rt.root,DSH_RESOURCES_DIR:rt.resources,DSH_QQTK_PROJECT:qqtk,DSH_CHARACTER_BUILD_CONFIG:buildFile};
  for(const script of ['build','pack']){const report=buildStepReport(script,cp.spawnSync(process.execPath,[root+'/scripts/'+script+'.cjs'],{cwd:root,env,stdio:'pipe',encoding:'utf8',windowsHide:true}));for(const warning of report.warnings)console.error(warning);if(report.failure)throw Error(report.failure);}
- const source=JSON.parse(fs.readFileSync(root+'/artifacts/package-source.json')),selected=new Set(['dsh-character-core','dsh-character-identity','dsh-character-memory-core','dsh-character-memory-tools','dsh-character-qq-adapter','dsh-memory-semantic']);
+ const source=JSON.parse(fs.readFileSync(root+'/artifacts/package-source.json')),selected=new Set(['dsh-character-core','dsh-character-identity','dsh-character-memory-core','dsh-character-memory-tools','dsh-character-qq-adapter','dsh-character-console','dsh-memory-semantic']);
  if(managed)selected.add('dsh-character-manager');
  if(c.extras||c.longTasks)selected.add('dsh-character-extras');if(c.longTasks)selected.add('dsh-character-long-tasks');if(c.interaction?.enabled)selected.add('dsh-interaction-policy');if(c.inspector?.enabled)selected.add('dsh-memory-inspector');
  const own=source.artifacts.filter(p=>selected.has(p.name)).map(p=>({...p,file:root+'/artifacts/packages/'+p.filename})),artifacts=[...q.pack(home+'/packages'),...own];

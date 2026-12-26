@@ -68,7 +68,8 @@ async function phase1(){
  const presets=rolePresets({owner,publicPersonaRow:personaRow('public'),legacyOwner:'qq-character'});
  for(const preset of presets)for(const plugin of preset.config.plugins)if(plugin.name===TOOL_SCOPE)plugin.name=pathToFileURL(toolkit+'/plugin-sources/dsh-identity-access/tool-scope.mjs').href;
  inserted.splice(inserted.indexOf(owner),1,...presets);
- inserted.splice(inserted.indexOf(row('character-identity'))+1,0,{id:'character-manager',name:local('packages/character-manager/index.mjs'),config:{root:data,maintenanceDirectory:data+'/maintenance',featuresFile:data+'/maintenance/features.json'}});
+ inserted.splice(inserted.indexOf(row('character-identity'))+1,0,{id:'character-manager',name:local('packages/character-manager/index.mjs'),config:{root:data,maintenanceDirectory:data+'/maintenance',featuresFile:data+'/maintenance/features.json'}},
+  {id:'character-console',name:local('packages/character-console/index.mjs'),config:{directory:current,root:data,rolePresets:['character-contact','character-guest']}});
  const entry=probeOf(rows);entry.name=local('tests/character-manager-host.mjs');Object.assign(entry.config,{data,current,account,phase:1});
  fs.writeFileSync(account+'/identity-owner.json',JSON.stringify({provider:'qq-official:qq-official-gateway:mock-app',subject:'mock-owner'}));
  writeRows(dir,rows);

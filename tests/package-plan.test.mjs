@@ -5,11 +5,11 @@ test('T14 packaging includes independently versioned Inspector/Interaction and r
  const root=mkdtempSync(join(tmpdir(),'package-plan-'));mkdirSync(join(root,'artifacts/packages'),{recursive:true});
  folders.forEach((folder,i)=>{const name='fixture-'+i,version='0.1.0-test.'+(i+1);mkdirSync(join(root,folder),{recursive:true});writeFileSync(join(root,folder,'package.json'),JSON.stringify({name,version}));writeFileSync(join(root,'artifacts/packages',name+'-'+version+'.tgz'),'synthetic package '+i);});
  const entries=inventory(root);writeFileSync(join(root,'artifacts/package-source.json'),JSON.stringify({sourceDigest:'current-source',artifacts:entries}));
- assert.equal(verifiedPlan(root,'current-source').length,11);
+ assert.equal(verifiedPlan(root,'current-source').length,12);
  for(const folder of ['memory-semantic','memory-inspector','interaction-policy','long-tasks','character-manager']){
   assert(entries.some(e=>e.folder===`packages/${folder}`),folder);
  }
- assert(requiredFolders.includes('packages/memory-semantic'));
+ assert(requiredFolders.includes('packages/memory-semantic'));assert(requiredFolders.includes('packages/character-console'));
  assert(!requiredFolders.includes('packages/character-manager'));
  assert.throws(()=>verifiedPlan(root,'new-source'),/different source/);writeFileSync(join(root,'artifacts/packages',entries[0].filename),'changed');assert.throws(()=>verifiedPlan(root,'current-source'),/mismatch/);
 });
