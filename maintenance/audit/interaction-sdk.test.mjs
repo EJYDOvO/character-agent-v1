@@ -179,7 +179,7 @@ test('Q15 native Web user source cannot impersonate a registered QQ input',async
 
 test('native Host context retains admitted QQ output through the Unified I/O; the bubble before a tool goes out while it runs',async t=>{
  const f=fixture(t);
- for(const kind of ['agent-instructions','runtime-context','skill-catalog','time-context'])f.event('user/message',{message:{id:kind,source:{kind}}});
+ for(const kind of ['agent-instructions','runtime-context','skill-catalog','time-context','ptc-mode','todo-reminder','latest-reminder','plugin-reference'])f.event('user/message',{message:{id:kind,source:{kind}}});
  f.final('我先查一下。');f.event('tool/call',{callId:'search'});await f.policy.idle();assert.deepEqual(f.texts(),['我先查一下。'],'sent while the tool runs');
  f.event('user/message',{id:'new-time',source:{kind:'time-context'}});
  f.event('tool/result',{message:{source:{callId:'search'}}});f.final('完整结果。');
@@ -189,7 +189,7 @@ test('native Host context retains admitted QQ output through the Unified I/O; th
 
 for(const kind of ['web','schedule','unknown','user'])test(`native context cannot reactivate unadmitted ${kind} output`,async t=>{
  const f=fixture(t);f.event('user/message',{id:'not-admitted',source:{kind}});
- for(const context of ['agent-instructions','runtime-context','skill-catalog','time-context'])f.event('user/message',{source:{kind:context}});
+ for(const context of ['agent-instructions','runtime-context','skill-catalog','time-context','ptc-mode','todo-reminder','latest-reminder','plugin-reference'])f.event('user/message',{source:{kind:context}});
  f.policy.hangOn();f.final('非QQ结果');await f.policy.idle();assert.deepEqual(f.payloads,[]);
 });
 
