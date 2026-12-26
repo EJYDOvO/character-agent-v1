@@ -10,7 +10,7 @@ import {LlmAdapter} from '@deepseek-ai/dsh-llm';
 import {fixtureOwnerCookie} from './fixture-owner-cookie.mjs';
 import {NEUTRAL_PERSONA,readCompiled,writeJsonAtomic} from '../packages/character-manager/compiled.mjs';
 import {approvePublic} from '../packages/character-manager/compile.mjs';
-export const inject=['agents','agentPresets','agentIO','conversationManager','llm','tools','sessions','schedule','webServer'];
+export const inject=['agents','agentPresets','agentIO','conversationManager','llm','tools','sessions','schedule','webServer','characterConsole'];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const noYaml=()=>{throw Error('JSON cards only');};
 // Text the Host must pass through verbatim: single braces and replacement patterns are not macros.
@@ -211,6 +211,14 @@ export function apply(ctx,config){
    assert.equal(requests.length,asked,'no model request after the reminder fell due');assert(!requests.some(r=>r.body.includes(REMINDER_PROMPT)),'the reminder never reached a model');
    assert.equal(bot.sent.length,sent,'nothing sent to QQ');assert(!bot.sent.some(t=>t.includes(REMINDER_PROMPT)||t.includes('[提醒到期]')));
    report.reminderResumeAttempts=count(resumes.attempted,previous.ownerSession);
+   // Usage recorded under A stays A's after the switch; other accounts are told apart from the Owner.
+   const used=await ctx.characterConsole.usage(),of=id=>{const rows=used.rows.filter(r=>r.sessionId===id);assert(rows.length,'usage of Session '+id);return rows;};
+   assert.deepEqual([used.pending,used.unreadable],[0,0]);
+   assert(of(previous.ownerSession).every(r=>r.characterId==='a'&&r.kind==='chat'),'usage of the Owner Session of A');
+   assert(of(ownerSession).every(r=>r.characterId==='b'&&r.kind==='chat'),'usage of the Owner Session of B');
+   for(const id of [previous.visitorSession,previous.contactSession,record('mock-visitor').sessionId,record('mock-friend').sessionId])assert(of(id).every(r=>r.kind==='visitor'),'usage of a Guest or Contact');
+   assert.equal((await ctx.characterConsole.status()).character.id,'b');
+   scenario('usage','Console after the switch: usage of A stays with A, new usage goes to B, Guests and Contacts are separate');
    scenario('switch','Switch isolation: new Owner Session (the one prepared for B), B persona only, B recalls nothing of A, A\'s Session has no identity; a Guest who stays a Guest enters B\'s prepared Session without A\'s history; A\'s due reminder: cold resume refused, no model request, nothing sent');
    report.ok=true;
   }catch(error){report.error=error.stack;}

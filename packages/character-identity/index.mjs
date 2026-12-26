@@ -48,7 +48,7 @@ export function apply(ctx,config) {
  const diagnostics={emit(component,event,fields){try{const view=runtime?.diagnostics??ctx.get?.('agentIO')?.diagnostics?.scope(diagnosticContext);view?.emit(component,event,{conversation:diagnosticContext.conversation,...fields});}catch{}}};
  const outbox=createOutbox({db,key:resolve(config.stateFile),logger:ctx.logger,diagnostics});
  const successfulAuthorization=successSampler();
- let runtime,detach,closed=false,auditing,gatewayEpoch=0;const listeners=new Set(),bound=new Set(),inputs=new Map();
+ let runtime,detach,closed=false,auditing,gatewayEpoch=0,connection={state:'detached',at:null};const listeners=new Set(),bound=new Set(),inputs=new Map();
  function isCurrentId(id){
   if(closed||!runtime||!gatewayValid(runtime))return false;
   const manager=runtime.manager,record=[...manager.records()].find(r=>r.scope==='c2c'&&r.peerId===binding.ownerId&&r.sessionId===id);
@@ -164,6 +164,7 @@ export function apply(ctx,config) {
    if(value.platform!==undefined&&(value.platform!=='qq-official'||value.adapter!=='qq-official-gateway'||value.accountId!==binding.appId))throw Error('Foreign Gateway identity');
    const manager=value.manager;if(!['sessionKey','currentSessionId','isCurrentSession','ownershipState','records'].every(k=>typeof manager[k]==='function'))throw Error('Conversation Manager ownership contract required');
    runtime=value;const epoch=++gatewayEpoch,original=manager.getOrCreate,rebuild=manager.rebuildSession;
+   const connect=state=>{connection={state,at:new Date().toISOString()};},online=()=>connect('ready'),offline=()=>connect('disconnected'),bot=value.bot;
    diagnostics?.emit('identity','attach',{status:'active'});
    const wrap=async function(scope,peerId,senderId,target,options){
     if(runtime!==value||gatewayEpoch!==epoch)throw Error('Owner-only gateway');
@@ -211,7 +212,8 @@ export function apply(ctx,config) {
    };
    manager.admitInteractionInput=admit;
    manager.admitInput=capture;
-   detach=()=>{if(runtime!==value||gatewayEpoch!==epoch)return;runtime=undefined;gatewayEpoch++;if(manager.admitInput===capture){if(previousInput===undefined)delete manager.admitInput;else manager.admitInput=previousInput;}if(manager.admitInteractionInput===admit){if(previousAdmission===undefined)delete manager.admitInteractionInput;else manager.admitInteractionInput=previousAdmission;}if(manager.preserveScheduledSession===preserve){if(previousScheduleBridge===undefined)delete manager.preserveScheduledSession;else manager.preserveScheduledSession=previousScheduleBridge;}if(manager.getOrCreate===wrap)manager.getOrCreate=original;if(manager.rebuildSession===wrapRebuild)manager.rebuildSession=rebuild;identity.clear();bound.clear();inputs.clear();successfulAuthorization.clear();};
+   connect(bot?.on?'connecting':'unknown');bot?.on?.('ready',online);bot?.on?.('disconnected',offline);
+   detach=()=>{if(runtime!==value||gatewayEpoch!==epoch)return;runtime=undefined;gatewayEpoch++;bot?.off?.('ready',online);bot?.off?.('disconnected',offline);connect('detached');if(manager.admitInput===capture){if(previousInput===undefined)delete manager.admitInput;else manager.admitInput=previousInput;}if(manager.admitInteractionInput===admit){if(previousAdmission===undefined)delete manager.admitInteractionInput;else manager.admitInteractionInput=previousAdmission;}if(manager.preserveScheduledSession===preserve){if(previousScheduleBridge===undefined)delete manager.preserveScheduledSession;else manager.preserveScheduledSession=previousScheduleBridge;}if(manager.getOrCreate===wrap)manager.getOrCreate=original;if(manager.rebuildSession===wrapRebuild)manager.rebuildSession=rebuild;identity.clear();bound.clear();inputs.clear();successfulAuthorization.clear();};
    void reconcile().catch(()=>ctx.logger?.warn('QQ Schedule ownership audit blocked; unproven Sessions remain unauthorized'));outbox.releaseHeld();void pump().catch(()=>ctx.logger?.warn('Character Outbox pump blocked; durable state retained'));return detach;
   },
   async notify(trusted,event){authorize(trusted,'send');enqueue({...event,conversation:trusted.conversationId,source:trusted.sessionId});await pump();return statusOf(event.eventId);},
@@ -228,6 +230,10 @@ export function apply(ctx,config) {
   notificationStatus(scope,id){service.validateConversation(scope);return outbox.status(id,conversationScope.conversationId);},
   notificationRecord(scope,id){service.validateConversation(scope);return outbox.record(id,conversationScope.conversationId);},
   inspect(trusted){authorize(trusted,'read');return outbox.inspect(trusted.conversationId);},
+  // Host console reads (Owner-authenticated by its page): no current QQ Session needed,
+  // no capability returned, and only ids, kinds, states and times.
+  gateway:()=>({attached:!!runtime,connection:connection.state,changedAt:connection.at}),
+  deliveryAttention:()=>outbox.attention(conversationScope.conversationId),
   attention(trusted){authorize(trusted,'read');return outbox.attention(trusted.conversationId);},
   cancel(trusted,eventId){authorize(trusted,'write');return outbox.cancel(eventId,trusted.conversationId);}
  });

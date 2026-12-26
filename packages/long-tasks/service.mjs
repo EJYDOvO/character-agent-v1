@@ -74,8 +74,18 @@ export class LongTasks {
    const next={...task,state:'active',scheduleId:record.id};await this.h.tasks.put(task.id,next);return next;
   }catch(error){await this.h.tasks.put(task.id,{...task,state:'failed',error:'create_incomplete'});throw error;}
  });}
- async list(agent){await this.ready;return this.serial(async()=>{
-  const scope=this.owner(agent);
+ async list(agent){await this.ready;return this.serial(()=>this.views(this.owner(agent)));}
+ // Host console (Owner-authenticated by its page): the same view for the
+ // Character this Host runs, without an Agent. Reads only.
+ async overview(){await this.ready;return this.serial(()=>this.views(this.h.identity.conversationScope()));}
+ // Session -> the task it ran for, every Character of the installation included.
+ sessionTasks(){
+  const of=task=>({taskId:task.id,characterId:task.scope.characterId}),map=new Map();
+  for(const [,run]of this.h.runs.entries()){const task=this.h.tasks.get(run.taskId);if(task)map.set(run.sessionId,of(task));}
+  for(const [,task]of this.h.tasks.entries())if(task.sessionId)map.set(task.sessionId,of(task));
+  return map;
+ }
+ async views(scope){
   const catalog=await this.h.schedule.catalog();
   const byTask=new Map();for(const [,run]of this.h.runs.entries()){const rows=byTask.get(run.taskId)??[];rows.push(run);byTask.set(run.taskId,rows);}
   const state=(t,schedule)=>t.state!=='active'||!schedule?t.state:!ownsTarget(t,schedule)?'schedule_mismatch':schedule.status==='ended'?'ended':schedule.status==='paused'?'paused':t.state;
@@ -84,7 +94,7 @@ export class LongTasks {
    // never-enqueued notification must stay visible. Ids, times and states only.
    const deliveryAttention=all.filter(r=>r.delivery.attention).slice(-20).map(r=>({runId:r.id,occurrenceAt:r.occurrenceAt,endedAt:r.endedAt??null,execution:r.execution,...r.delivery}));
    return {...t,schedule,executionState:all.some(r=>r.status==='running')?'running':state(t,schedule),runs,deliveryAttention};});
- });}
+ }
  async update(agent,{id,revision,title,prompt,change},signal){await this.ready;return this.serial(async()=>{
   signal?.throwIfAborted();
   const scope=this.owner(agent);

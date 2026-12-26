@@ -7,9 +7,10 @@ import {defineTool} from '@deepseek-ai/dsh-tools';
 import {notifierFixture} from './notifier-fixture.mjs';
 import {verifySubagentLifecycle} from './subagent-lifecycle-host.mjs';
 import {callTool,denied} from './tool-call-fixture.mjs';
+import {verifyConsole} from './console-gate.mjs';
 import {toolNames,visibleTools} from './host-tools.mjs';
 export const name='isolated-lifecycle-probe';
-export const inject=['agents','agentPresets','tools','skills','sessions','schedule','characterIdentity','memoryIdentity','dshMemory','longTasks','lifecycleFixture'];
+export const inject=['agents','agentPresets','tools','skills','sessions','schedule','characterIdentity','memoryIdentity','dshMemory','longTasks','lifecycleFixture','characterConsole','sessionProjections'];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 export function apply(ctx,config){
  const control=ctx.lifecycleFixture;
@@ -133,6 +134,11 @@ export function apply(ctx,config){
     report.checks.push('Restart gate staged: one per-run receipt claimed and flushed but never admitted; one per-run Session reserved and created but never delivered');
     fs.writeFileSync(checkpoint,JSON.stringify({restartState,session:record.sessionId,reminderSession,unknownReminder:unknownReminder.id,unknownSession:unknownReminder.target.sessionId,unknownAt:unknownReminder.scheduledAt,lastUserAt:manager.modelResolver.prefs.getLifecycle(record.sessionKey).lastUserAt,fact:fact.id,oldReminder:oldReminder.id,historyReminder:historyReminder.id,moveReminder:moveReminder.id,raceReminder:raceReminder.id,onceSchedule:once.scheduleId,periodicSchedule:periodic.scheduleId,zonedTasks,zonedDue:due,once:once.id,error:error.id,periodic:periodic.id,cancelled:cancelled.id}));
     report.checks.push('Actual native Schedule create/update/cancel; per-run new-Session targets and a historical fixed root, tool allowlist, Memory/Owner ACL and Skill');
+    report.phase='console';{// An ordinary Web Session with two model calls that nothing resumes after the restart.
+     const web=await ctx.agents.create({sessionId:crypto.randomUUID(),agentOptions:{provider:'task-fixture',model:'fixture'},meta:{cwd:config.cwd,agentPreset:'cordis'},setup:async c=>{await ctx.agentPresets.mount(c,'cordis');}});
+     for(const text of ['web one','web two']){web.agent.followup(createUserMessage({source:{kind:'user'},content:[{type:'text',text}]}));await web.agent.whenIdle();}await web.dispose();
+     // The binding of reminderSession was removed above: without that record it is nobody's.
+     const seen=await verifyConsole(ctx,{unproven:[reminderSession,web.agent.id]});report.checks.push(...seen.lines);fs.writeFileSync(config.cwd+'/console-rows.json',JSON.stringify(seen.rows));}
    }else{
     const liveUnknown=await ctx.agents.create({sessionId:crypto.randomUUID(),agentOptions:{provider:'task-fixture',model:'fixture'},meta:{cwd:config.cwd,agentPreset:'qq-character'},setup:async c=>{await ctx.agentPresets.mount(c,'qq-character');}});
     const liveUnknownReminder=await ctx.schedule.create({title:'Unproven live fixture',prompt:'Must not consume a live unproven target.',timing:{kind:'after',after_seconds:1},target:{kind:'session',sessionId:liveUnknown.agent.id}});
@@ -281,7 +287,9 @@ export function apply(ctx,config){
     detach=ctx.characterIdentity.attach({manager,config:{appId:'fixture-app',preset:'qq-character',access:{c2cMode:'allowlist',c2cAllow:['fixture-owner'],groupMode:'disabled'}},sender:{sendMarkdown:async()=>{throw Error('no direct Gateway send');}},notifications:notifierFixture(async(target,text)=>{deliveries.push({target,text});})});
     record=await manager.getOrCreate('c2c','fixture-owner','fixture-owner',{scope:'c2c',targetId:'fixture-owner'});assert.equal(record.sessionId,oldId);assert(ctx.characterIdentity.forSession(oldId));assert.equal(deliveries.length,expected);
     report.checks.push('Native Manager unload/remount revokes old leases, releases Typing, restores one authoritative route and rebinds Identity without outbox replay');
-    await control.disable();assert(!ctx.get('longTasks'));assert(tools.checkGuards({agent,name:'task_fixture_read'}),'Unloaded service must deny retained task tools');
+    report.phase='console';{const done=id=>[tasks.find(t=>t.id===id).runs[0].sessionId,id];
+     report.checks.push(...(await verifyConsole(ctx,{/* bound again by the ownership audit */ownerSessions:[state.reminderSession],taskSessions:[done(state.once),done(state.periodic)],earlier:JSON.parse(fs.readFileSync(config.cwd+'/console-rows.json'))})).lines);}
+    const consoleService=ctx.characterConsole;await control.disable();assert(!ctx.get('longTasks'));assert.deepEqual((await consoleService.status()).tasks,{state:'unavailable',reason:'not_loaded'});assert(tools.checkGuards({agent,name:'task_fixture_read'}),'Unloaded service must deny retained task tools');
     agent.followup(duplicate);await agent.whenIdle();assert.equal(globalThis[Symbol.for('fixture.tasks.read.calls')],reads);assert.equal(deliveries.length,expected);
    }
    if(restart){assert.equal(count(resumes.accepted,state.unknownSession),0,'The unproven target stayed refused for the whole restarted phase');report.checks.push(`Unproven reminder target: ${count(resumes.attempted,state.unknownSession)} native cold resumes attempted, 0 accepted, nothing delivered`);}
