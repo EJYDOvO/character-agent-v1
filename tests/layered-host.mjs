@@ -12,7 +12,7 @@ export function apply(ctx,config){ctx.effect(()=>{const timer=setTimeout(()=>voi
   const create=async()=>{const route=ctx.agentDefaultModel.currentSelection();const h=await ctx.agents.create({sessionId:randomUUID(),agentOptions:{provider:route.provider,model:route.model},meta:{cwd:config.cwd,agentPreset:'layered-memory'},setup:async c=>{await ctx.agentPresets.mount(c,'layered-memory');}});handles.push(h);return h.agent;};
   const a=await create(),b=await create(),store=ctx.dshMemory,c=ctx.memoryIdentity.forSession(a.id),other=ctx.memoryIdentity.forSession(b.id);
   const call=async(agent,name,args={})=>JSON.parse(await ctx.tools.get('memory_'+name,agent).execute(args,{agent}));
-  for(const n of ['remember','recall','correct','forget','inspect','confirm','merge','status','retry','trace','projection','layers_status'])assert(ctx.tools.get('memory_'+n,a));
+  for(const n of ['remember','recall','correct','forget','inspect','confirm','merge','status','retry','settle','trace','projection','layers_status'])assert(ctx.tools.get('memory_'+n,a));
   assert.equal((await call(a,'layers_status')).mode,config.mode);report.checks.push('Twelve native scoped tools; configured Host mode; no QQ or Character dependency');
   const old=await call(a,'remember',{kind:'semantic',statement:'隔离重启验证：记录复盘结果。'}),checkpoint=config.result+'.checkpoint-v2';
   if(verifyRestart(checkpoint,old,config.restartOnly===true))report.checks.push('Actual Host restart retained L2 identity, revision, status and source');

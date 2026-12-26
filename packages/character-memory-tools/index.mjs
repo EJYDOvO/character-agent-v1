@@ -11,7 +11,7 @@ export function apply(ctx,config={}){
   const register=(name,description,parameters,fn)=>ctx.tools.register(defineTool({name:toolName(name),description,parameters,output,async execute(args,exec){
     const session=exec.agent?.session;if(!session)throw Error('Owning session required');
     const trusted=identity.forSession(session.header.id??session.id);
-    const source=['remember','correct'].includes(name)&&typeof store.toolSource==='function'
+    const source=['remember','correct','settle'].includes(name)&&typeof store.toolSource==='function'
       ?store.toolSource(trusted,session.seq):{sessionId:trusted.sessionId,eventSeq:session.seq,origin:'inference'};
     return JSON.stringify(await fn(trusted,args,source));
   }}));
@@ -22,6 +22,7 @@ export function apply(ctx,config={}){
   register('inspect','检查记忆内容、来源、置信状态、有效期及修订编号。',{id:string},(c,a)=>store.inspect(c,a.id));
   register('confirm','确认记忆；必须通过项目可信 Host 的确认策略，模型不能自行声明确认。',{id:string,revision:integer,quote:string},async(c,a)=>{if(typeof identity.confirmationEvidence!=='function')throw Error('Host confirmation policy unavailable');const row=store.get(c,a.id);const source=await identity.confirmationEvidence(c,{memory:row,quote:a.quote});if(!source)throw Error('Host confirmation refused');return store.confirm(c,a.id,a.revision,source);});
   register('merge','合并近乎相同的重复记忆；双方 revision 必须仍匹配，不能合并相反事实。',{id:string,otherId:string,revision:integer,otherRevision:integer},(c,a)=>store.merge(c,a.id,a.otherId,a.revision,a.otherRevision));
+  if(typeof store.resolveConflict==='function')register('settle','处理说法不一的记忆。id 是仍然成立的那条。others：replaced 表示用户说明了以它为准，其余的作废；both_true 表示它们并不矛盾，都保留。用户没有说明时不要用 replaced。',{id:string,revision:integer,others:{...string,enum:['replaced','both_true']}},(c,a,s)=>store.resolveConflict(c,a.id,a,s));
   register('status','检查后台自动记忆提取状态，不返回原始消息。',{},c=>store.jobs(c));
   register('retry','已授权调用者要求重试时，将失败的自动提取任务重新排队。',{id:string},(c,a)=>store.retry(c,a.id));
   if(store.sharing&&typeof identity.shareEvidence==='function'){
