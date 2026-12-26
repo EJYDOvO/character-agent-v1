@@ -38,6 +38,12 @@ node scripts/run-gate.cjs lifecycle          # 单项；另有 workers、roles�
 
 `scripts/host-runtime.cjs` 统一解析两种布局：Windows `<root>/DeepSeek Harness.exe` 与 `<root>/resources`；macOS `Contents/MacOS/DeepSeek Harness` 与 `Contents/Resources`。不是 app bundle 的目录按 Windows 布局处理。运行器把每个宿主放在独立进程组中，结束时按组停止（Windows 仍按 PID 树）；隔离 Home 用真实路径（macOS `/var` → `/private/var`）。新官方宿主经审核后由维护者在对应平台运行 `node scripts/verify-host.cjs --write-pin` 更新固定记录：Windows 写顶层字段，macOS 写 `platforms.darwin`，版本必须一致。`run-*.ps1` 继续用于 Windows。
 
+候选提交的逐项结果与未测项记录在 [rc5-candidate-macos.json](evidence/rc5-candidate-macos.json)。
+
+- **外部 MCP**：workers 门禁通过宿主自带的 MCP 管理器连接仓内的本地 stdio 服务，验证主角色能实际调用、Worker 看不到也调不到。第三方服务、HTTP 传输和 OAuth 不在内。
+- **semantic**：须先备好[运行时与模型](SEMANTIC-RECALL.md)，并设置 `DSH_SEMANTIC_RUNTIME_DIR` 与 `DSH_SEMANTIC_MODEL_DIR`。
+- **schedule-migration**：仅用于仍存有 Schedule v1 的旧实例，另需旧宿主。新装实例不适用。
+
 ## macOS portable 部署与常驻服务
 
 macOS 用 portable 流程部署（`prepare`、`install`、`verify`，`runtimeRoot` 写 `DeepSeek Harness.app` 路径），常驻由 launchd 用户代理负责：
