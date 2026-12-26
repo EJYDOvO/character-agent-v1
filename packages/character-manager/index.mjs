@@ -9,7 +9,7 @@ import {writeJsonAtomic} from './compiled.mjs';
 import {personaState} from './runtime-persona.mjs';
 
 export const name = 'character-manager';
-export const inject = ['webServer', 'connection', 'connection.authentication', 'characterIdentity'];
+export const inject = ['webServer', 'connection', 'connection.authentication', 'characterIdentity', 'ownerHttp'];
 
 const ROUTE = '/character-manager';
 // Same schema as scripts/card-yaml.cjs: no YAML-only types in cards.
@@ -33,6 +33,7 @@ export function apply(ctx, config = {}) {
 
   let closed = false;
   const serve = handler({
+    ownerHttp: ctx.ownerHttp.handler,
     connection: ctx.connection,
     origin: () => ctx.webServer.getOrigin(),
     dispatch: controller({root, maintenanceDirectory, featuresFile, profileFile, parseYaml}),

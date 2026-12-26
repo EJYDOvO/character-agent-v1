@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import yaml from 'js-yaml';
 import {controller} from '../packages/character-manager/controller.mjs';
+import {ownerHttp} from '../packages/character-identity/owner-http.mjs';
 import * as plugin from '../packages/character-manager/index.mjs';
 import {characterDir} from '../packages/character-manager/registry.mjs';
 
@@ -202,6 +203,7 @@ function applyPlugin(root, {characterId = 'yuha', host = '127.0.0.1'} = {}) {
     webServer: {host, getOrigin: () => `http://${host}:1`, register: route => { routes.push(route); return () => routes.splice(routes.indexOf(route), 1); }},
     connection: {admit: () => ({rejection: 401})},
     characterIdentity: {conversationScope: () => ({characterId})},
+    ownerHttp: {handler: ownerHttp},
     effect: fn => cleanups.push(fn()),
   };
   const dirs = {root, maintenanceDirectory: join(root, 'maintenance'), featuresFile: join(root, 'features.json')};
@@ -211,7 +213,7 @@ function applyPlugin(root, {characterId = 'yuha', host = '127.0.0.1'} = {}) {
 
 test('runtime health', () => {
   assert.equal(plugin.name, 'character-manager');
-  assert.deepEqual(plugin.inject, ['webServer', 'connection', 'connection.authentication', 'characterIdentity']);
+  assert.deepEqual(plugin.inject, ['webServer', 'connection', 'connection.authentication', 'characterIdentity', 'ownerHttp']);
   const f = fixture();
   f.importCard('yuha');
   symlinkSync(characterDir(f.root, 'yuha'), join(f.root, 'character-current'), 'junction');
