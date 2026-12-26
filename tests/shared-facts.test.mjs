@@ -58,8 +58,9 @@ test('a shared copy never outlives its source: forget, correct, expiry, merge', 
     const a = w.character(name), r = a.tell('我对花生过敏'); a.share(r); change(a.store, a.c, r, a.say); a.close();
     const b = w.character('boris'); assert.deepEqual(await b.seen('花生'), [], name); assert.equal(b.store.context(b.c), ''); b.close();
   }
-  const a = w.character('expiry'), r = a.tell('我这周在上海出差', {expiresAt: new Date(Date.now() + 40).toISOString()}); a.share(r); a.close();
-  const b = w.character('boris'); assert.equal((await b.seen('上海')).length, 1); await new Promise(resolve => setTimeout(resolve, 60)); assert.deepEqual(await b.seen('上海'), [], 'expires while its character is not running'); b.close();
+  t.mock.timers.enable({apis: ['Date'], now: Date.now()});
+  const a = w.character('expiry'), r = a.tell('我这周在上海出差', {expiresAt: new Date(Date.now() + 60_000).toISOString()}); a.share(r); a.close();
+  const b = w.character('boris'); assert.equal((await b.seen('上海')).length, 1); t.mock.timers.tick(60_001); assert.deepEqual(await b.seen('上海'), [], 'expires while its character is not running'); b.close(); t.mock.timers.reset();
   const m = w.character('merge'), one = m.tell('我平时喜欢在早上八点喝一杯热咖啡再开始工作哦'), two = m.tell('我平时喜欢在早上八点喝一杯热咖啡再开始工作哦。'); m.share(two);
   m.store.merge(m.c, one.id, two.id, one.revision, two.revision); assert.deepEqual((await m.seen('咖啡')).map(x => x.statement), [one.statement], 'a merge keeps it shared'); 
   const kept = m.store.get(m.c, one.id); m.store.forget(m.c, one.id, kept.revision); assert.deepEqual(await m.seen('咖啡'), []);
