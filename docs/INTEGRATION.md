@@ -88,7 +88,11 @@ node scripts/macos-service.cjs unlock --home <HOME>
 node scripts/capability-baseline.cjs --baseline <旧宿主> --candidate <新宿主> --out test-data/capability.json   # --static 只比较安装文件
 ```
 
-检查包、工具服务接口、官方 Creator 结构，以及原生 Creator 的工具调用、越界写入、子 Agent 选模、切换与冷恢复。差异须匹配脚本内已审阅的分类，未分类差异或候选宿主不满足的约束以非零状态退出。MCP 服务、审批放行和桌面操作不在该脚本覆盖范围内。
+检查包、工具服务接口、官方 Creator 结构，以及原生 Creator 的工具调用、越界写入、子 Agent 选模、切换与冷恢复。越界写入分别验证未申请、批准、拒绝和取消审批四种情况，并核对文件是否真的写入。
+
+两个宿主都须在[已审阅清单](evidence/reviewed-hosts.json)内，发布者、Team ID 和文件哈希全部核对。新版本先用 `verify-host.cjs --write-pin` 登记。工具、服务、Skills 或接口减少默认判为退化，例外须在脚本内写明造成变化的版本。候选宿主不满足的约束一律失败，基线同样不满足也不例外。
+
+`DSH_RESOURCES_DIR` 指向其他宿主时，校验和门禁直接报错。外部 MCP 的实际调用和桌面操作不在该脚本覆盖范围内。
 
 ## RC.4 / RC.5 会话数据与回滚
 
