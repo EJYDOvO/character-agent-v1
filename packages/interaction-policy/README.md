@@ -16,6 +16,7 @@
     hangOnText: '嗯，还在处理中，稍等一下。'
     # 可选：只为等待提示单独选模型，见下文
     hangOnModelFile: '<absolute-path>/hangon-model.json'
+    inputTtlMs: 3600000
     throttleMs: 180
     maxBubbles: 3
     chatMaxChars: 240
@@ -34,7 +35,7 @@ Host 适配器通过 `ctx.agentPresets.serviceFor(agent, 'interactionPolicy')` �
 
 输出适配器收到 `session/event` 时可调用 `policy.event(event)`，同一事件对象会去重。插件自身消费原生事件和 `agent/assistant-stream`；适配器接管 assistant 输出后须阻止原通道重复发送。不要同时保留两套出站处理器输出同一回复。
 
-`bind` 设置 `requireIngress: true` 时，可信平台入口必须先用 `admitInput(nativeUserMessage)` 登记输入。DSH 的 `runtime-context`、`skill-catalog`、`time-context`、`agent-instructions`、`ptc-mode`、`todo-reminder`、`latest-reminder`、`plugin-reference` 是上下文投影，不切换输入来源、不消耗登记，也不恢复后台或已取消的输出。适配器必须采用相同分类；这些来源本身不提供身份或 QQ 投递权限。
+`bind` 设置 `requireIngress: true` 时，可信平台入口必须先用 `admitInput(nativeUserMessage)` 登记输入。输入可能要等运行中的工具结束才被原生追加，登记因此保留 `inputTtlMs`（默认也是上限 1 小时，最多 100 条）；超过时效的输入不产生平台回复，改发一条 `status` 说明，每轮最多一次。DSH 的 `runtime-context`、`skill-catalog`、`time-context`、`agent-instructions`、`ptc-mode`、`todo-reminder`、`latest-reminder`、`plugin-reference` 是上下文投影，不切换输入来源、不消耗登记，也不恢复后台或已取消的输出。适配器必须采用相同分类；这些来源本身不提供身份或 QQ 投递权限。
 
 每条已登记输入开启独立回复上下文：`metadata` 带 `input`（原生 UserMessage ID）、`reply` 与该回复内的 `bubble` 序号，`maxBubbles` 按回复计算。平台按 `input` 自行选择回复目标，Interaction 不保存平台路由或额度。已登记回复中产生的子 Session 完成时（原生 `subagent-settled` 且 `senderSessionId` 已在 `subagent/catalog` 中登记），通知作为该回复的续轮输出；其他非用户来源保持后台。适配器在抑制非用户来源前可调用 `policy.admitsSource(message)`。
 

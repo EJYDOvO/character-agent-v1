@@ -15,6 +15,7 @@ Character 构建默认关闭，可通过私有构建配置的 interaction 或 DS
 | hangOnDraftMs | hangOnMs ÷ 2（默认 4000） | 开始并发生成动态等待提示的时间，须小于 hangOnMs |
 | hangOnText | 还在处理中，稍等一下。 | 动态候选未就绪或不合格时的固定文案；Host 瞬态状态，不进入 Session/Memory |
 | hangOnModelFile | 无（Character 构建为 `<数据目录>/hangon-model.json`） | 可选模型路由文件位置；不是功能开关 |
+| inputTtlMs | 3600000 | 已登记输入等待原生追加的最长时间，上限 1 小时，与 QQ 单聊被动回复窗口一致。超过后该轮不向平台输出，只发一次说明 |
 | throttleMs | 180 | 累计文本更新节流 |
 | maxBubbles | 3 | 每条回复的正文气泡预算（进度与结果共享）；等待提示不计入 |
 | chatMaxChars | 240 | 短闲聊与长结果风格分界，非禁用分段或截断阈值 |
@@ -54,7 +55,7 @@ Hang on 仅适用于已登记的交互入站、Agent running、无审批/问答�
 
 - **按输入划分回复**：每条已登记的输入（Turn 首条，或经原生 steer 在同一 Turn 内进入的输入）开启独立的回复上下文，拥有自己的 `reply` 序号、气泡编号和 `maxBubbles` 预算。上一轮迟发的尾泡保留原上下文编号，不再借用下一轮计数。
 - **平台无关的归属字段**：发送元数据携带 `input`（原生 UserMessage ID）与 `reply`。Interaction 不保存任何平台的回复目标或额度；QQ 等平台自行把 `input` 映射到回复目标。
-- **Worker 续轮**：已登记回复中由 `subagent` 产生的子 Session（`subagent/catalog.childId`）完成时，原生 `subagent-settled` 通知被视为该回复的续轮，沿用原 `input`，不受 300 秒入站登记时效限制；无论通知以 followup 开启新 Turn 还是 steer 进入运行中的 Turn。后台 Turn 里产生的子 Session、未知或伪造的 `senderSessionId`、Schedule/Web/未知来源仍被抑制。平台可调用 `admitsSource(message)` 询问。
+- **Worker 续轮**：已登记回复中由 `subagent` 产生的子 Session（`subagent/catalog.childId`）完成时，原生 `subagent-settled` 通知被视为该回复的续轮，沿用原 `input`，不受入站登记时效（`inputTtlMs`）限制；无论通知以 followup 开启新 Turn 还是 steer 进入运行中的 Turn。后台 Turn 里产生的子 Session、未知或伪造的 `senderSessionId`、Schedule/Web/未知来源仍被抑制。平台可调用 `admitsSource(message)` 询问。
 - **诊断**：结果不确定的气泡仍不盲目重发（test.9 起记录 `bubble-failed`/`bubble-withheld`，此前为流式的 `stream-withheld`）；等待提示的发送元数据带 `dynamic`。
 
 ### 渐进分泡与切分（test.6，源码，未部署）

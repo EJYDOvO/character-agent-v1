@@ -142,6 +142,19 @@ export function apply(ctx,config){
    assert.deepEqual(steered.map(b=>[b.input,b.msgId]),[[first.id,'synthetic-message'],[second.id,'synthetic-second']]);
    assert.notEqual(steered[0].reply,steered[1].reply);assert.deepEqual(steered.slice(1).map(b=>b.bubble),[1]);
    report.checks.push('Native steer opens a separate reply context routed to its own QQ input target');
+   // A real tool call that outlasts the former five-minute limit, or the whole
+   // window. Only the policy clock moves; the Host loop and its Inbox are real.
+   const late=async(label,minutes)=>{
+    toolStarted=false;toolGate=new Promise(r=>releaseTool=r);
+    const from=bubbles.length,status=sent.length,first=input('tool-case '+label);a.followup(first);
+    const until=Date.now()+10000;while(!toolStarted&&Date.now()<until)await sleep(10);assert(toolStarted);
+    const extra=input('chat-case '+label),clock=p.clock;a.steer(extra);
+    try{p.clock={...clock,now:()=>clock.now()+minutes*60_000};releaseTool();await a.whenIdle();await p.idle();}finally{p.clock=clock;}
+    return {extra,replies:bubbles.slice(from).filter(b=>b.input===extra.id),notices:sent.slice(status).filter(x=>x.t.includes('等得太久'))};
+   };
+   const waited=await late('six minutes',6);assert.equal(waited.replies.length,1,'the supplement and the result it joins reach QQ');assert.equal(waited.notices.length,0);
+   const expired=await late('past the window',61);assert.equal(expired.replies.length,0);assert.equal(expired.notices.length,1);
+   report.checks.push('A supplement steered into a tool call longer than five minutes keeps its reply; past the input window QQ gets one notice, not silence');
    // Worker continuation: a settlement for a child catalogued in an admitted reply is delivered to that reply's target.
    let catalogued=false;
    const spawnFrom=bubbles.length;record.replyTarget={...record.replyTarget,msgId:'synthetic-research'};const research=input('slow-case research');a.followup(research);
