@@ -6,7 +6,7 @@
 
 ## 普通 Agent + QQ
 
-当前版本安装 QQ Bot、独立 `dsh-conversation-manager@0.1.0-test.3` 与（QQTK Iteration 01 起）独立 `dsh-agent-io`，应用 [QQTK](https://github.com/EJYDOvO/harness-qq-toolkit-public) 两份配套补丁。Profile 加载原生 base/web-app；无需 Character、Remote Ops、Memory。通用组合完成 rc.3 隔离验收；完整 Character 实例已授权部署，不能据此宣称普通 QQ 新装或其他平台已完成实机验收。
+当前版本安装 QQ Bot、独立 `dsh-conversation-manager@0.1.0-test.3` 与（QQTK Iteration 01 起）独立 `dsh-agent-io`，应用 [QQTK](../qqtk/README.md) 两份配套补丁。Profile 加载原生 base/web-app；无需 Character、Remote Ops、Memory。通用组合完成 rc.3 隔离验收；完整 Character 实例已授权部署，不能据此宣称普通 QQ 新装或其他平台已完成实机验收。
 
 ```yaml
 # Profile pnpm-workspace.yaml 的相关部分
@@ -45,7 +45,7 @@ overrides:
 
 不要同时加载 QQ Bundle 又 insert 第二个 QQ 插件。审批/问答由 QQ 自身处理；`/ops` 是可选 Remote Ops 的命令，不影响基本收发。跨进程只启动一套使用该 QQ 应用凭据的 Profile。
 
-Manager 使用显式绝对 `stateFile`，各项目独立。旧 `$DSH_HOME/qqbot/model-prefs.json` 不会自动读取或迁移；先离线审查提醒、任务、身份和通知，再选择原文件或完整复制。接口与回滚见 [插件说明](https://github.com/EJYDOvO/harness-qq-toolkit-public/blob/main/plugin-sources/dsh-conversation-manager/README.md)。
+Manager 使用显式绝对 `stateFile`，各项目独立。旧 `$DSH_HOME/qqbot/model-prefs.json` 不会自动读取或迁移；先离线审查提醒、任务、身份和通知，再选择原文件或完整复制。接口与回滚见 [插件说明](../qqtk/plugin-sources/dsh-conversation-manager/README.md)。
 
 ## 普通 Agent + Memory
 

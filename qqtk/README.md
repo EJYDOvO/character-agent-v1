@@ -2,7 +2,7 @@
 
 DSH 的可复用 QQ 通信组件。普通 Agent 不需要 Character、Memory、Persona 或 Remote Ops 即可接入 QQ。
 
-[开发入口](AGENTS.md) · [两仓进度与验收](https://github.com/EJYDOvO/character-agent-v1/blob/main/docs/STATUS.md) · [版本清单](versions.json)
+[开发入口](AGENTS.md) · [进度与验收](../docs/STATUS.md) · [版本清单](versions.json)
 
 | 组件 | 固定源码基线 |
 |---|---|
@@ -39,6 +39,6 @@ RC.5 原生门禁在 macOS 隔离环境运行，Windows 待补，真实 QQ 与�
 
 所有正文、命令、HITL、媒体和通知经唯一 Agent I/O 出口。Typing/ACK 是协议控制，不是对话或审批结算。通知目标是可靠的 at-most-once handoff；unknown/partial 不自动重发，API 接受不等于手机收件。
 
-Character 集成见独立 [Character Agent](https://github.com/EJYDOvO/character-agent-v1)。第三方授权文件保留在 `licenses/` 和对应源码目录；公开可见不等于改变原许可。
+Character 集成见[仓库根目录](../README.md)。第三方授权文件保留在 `licenses/` 和对应源码目录；公开可见不等于改变原许可。
 
 可选 [Identity & Access](plugin-sources/dsh-identity-access/README.md)（`identityAccess.enabled`，默认关闭）在 Agent I/O 的入站、命令、HITL、出站与 Conversation Manager 的 Session 选择上形成可撤销的角色授权。已有源码与隔离测试，未部署，未经真实 QQ/手机验收。

@@ -1,28 +1,21 @@
 # 干净安装、数据迁移与回滚
 
-源码和用户数据分开迁移。prepare 和 restore 只用于新目录，默认单 Owner 私聊，不开启群聊。Windows 和 macOS 的签名宿主验证见 [双仓验收记录](https://github.com/EJYDOvO/character-agent-v1/blob/main/docs/STATUS.md)。Mac 生产常驻、Linux 原生环境和跨系统旧会话路径迁移尚未完整验收。Windows 维护脚本不适用于 Mac。
+源码和用户数据分开迁移。prepare 和 restore 只用于新目录，默认单 Owner 私聊，不开启群聊。Windows 和 macOS 的签名宿主验证见 [验收记录](../../docs/STATUS.md)。Mac 生产常驻、Linux 原生环境和跨系统旧会话路径迁移尚未完整验收。Windows 维护脚本不适用于 Mac。
 
 ## 1. 安装公开依赖
 
 RC.4、RC.5 与 Alpha.2 均沿用默认 JSONL。旧 RC 无法打开含有 Alpha.2 新增的 `workspace-root/change` 事件的会话。切回旧 Host 前用独立数据副本验证可读性，并保留升级前快照。
 
-自行安装官方 DSH 0.3.0-rc.5 与 Node 24.22.3。两个源码目录独立：
+自行安装官方 DSH 0.3.0-rc.5 与 Node 24.22.3。普通 QQ 只需要 `qqtk/`，完整角色系统使用整个仓库：
 
 ```sh
-git clone https://github.com/EJYDOvO/harness-qq-toolkit-public.git
 git clone https://github.com/EJYDOvO/character-agent-v1.git
-cd harness-qq-toolkit-public
-npm ci
-npm test
-npm run test:audit
-npm run test:patch
-cd ../character-agent-v1
-npm ci
-npm test
-npm run test:audit
+cd character-agent-v1
+npm run setup
+npm run test:all
 ```
 
-根 package-lock.json 固定构建依赖及 QQ/SDK 下载完整性。pnpm 11.7.0 来自本地锁定依赖，不依赖开发机全局 pnpm 或旧 Profile。schemastery 3.18.5 仅用于测试依赖；DSH SDK 由 0.2.3-alpha.2 发行包提供，不另装第二套 Core。
+`qqtk/package-lock.json` 固定构建依赖及 QQ/SDK 下载完整性。pnpm 11.7.0 来自本地锁定依赖，不依赖开发机全局 pnpm 或旧 Profile。schemastery 3.18.5 仅用于测试依赖；DSH SDK 由 0.2.3-alpha.2 发行包提供，不另装第二套 Core。
 
 ## 2. 创建私有配置
 
@@ -32,15 +25,15 @@ npm run test:audit
 
 ## 3. 构建及安装
 
-下面将占位符替换为绝对路径，命令在 Character 仓库执行：
+下面将占位符替换为绝对路径，命令在仓库根目录执行：
 
 ```sh
-node scripts/portable.cjs prepare --qqtk <QQTK_CLONE> --config <PRIVATE_CONFIG> --home <NEW_HOME>
-node scripts/portable.cjs install --qqtk <QQTK_CLONE> --home <NEW_HOME>
-node scripts/portable.cjs verify --qqtk <QQTK_CLONE> --home <NEW_HOME>
+node scripts/portable.cjs prepare --config <PRIVATE_CONFIG> --home <NEW_HOME>
+node scripts/portable.cjs install --home <NEW_HOME>
+node scripts/portable.cjs verify --home <NEW_HOME>
 ```
 
-普通 QQ 在 QQTK 执行同样命令，省略 --qqtk。prepare 读取官方 Creator 并生成四个运行插件、Core 和选定的可选包；不修改官方文件，不读取原 Profile。生成包及其 SHA-256、相对 file: 依赖和两份补丁进入新 Home；保留这些本地产物作为升级/回滚依据。
+普通 QQ 先在 `qqtk/` 执行 `npm ci`，再在该目录执行同样命令。prepare 读取官方 Creator 并生成四个运行插件、Core 和选定的可选包；不修改官方文件，不读取原 Profile。生成包及其 SHA-256、相对 file: 依赖和两份补丁进入新 Home；保留这些本地产物作为升级/回滚依据。
 
 install 首次从注册表安装固定版本，随即进行冻结锁/离线复验。新 Home 内的 Profile/pnpm-lock.yaml 是该次完整依赖锁；升级与回滚必须连同包、补丁和私有配置一起保管。注册表不可用且没有完整缓存时安装会失败，不静默换版本。
 
@@ -79,7 +72,7 @@ Character 在上述命令追加 --qqtk。备份独立保存 sessions、storages�
 
 回滚保留**最新** Memory、Session、Schedule、路由和去重账本，只切回兼容的旧代码/包/补丁/私有配置。DSH 0.2.2 写入 Schedule 后存储为 v2，0.2.1 宿主无法加载；此后不能把宿主单独降回 0.2.1，只能在维护者明确决定时整体恢复切换前快照（会丢失窗口内新增数据）。能否只换回宿主不凭 Schedule 文件哈希判断：Character 的 `scripts/rollback-gate.mjs` 在快照时记录、回滚前只读比对存储单元版本、Session 格式、SQLite Schema 与逻辑内容（含 WAL）、Outbox 和任务账本，给出允许 / 需旧宿主隔离加载验证 / 拒绝三种结论。切换前检查隔离新版候选 Profile，切换后检查实际 Profile，具体命令见下文；旧实例不应通过新版 testedRuntime 检查。不用旧数据快照覆盖新增记录。官方 DSH 自身的安装/降级由官方渠道管理，本仓库不修改 ASAR 或内置 Bundle。
 
-SDK/Interaction 跨仓库审计需要 Character 源码：在非默认相邻目录时设置 DSH_CHARACTER_PROJECT 为其绝对路径。仅为测试依赖，不是 QQTK 运行依赖；CI 固定检出兼容 Character 提交，更新接口时同步审查该固定点。
+SDK/Interaction 审计需要 Character 源码，默认使用本仓库同一提交的 `packages/`。单独取出 `qqtk/` 时设置 DSH_CHARACTER_PROJECT 为其绝对路径。仅为测试依赖，不是 QQTK 运行依赖。
 
 
 ### 部署门禁补充：候选与实例分离

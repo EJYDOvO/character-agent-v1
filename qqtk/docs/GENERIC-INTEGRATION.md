@@ -1,6 +1,6 @@
 # QQTK 通用安装与依赖
 
-组件版本以 [versions.json](../versions.json) 为准，配套宿主与验收范围见 [双仓状态](https://github.com/EJYDOvO/character-agent-v1/blob/main/docs/STATUS.md)。普通 QQ 可独立于 Character 和 Remote Ops 装配。保留恢复错误分类、唯一当前路由和关闭生命周期，普通日志不输出原始路由值。路由接口见 [独立插件说明](../plugin-sources/dsh-conversation-manager/README.md)。
+组件版本以 [versions.json](../versions.json) 为准，配套宿主与验收范围见 [项目状态](../../docs/STATUS.md)。普通 QQ 可独立于 Character 和 Remote Ops 装配。保留恢复错误分类、唯一当前路由和关闭生命周期，普通日志不输出原始路由值。路由接口见 [独立插件说明](../plugin-sources/dsh-conversation-manager/README.md)。
 
 QQ 补丁要求 I/O 自 test.8 提供的 `conversation.reply`。所有具名通道的输入和目标都带 platform/adapter/account；不得把省略 adapter 的旧低层请求混入具名通道。模型、platformData、昵称和相同消息 ID 不能授予身份。去重仅进程内、有界；不同真实账号及不同 Adapter 默认隔离，不改变旧 QQ Session Key。
 
@@ -10,11 +10,11 @@ Character 专用集成通过 QQ 插件自有 `apply(ctx, config, integration)` �
 
 命令回复与已进入 I/O 的 Session 获取错误改用短期输入回复授权；SDK 默认错误中间件不再直发异常。在 I/O 前失败时保留固定 Host 告警并传播原异常，没有未经授权的备用 Sender。Typing/ACK 仍为协议控制，审批权威仍属于原生 Approval。详细诊断是可选观察，见 [字段规范](DIAGNOSTICS.md)。
 
-现行版本通过固定版本的 QQTK 接口和补丁接入 Character。后续按[统一路线图](https://github.com/EJYDOvO/character-agent-v1/blob/main/docs/STATUS.md)整合为单仓多包，保持普通 Agent 独立安装和各模块独立发布。
+现行版本通过固定版本的 QQTK 接口和补丁接入 Character。两者已合为单仓多包，普通 Agent 仍可只安装 `qqtk/`，各模块独立打包。后续排期见[路线图](../../docs/STATUS.md)。
 
 ## 官方 IM 迁移检查
 
-官方 IM 于 2026-12-26 降为观察项，满足[触发条件](https://github.com/EJYDOvO/character-agent-v1/blob/main/docs/STATUS.md#官方-im-触发条件)才启动迁移，启动时按当时版本重新核对本节。
+官方 IM 于 2026-12-26 降为观察项，满足[触发条件](../../docs/STATUS.md#官方-im-触发条件)才启动迁移，启动时按当时版本重新核对本节。
 
 评估对象为 DSH 0.3.0-rc.4 的[实验性 IM 组合包](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/im-bundle/README.zh.md)与独立增强插件。组合包 `@deepseek-ai/dsh-im-bundle` 不随桌面安装包提供，0.3.0-rc.4 已发布在公共 npm，须按精确版本安装。它要求的宿主包在 RC.4 桌面版中均存在且版本相符，仅核对了包清单，未安装运行。它把 `im_*` 工具注册为全局工具，Contact/Guest 与 Worker 的名单须保持不含它们。以下是迁移验收条件，尚未替换现行网关。先在隔离 Home 用普通 Agent 验证，再叠加 Character。新旧实现分开运行，同一账号仅一个网关。优先通过[官方扩展接口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/im/src/api.ts)接入。
 

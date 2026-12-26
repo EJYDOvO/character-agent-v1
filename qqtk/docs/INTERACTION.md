@@ -1,6 +1,6 @@
 # 可选 Agent Interaction 适配
 
-当前配套提交和验证环境见 [双仓状态](https://github.com/EJYDOvO/character-agent-v1/blob/main/docs/STATUS.md) 与 [版本清单](../versions.json)。安装见 [恢复](RESTORE.md)。停用 Interaction 保留普通 Agent/I/O 发送，Typing 在轮换、回收及卸载时清理。
+当前配套提交和验证环境见 [项目状态](../../docs/STATUS.md) 与 [版本清单](../versions.json)。安装见 [恢复](RESTORE.md)。停用 Interaction 保留普通 Agent/I/O 发送，Typing 在轮换、回收及卸载时清理。
 
 ## 契约
 

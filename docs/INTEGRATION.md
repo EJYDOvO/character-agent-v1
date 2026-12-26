@@ -1,15 +1,17 @@
 # 安装、迁移与恢复
 
-完整的双仓库新安装、私有配置、离线数据备份与回滚步骤统一在 [QQTK 安装与恢复](https://github.com/EJYDOvO/harness-qq-toolkit-public/blob/main/docs/RESTORE.md)。配套提交见 [双仓进度与路线图](STATUS.md)。
+完整的新安装、私有配置、离线数据备份与回滚步骤统一在 [安装与恢复](../qqtk/docs/RESTORE.md)。验收状态见 [进度与路线图](STATUS.md)。
 
 Character 入口：
 
 ```sh
-npm ci
-node scripts/portable.cjs prepare --qqtk <ABSOLUTE_QQTK_CLONE> --config <PRIVATE_JSON> --home <NEW_EMPTY_HOME>
-node scripts/portable.cjs install --qqtk <ABSOLUTE_QQTK_CLONE> --home <NEW_HOME>
-node scripts/portable.cjs verify --qqtk <ABSOLUTE_QQTK_CLONE> --home <NEW_HOME>
+npm run setup
+node scripts/portable.cjs prepare --config <PRIVATE_JSON> --home <NEW_EMPTY_HOME>
+node scripts/portable.cjs install --home <NEW_HOME>
+node scripts/portable.cjs verify --home <NEW_HOME>
 ```
+
+QQTK 默认使用仓内 `qqtk/`。`--qqtk <ABSOLUTE_PATH>` 或 `DSH_QQTK_PROJECT` 可指定其他副本，供合仓前的实例继续使用。
 
 私有配置基于 examples/portable.config.example.json。DSH 0.3.0-rc.5、Node 24.22.3；构建只读官方 Creator，不复制发行文件进入 Git。Persona 路径、Preset、Home、数据目录、模型、唯一 Owner 与凭据变量显式配置。input:[text,image] 只在实际模型支持图片时声明。
 
@@ -25,7 +27,7 @@ Core 必需四运行包及 QQTK I/O/Manager；Remote Ops 声明可关闭，不�
 
 ## macOS 原生门禁
 
-隔离原生门禁可在 macOS 上用 Node 运行器执行，无需 PowerShell。宿主取官方签名的 `DeepSeek Harness.app`（或其 `Contents`），QQTK 默认读取同级目录 `../harness-qq-toolkit`（或设 `DSH_QQTK_PROJECT`）：
+隔离原生门禁可在 macOS 上用 Node 运行器执行，无需 PowerShell。宿主取官方签名的 `DeepSeek Harness.app`（或其 `Contents`），QQTK 默认使用仓内 `qqtk/`（或设 `DSH_QQTK_PROJECT`）：
 
 ```sh
 export DSH_INSTALL_ROOT="$HOME/Applications/DeepSeek Harness.app"
@@ -41,7 +43,7 @@ node scripts/run-gate.cjs lifecycle          # 单项；另有 workers、roles�
 macOS 用 portable 流程部署（`prepare`、`install`、`verify`，`runtimeRoot` 写 `DeepSeek Harness.app` 路径），常驻由 launchd 用户代理负责：
 
 ```sh
-node scripts/macos-service.cjs install --home <HOME> --qqtk <QQTK> [--label <id>]   # 先 verify，并要求 <HOME>/.env 存在
+node scripts/macos-service.cjs install --home <HOME> [--qqtk <QQTK>] [--label <id>]   # 先 verify，并要求 <HOME>/.env 存在
 node scripts/macos-service.cjs status --home <HOME>
 node scripts/macos-service.cjs stop|start|restart|uninstall
 node scripts/macos-service.cjs unlock --home <HOME>
@@ -59,7 +61,7 @@ node scripts/macos-service.cjs unlock --home <HOME>
 
 旧 Home 继续按原配置启动，不会自动转换。多角色实例用 `data/character-current` 链接指向角色目录，普通 portable backup/restore 不支持迁移此布局。不要用旧版 QQTK 启动或还原多角色实例。
 
-设置好上文的宿主和 QQTK 路径后，单独运行 `node scripts/run-macos-switch.mjs` 验证角色隔离、切回后的会话续接和强制中断恢复。它与五项门禁共用测试目录索引，须顺序运行。Windows 可手动触发 Native Host gates，设 `hosted=true` 并指定配套 `qqtk_ref`，在临时运行器上校验安装包和签名后解压测试。两端均使用隔离数据和模拟消息、模型。
+设置好上文的宿主路径后，单独运行 `node scripts/run-macos-switch.mjs` 验证角色隔离、切回后的会话续接和强制中断恢复。它与五项门禁共用测试目录索引，须顺序运行。Windows 可手动触发 Native Host gates，设 `hosted=true`，在临时运行器上校验安装包和签名后解压测试。两端均使用隔离数据和模拟消息、模型。
 
 ## DSH 更新检查
 
@@ -74,8 +76,8 @@ node scripts/macos-service.cjs unlock --home <HOME>
 
    [GitHub Releases](https://github.com/deepseek-ai/deepseek-harness/releases) 和 npm 会先出现 alpha 版，只作参考。当前固定版本见 [native-host-pin.json](evidence/native-host-pin.json)。
 2. 阅读发布说明和两个 tag 之间的提交，重点核对工具注册、权限与审批、会话格式、子 Agent、Schedule 和 Creator 结构。
-3. 改动不涉及上述接口时，更新两仓固定值并重跑门禁。接口有调整时单独立项适配。alpha 版只记录差异，不适配。
-4. 依次核对安装包 SHA-512 与官方签名，与旧版并存解压，`verify-host.cjs --write-pin` 写入固定值，运行两仓回归、五项门禁、切换测试和[能力对照](#宿主能力对照)。
+3. 改动不涉及上述接口时，更新固定值（`native-host-pin.json` 与 `qqtk/versions.json` 一起改）并重跑门禁。接口有调整时单独立项适配。alpha 版只记录差异，不适配。
+4. 依次核对安装包 SHA-512 与官方签名，与旧版并存解压，`verify-host.cjs --write-pin` 写入固定值，运行 `npm run test:all`、五项门禁、切换测试和[能力对照](#宿主能力对照)。
 5. 全部通过后，停机备份实例再升级。任一项失败则实例保持原版本。
 
 ## 宿主能力对照
