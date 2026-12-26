@@ -4,14 +4,16 @@
 // writable folders equal to the grants in force.
 
 import {realFolder} from './paths.mjs';
+import {review} from './review.mjs';
 
-const brief = t => ({id: t.id, title: t.title, status: t.status, output: t.output, startedAt: t.startedAt, endedAt: t.endedAt});
+const brief = t => ({id: t.id, title: t.title, status: t.status, output: t.output, startedAt: t.startedAt, endedAt: t.endedAt, ...(t.verification ? {verification: t.verification} : {})});
 const refuse = () => { throw Error('Invalid request'); };
 
 export class WorkService {
   /**
    * @param {{grants: Grants, identity: {forSession: Function, isCurrentAgent: Function}, approval: {request: Function},
-   *   register: (session: object, folder: string) => () => void, tasks: WorkTasks, workspaceOf: (session: object) => string}} parts
+   *   register: (session: object, folder: string) => () => void, tasks: WorkTasks, workspaceOf: (session: object) => string,
+   *   memory: () => object | undefined, background: () => object | undefined}} parts  the last two are optional plugins, looked up when used
    */
   constructor(parts) { Object.assign(this, parts); this.held = new Map(); }
 
@@ -65,6 +67,14 @@ export class WorkService {
     throw Error('Unknown action');
   }
 
+  /** Records whether a run of the Executor or of a background task did what was asked, and what was learned from it. */
+  review(agent, args) {
+    const owner = this.#owner(agent), memory = this.memory?.(), background = this.background?.();
+    const mine = {reviewable: (_agent, id) => this.tasks.reviewable(id), setVerification: (_agent, id, v) => this.tasks.setVerification(id, v)};
+    return review({ledgers: [mine, ...(background ? [background] : [])], agent, input: this.identity.latestInput(owner),
+      ...(memory ? {memory: {reviewed: run => memory.reviewed(owner, run), learn: lesson => memory.learn(owner, lesson, agent.session.seq)}} : {})}, args);
+  }
+
   /** What the calling Session may read and write as an Executor; asked before every file operation. */
   rootsOf(sessionId) { return typeof sessionId === 'string' ? this.tasks.roots(sessionId) : undefined; }
 
@@ -80,6 +90,6 @@ export class WorkService {
     return {tasks: this.tasks.list().slice(-10).reverse().map(t => ({...brief(t), files: t.files?.length ?? null})), unreadable: this.grants.broken, grants: this.grants.active().map(g => ({id: g.id, revision: g.revision, purpose: g.purpose, folders: g.roots.map(r => r.path), approvedAt: g.approvedAt, expiresAt: g.expiresAt}))};
   }
 
-  #owner(agent) { this.identity.forSession(agent.session.header.id); }
+  #owner(agent) { return this.identity.forSession(agent.session.header.id); }
   #syncAll() { for (const agent of [...this.held.keys()]) this.sync(agent); }
 }

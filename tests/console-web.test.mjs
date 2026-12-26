@@ -148,7 +148,7 @@ test('only a visible overview or task view refreshes by itself', async () => {
 
 test('the task view lists the folders the character may write and withdraws one after a second click', async () => {
   let grants = [{id: 'g1', revision: 3, purpose: EVIL, folders: ['/Users/x/Documents/会议'], approvedAt: '2026-12-26T00:00:00Z', expiresAt: '2026-12-27T00:00:00Z'}], unreadable = false;
-  let tasks = [{id: 't1', title: '整理' + EVIL, status: 'running', output: '/Users/x/out', startedAt: '2026-12-27T00:00:00Z', endedAt: null, files: null}, {id: 't2', title: '导出', status: 'finished', output: '/Users/x/out2', startedAt: '2026-12-27T00:00:00Z', endedAt: '2026-12-27T00:05:00Z', files: 3}];
+  let tasks = [{id: 't1', title: '整理' + EVIL, status: 'running', output: '/Users/x/out', startedAt: '2026-12-27T00:00:00Z', endedAt: null, files: null}, {id: 't2', title: '导出', status: 'finished', output: '/Users/x/out2', startedAt: '2026-12-27T00:00:00Z', endedAt: '2026-12-27T00:05:00Z', files: 3, verification: {outcome: 'failed'}}];
   const api = {list: () => ({unreadable, grants, tasks}), revoke: () => { grants = []; return {unreadable, grants, tasks}; }, cancel: () => { tasks = []; return {unreadable, grants, tasks}; }};
   const p = await page({'/character-work/api': api}); await p.nav('任务');
   for (const text of [EVIL, '/Users/x/Documents/会议', '到期', '读取文件不受这里限制']) assert(p.text().includes(text), text);
@@ -157,7 +157,7 @@ test('the task view lists the folders the character may write and withdraws one 
   await p.click('取消'); await p.timers[0].fn(); await p.app.idle(); assert(p.calls.length > before);
   await p.click('收回'); await p.click('确定收回');
   assert.deepEqual(p.calls.filter(c => c.operation === 'revoke'), [{path: '/character-work/api', operation: 'revoke', id: 'g1', revision: 3}]); assert(p.text().includes('会先请你批准'));
-  for (const text of ['交给执行者的事', '整理' + EVIL, '进行中', '改动 3 个文件']) assert(p.text().includes(text), text);
+  for (const text of ['交给执行者的事', '整理' + EVIL, '进行中', '改动 3 个文件 · 核对未通过']) assert(p.text().includes(text), text);
   assert.equal(p.text().split('停止').length - 1, 1, 'only the running one can be stopped');
   await p.click('停止'); assert(!p.calls.some(c => c.operation === 'cancel')); await p.click('确定停止'); assert.deepEqual(p.calls.filter(c => c.operation === 'cancel'), [{path: '/character-work/api', operation: 'cancel', id: 't1'}]); assert(!p.text().includes('交给执行者的事'));
   unreadable = true; await p.nav('任务'); assert(p.text().includes('读不出来'));

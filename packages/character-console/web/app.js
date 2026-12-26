@@ -11,6 +11,7 @@ const TASK = {running: '运行中', active: '等待下次', paused: '已暂停',
 const RUN = {running: '运行中', completed: '已完成', failed: '失败', interrupted: '已中断', needs_review: '需要检查', cancelled: '已取消', unrecorded: '没有记录'};
 const INTENT = {pending: '等待', fired: '当时会联系你', dropped: '已放弃', cancelled: '已取消', expired: '已过期'};
 const HANDED = {running: '进行中', finished: '已结束', failed: '失败', cancelled: '已停止', interrupted: '已中断'};
+const CHECKED = {passed: '核对通过', failed: '核对未通过'};
 const WHY = {quiet_hours: '在休息时段', recent_conversation: '刚聊过', unanswered: '前几次还没有回应', daily_limit: '当天次数已满', min_interval: '离上次太近'};
 const USE = {chat: '聊天', task: '长期任务', visitor: '其他账号', other: '未归属'};
 const PURPOSE = {'memory-extraction': '记忆整理', 'memory-consolidation': '记忆整理', 'interaction-hang-on': '提示和插话判断', 'interaction-judge': '提示和插话判断'};
@@ -123,7 +124,7 @@ export function start({document, fetch, setInterval, clearInterval}) {
     const handed = list.tasks.length > 0 && [el('h2', {}, '交给执行者的事'), list.tasks.map(task => {
       const box = el('div', {});
       return el('article', {class: 'item'}, el('div', {class: 'row'}, el('h3', {}, task.title), el('span', {class: 'tag'}, word(HANDED, task.status))), el('p', {class: 'text'}, task.output),
-        el('div', {class: 'row'}, muted(task.endedAt ? `${time(task.endedAt)} 结束${task.files === null ? '，没有产物清单' : `，改动 ${task.files} 个文件`}` : `${time(task.startedAt)} 开始`),
+        el('div', {class: 'row'}, muted(task.endedAt ? `${time(task.endedAt)} 结束${task.files === null ? '，没有产物清单' : `，改动 ${task.files} 个文件`}${task.verification ? ' · ' + word(CHECKED, task.verification.outcome) : ''}` : `${time(task.startedAt)} 开始`),
           task.status === 'running' && button('停止', () => askThen(box, '停止后，已经写好的文件会留下。', [['确定停止', 'cancel', {id: task.id}]], {path: WORK, view: 'tasks'}))), box);
     })];
     return [handed, el('h2', {}, '可写文件夹'),
@@ -144,7 +145,7 @@ export function start({document, fetch, setInterval, clearInterval}) {
     return value.items.map(task => el('article', {class: 'item'},
       el('div', {class: 'row'}, el('h3', {}, task.title), el('span', {class: 'tag'}, word(TASK, task.state)), task.attention > 0 && el('span', {class: 'warn'}, `通知异常 ${task.attention}`)),
       el('p', {class: 'muted'}, task.nextAt ? '下次：' + time(task.nextAt) : '没有下次执行'),
-      task.lastRun && el('p', {class: 'muted'}, `最近一次：${word(RUN, task.lastRun.status)} · ${time(task.lastRun.endedAt ?? task.lastRun.startedAt ?? task.lastRun.occurrenceAt)}`)));
+      task.lastRun && el('p', {class: 'muted'}, `最近一次：${word(RUN, task.lastRun.status)} · ${time(task.lastRun.endedAt ?? task.lastRun.startedAt ?? task.lastRun.occurrenceAt)}${task.lastRun.verification ? ' · ' + word(CHECKED, task.lastRun.verification) : ''}`)));
   }
 
   async function memories() {

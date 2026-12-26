@@ -300,6 +300,28 @@ export class LayeredMemory extends MemoryStore {
     if(this.blocked(JSON.parse(p.key),validateStatement(candidate.statement),source))throw Error('Retired root-scope memory cannot be resurrected');
     const row=this.#revive(super.remember(ctx,candidate,source),this.db.prepare('SELECT at FROM experiences WHERE scope=? AND source_key=?').get(p.key,sourceKey(source))?.at);this.#link(ctx,row,source);this.#markConflict(ctx,row);this.#clearProjection(ctx);return row;
   });}
+  // ---- Lessons from work. Only the Host calls these, with a run whose result was checked (character-work/review.mjs).
+  // They live with the general memories, so they work without personalization; `source.taskRun` marks them.
+  /** @param {{lesson: string, scope: string, run: {id: string, title: string, outcome: 'passed'|'failed', by: 'owner'|'character', evidence: string}}} learned */
+  learn(ctx,{lesson,scope,run},eventSeq){
+    const part=(value,name,max)=>{const text=typeof value==='string'?value.trim():'';if(!text||text.length>max)throw Error(`${name} must be 1 to ${max} characters`);return text;};
+    const text=part(lesson,'lesson',300).replace(/[。；;，,]+$/u,''),where=part(scope,'scope',60),{id,title,outcome,by,evidence}=run;
+    part(id,'run',100);part(evidence,'evidence',500);
+    if(!['passed','failed'].includes(outcome)||!['owner','character'].includes(by))throw Error('Only a checked run teaches something');
+    // Permission is decided each time by the native approval; it is never experience.
+    if(/批准|授权|审批|(?:用户|主人|Owner|对方).{0,6}(?:同意|允许)|(?:不用|无需|不必|不需要).{0,4}(?:确认|同意|询问|再问)/iu.test(text))throw Error('An approval is no lesson');
+    const verdict=outcome==='passed'?'核对通过':'核对未通过',statement=`${text}（适用：${where}；来自一次${verdict}的任务）`;
+    // Evidence of its own for every lesson: forgetting one must not take the others of the same run along.
+    return this.remember(ctx,{kind:'procedural',statement},{sessionId:ctx.sessionId,eventSeq,messageId:'task-run:'+id+':'+hash(text).slice(0,16),origin:'verified_tool',quote:`任务“${title}”${verdict}（${by==='owner'?'用户确认':'角色核对'}）。依据：${evidence}`,taskRun:{id,outcome,by}});
+  }
+  /** The verdict on a run. Lessons drawn from the opposite one no longer hold. */
+  reviewed(ctx,{id,outcome}){return this.transaction(()=>{
+    this.policy(ctx,'write');
+    const old=this.#rows(ctx).filter(r=>{const run=JSON.parse(r.source).taskRun;return run?.id===id&&run.outcome!==outcome;});
+    for(const r of old){this.db.prepare("UPDATE memories SET status='superseded',revision=revision+1,updated_at=? WHERE id=?").run(now(),r.id);this.snapshot(r.id);this.#semanticNotify(r.id);}
+    if(old.length){this.#settleShared(ctx);this.#clearProjection(ctx);}
+    return {withdrawn:old.length};
+  });}
   // ---- Facts shared with every character (shared.mjs). Copies live in a common file; this
   // character's own memories decide whether the copies it gave away are still true.
   get sharing(){return !!this.#shared;}

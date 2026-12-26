@@ -53,6 +53,9 @@ test('runs of another Character\'s task are neither settled nor notified', async
   await service.recover();
   assert.equal(host.runs.get('run-1').status, 'running');
   assert.equal(host.runs.get('run-2').notification, 'pending');
+  // The current Owner's Agent can neither read nor judge it.
+  const agent = {id: 'owner'}; Object.assign(host.agents, {get: id => (id === 'owner' ? agent : undefined)}); Object.assign(host.identity, {forSession: () => ({}), authorize: () => host.identity.conversationScope()});
+  assert.equal(await service.reviewable(agent, 'run-2'), undefined); await assert.rejects(service.setVerification(agent, 'run-2', {outcome: 'passed'}), /not found/);
   assert.deepEqual(notified, []);
 });
 

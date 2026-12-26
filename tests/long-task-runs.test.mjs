@@ -458,3 +458,11 @@ test('cancel names the runs it asked to stop; the run itself reports how it ende
  assert.equal(f.runs.get(r.id).status,'running','stopping is asked for, not yet a fact');await end(f,r,{reason:'aborted'});assert.equal(f.runs.get(r.id).status,'cancelled');
  const idle=await f.service.create(f.owner,once);assert.deepEqual((await f.service.cancel(f.owner,{id:idle.id,revision:1})).stopping,[]);
 });
+
+test('verification: a finished run is given with its whole reply; the verdict stays beside the execution state',async()=>{
+ const f=await fixture(),task=await f.service.create(f.owner,periodic),long='甲'.repeat(3000)+'结论在最后',r=await start(f,task,T0);
+ await assert.rejects(f.service.reviewable(f.owner,r.id),/went through/);await end(f,r,{answer:long});assert.equal(await f.service.reviewable(f.owner,'absent'),undefined);
+ assert.deepEqual(await f.service.reviewable(f.owner,r.id),{title:task.title,texts:[long]});const v={outcome:'failed',by:'owner',evidence:'不对',at:'2030-01-01T00:00:00Z'};await f.service.setVerification(f.owner,r.id,v);
+ const seen=await f.service.result(f.owner,{id:task.id});assert.deepEqual([seen.execution,seen.goalVerification,seen.verification],['completed','failed',v]);const next=await f.restart();assert.equal((await next.list(f.owner))[0].runs[0].goalVerification,'failed');
+ const g=await fixture(),t=await g.service.create(g.owner,periodic),q=await start(g,t,T1);await end(g,q,{answer:''});await assert.rejects(g.service.reviewable(g.owner,q.id),/went through/);await assert.rejects(g.service.reviewable({id:'x'},q.id),/Host Agent/);await assert.rejects(g.service.setVerification({id:'x'},q.id,v),/Host Agent/);
+});

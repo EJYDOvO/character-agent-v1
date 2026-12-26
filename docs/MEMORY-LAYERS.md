@@ -71,6 +71,8 @@ flowchart TD
 - `direct_user`：Host 认证入口收到的真人正文。
 - `verified_tool`：Host 确认的真实任务结果；不能仅因为模型说完成，或任意工具输出里写了成功，就设置此来源。
 
+工作经验走这个入口：`learn(handle, {lesson, scope, run}, eventSeq)` 只由 Host 在一次任务核对之后调用（见 [character-work](../packages/character-work/README.md#核对与经验)），存为通用分区里的 `procedural` 记忆，来源带 `taskRun`，所以默认的 `off` 模式也能用。单次经验只在相关话题出现时召回，不进入 L3。`reviewed(handle, {id, outcome})` 在结论改变时让相反的经验作废。
+
 Core 不导入 QQ SDK。现有 Character Provider 继续提供 Owner QQ 原始正文。**本版未把任意工具输出正文自动升级为 verified_tool**。原生 turn/end 会核对最近 400 个事件中的 tool/call 与 tool/result 引用、callId、turn、role、source 和 isError，仅记录工具名、返回状态、计数和事件编号，不保存参数、输出或错误正文，也不把“正常返回”当作目标完成。记忆工具本身不参与这种任务记录，避免形成自我引用循环。其他有语义的任务结果须由可信 Host 适配器验证后发布相同契约。
 
 self 的存储、策略、隔离和上述原生执行元信息入口已实现；从复杂工具输出自动判断任务成败未实现，生产 QQTK/Schedule 到 self 的专用语义桥接未启用。通知账本保持原用途，没有被当成任务成功证据。原生工具配对入口有确定性测试，尚未完成真实模型多轮任务形成 self 认知的端到端验收。

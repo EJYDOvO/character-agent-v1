@@ -17,8 +17,8 @@ const ORPHAN_SCAN=20;
 // Why a consumed, trusted delivery did not execute (run.executed === false).
 const UNEXECUTED={stale_revision:'未执行：投递的是旧版本指令（任务已修改），待检查',unverified_delivery:'未执行：无法核实这次投递，待检查',task_unavailable:'未执行：任务当前不可执行，待检查',restart_unclaimed:'未执行：Host 重启前已投递但尚未开始执行，未自动补跑'};
 // Three separate facts per run, derived for display; stored rows are unchanged.
-// execution: how the Agent turn settled. goalVerification: no independent
-// verifier exists, so a settled run is never reported as goal-achieved.
+// execution: how the Agent turn settled. goalVerification: 'unverified' until
+// somebody checked the result (setVerification); a run never verifies itself.
 // delivery: the Outbox row for the run's stable event id (API acceptance at
 // most; never proof the user read it). With no row in the current Owner
 // Conversation's Outbox (never enqueued, or recorded elsewhere) it is
@@ -30,7 +30,7 @@ function runView(identity,scope,run){
  const delivery=!settled?{eventId,status:status??'not-due',attention:null}
   :status?{eventId,status,enqueuedAt:record?.at??null,attention:record?.attention??null,...(record?.held?{held:record.held}:{})}
   :{eventId,status:'unrecorded',lastReported:run.notification??null,enqueuedAt:null,attention:'unrecorded'};
- return {...run,notification:status??run.notification,execution:run.status,goalVerification:settled?'unverified':'pending',delivery};
+ return {...run,notification:status??run.notification,execution:run.status,goalVerification:run.verification?.outcome??(settled?'unverified':'pending'),delivery};
 }
 export class LongTasks {
  constructor(host,{presetId='long-task',allowTools=[],activity={},clock={},sessionMode='per-run',cwd,runSessionBudget=RUN_SESSION_BUDGET}={}){this.h=host;this.presetId=presetId;this.allowTools=allowTools;
@@ -147,11 +147,30 @@ export class LongTasks {
   const run=wanted===undefined?runs.findLast(r=>terminal.has(r.status)):runs.find(r=>r.id===wanted);
   if(!run)throw Error(wanted===undefined?'No finished run of this task yet':'Run not found in this task');
   if(!terminal.has(run.status))throw Error('Run is still running; it has no result yet');
-  let full=run.result??'',shortened=false;
-  if(run.executed!==false)try{full=reply(this.h.agents.get(run.sessionId)?.session.snapshotEvents?.()??(await this.h.load(run.sessionId)).events??[],run)||full;}catch{shortened=(run.resultLength??full.length)>=KEPT;}
+  const {full,shortened}=await this.replyOf(run);
   const text=full.slice(offset,offset+PAGE),next=offset+text.length,view=runView(this.h.identity,task.scope,run);
-  return {taskId:id,runId:run.id,title:run.title??task.title,occurrenceAt:run.occurrenceAt,endedAt:run.endedAt??null,execution:view.execution,...(run.review?{review:run.review}:{}),goalVerification:view.goalVerification,...(run.supplements?{supplements:run.supplements}:{}),
+  return {taskId:id,runId:run.id,title:run.title??task.title,occurrenceAt:run.occurrenceAt,endedAt:run.endedAt??null,execution:view.execution,...(run.review?{review:run.review}:{}),goalVerification:view.goalVerification,...(run.verification?{verification:run.verification}:{}),...(run.supplements?{supplements:run.supplements}:{}),
    text,offset,nextOffset:next<full.length?next:null,length:shortened?run.resultLength??full.length:full.length,...(shortened?{shortened:true}:{})};
+ });}
+ async replyOf(run){
+  const kept=run.result??'';if(run.executed===false)return {full:kept,shortened:false};
+  try{return {full:reply(this.h.agents.get(run.sessionId)?.session.snapshotEvents?.()??(await this.h.load(run.sessionId)).events??[],run)||kept,shortened:false};}
+  catch{return {full:kept,shortened:(run.resultLength??kept.length)>=KEPT};}
+ }
+ // The Owner's run by its own id; undefined when no task of this scope has it.
+ ownRun(agent,runId){
+  const scope=this.owner(agent),run=typeof runId==='string'?this.h.runs.get(runId):undefined,task=run&&this.h.tasks.get(run.taskId);
+  return task&&SCOPE_KEYS.every(k=>task.scope[k]===scope[k])?{task,run}:undefined;
+ }
+ // What a check of this run can go by. Who checks and what counts as evidence is decided by the caller (character-work/review.mjs).
+ async reviewable(agent,runId){await this.ready;return this.serial(async()=>{
+  const own=this.ownRun(agent,runId);if(!own)return undefined;
+  if(own.run.status!=='completed')throw Error('Only a run that went through can be checked');
+  return {title:own.run.title??own.task.title,texts:[(await this.replyOf(own.run)).full]};
+ });}
+ async setVerification(agent,runId,verification){await this.ready;return this.serial(async()=>{
+  const own=this.ownRun(agent,runId);if(!own)throw Error('Run not found');
+  await this.h.runs.put(runId,{...own.run,verification});
  });}
  async cancel(agent,{id,revision},signal){await this.ready;return this.serial(async()=>{
   signal?.throwIfAborted();

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {futurePath, isInside, protectedReason, within} from './paths.mjs';
-import {changes, snapshot} from './output-files.mjs';
+import {changes, contents, snapshot} from './output-files.mjs';
 import {saveJson} from './json-file.mjs';
 
 const MAX_RUNNING = 3, MAX_INPUTS = 20, KEEP_ENDED = 50, MAX_TITLE = 60, MAX_TEXT = 8000, MAX_REPORT = 4000, MAX_RUN_MS = 24 * 3600000;
@@ -80,6 +80,15 @@ export class WorkTasks {
     if (run) await atMost(run.ended, waitMs);
     return this.get(id);
   }
+
+  /** What a check of this task can go by; undefined when there is no such task. */
+  reviewable(id) {
+    const task = this.list().find(t => t.id === id);
+    if (!task) return undefined;
+    if (task.status !== 'finished') throw Error('Only a run that went through can be checked');
+    return {title: task.title, texts: [task.report, ...contents(task.files ?? [], task.output)]};
+  }
+  setVerification(id, verification) { this.#update(this.get(id).id, {verification}); }
 
   /** Closes access first: the Host waits for the model to react, which can take long. */
   async cancel(id, waitMs = 10000) {
