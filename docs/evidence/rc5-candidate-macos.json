@@ -1,0 +1,136 @@
+{
+ "purpose": "Native gate results of one candidate commit on one reviewed Host. Verification record only; not a deployment record.",
+ "date": "2026-12-26",
+ "commit": "16a3b06d282bf747e27796a8c4e6eaedeb93184b",
+ "codeSha256": "43b3e1fff6ec27d82e733800b23a481dff23e1be39757caa17043f1ab6db85e4",
+ "workingTreeDirty": false,
+ "host": {
+  "version": "0.3.0-rc.5",
+  "platform": "darwin",
+  "verified": "version, file hashes, codesign and Team ID against native-host-pin.json"
+ },
+ "machine": "Apple M5, macOS 27.0.1",
+ "runtime": {
+  "node": "v24.22.3",
+  "electron": "44.11.5"
+ },
+ "synthetic": true,
+ "qqNetwork": false,
+ "realChatModel": false,
+ "productionRead": false,
+ "gates": [
+  {
+   "id": "lifecycle",
+   "command": "run-native-gates.cjs",
+   "status": "passed",
+   "seconds": 105,
+   "covers": "two-process cold recovery, Long Tasks, Schedule deadlines, Spawn availability"
+  },
+  {
+   "id": "workers",
+   "command": "run-native-gates.cjs",
+   "status": "passed",
+   "seconds": 21,
+   "covers": "ten native Worker Presets, tool scope, parent/child, cold recovery, Host restart; external stdio MCP server: the Character calls it, Workers are refused"
+  },
+  {
+   "id": "roles",
+   "command": "run-native-gates.cjs",
+   "status": "passed",
+   "seconds": 8,
+   "covers": "Identity roles, Guest/Contact isolation, Session restore across restart"
+  },
+  {
+   "id": "schedule-restart",
+   "command": "run-native-gates.cjs",
+   "status": "passed",
+   "seconds": 18,
+   "covers": "Schedule restart and tool guard"
+  },
+  {
+   "id": "character-manager",
+   "command": "run-native-gates.cjs",
+   "status": "passed",
+   "seconds": 87,
+   "covers": "runtime persona hot reload, character switch isolation, public version privacy, role grants across a switch, no tools for Contact/Guest"
+  },
+  {
+   "id": "macos-switch",
+   "command": "run-macos-switch.mjs",
+   "status": "passed",
+   "seconds": 88,
+   "covers": "character switch A/B/A under the supervisor, SIGKILL recovery restores A"
+  },
+  {
+   "id": "semantic",
+   "command": "run-gate.cjs semantic",
+   "status": "passed",
+   "seconds": 20,
+   "covers": "real embedding worker (bge-m3 q8) in active, shadow with a damaged index, off and unavailable; 20/20 first contexts semantic"
+  },
+  {
+   "id": "interaction",
+   "command": "run-gate.cjs interaction",
+   "status": "passed",
+   "seconds": 17,
+   "covers": "bubbles, steer, cancel, a supplement behind a tool call longer than five minutes"
+  },
+  {
+   "id": "communication",
+   "command": "run-gate.cjs communication",
+   "status": "passed",
+   "seconds": 19,
+   "covers": "gateway, routing and notifications with the Character"
+  },
+  {
+   "id": "communication-generic",
+   "command": "run-gate.cjs communication --generic",
+   "status": "passed",
+   "seconds": 3,
+   "covers": "the same gateway with an ordinary Agent"
+  },
+  {
+   "id": "inspector",
+   "command": "run-gate.cjs inspector",
+   "status": "passed",
+   "seconds": 6,
+   "covers": "memory inspector and native UI contracts"
+  },
+  {
+   "id": "inspector-extras",
+   "command": "run-gate.cjs inspector --extras",
+   "status": "passed",
+   "seconds": 6,
+   "covers": "with the optional modules"
+  },
+  {
+   "id": "inspector-modules",
+   "command": "run-gate.cjs inspector --modules",
+   "status": "passed",
+   "seconds": 2,
+   "covers": "independent modules with an ordinary Agent"
+  }
+ ],
+ "notRun": [
+  {
+   "id": "windows-native",
+   "reason": "Windows RC.5 files are not hashed in native-host-pin.json; unit suites run on Windows in CI only"
+  },
+  {
+   "id": "schedule-migration",
+   "reason": "only for an existing instance that still stores Schedule v1; needs the previous Host"
+  },
+  {
+   "id": "capability-baseline",
+   "reason": "not repeated; the Host did not change since the last comparison"
+  },
+  {
+   "id": "real-qq",
+   "reason": "needs an account and a phone; manual acceptance"
+  },
+  {
+   "id": "third-party-mcp",
+   "reason": "the gate uses a local server; OAuth, HTTP transport and third-party services are not covered"
+  }
+ ]
+}

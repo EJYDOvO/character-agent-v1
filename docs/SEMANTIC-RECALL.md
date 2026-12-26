@@ -129,6 +129,8 @@ HTTP Provider 只接受回环地址（除非 `allowRemote: true`），**不跟�
 
 ### 原生 Host 门禁（`scripts/run-semantic.ps1`，提交 `d2b2261`）
 
+2026-12-26 在 macOS 签名版 DSH 0.3.0-rc.5 上重跑，四个阶段全部通过，首次上下文语义命中 20/20（[记录](evidence/rc5-candidate-macos.json)）。以下为 0.2.2-rc.1 的原始结果。
+
 DSH 0.2.2-rc.1 原生 Host、隔离 Home，每个阶段一个 Host 进程。Character 预设（模板角色卡渲染的 Persona）、Character Identity、Memory Core、Memory Tools，语义行由与构建相同的生成器产出；消息经 Character Identity 的可信入口进入。对话模型是确定性夹具，QQ 传输是夹具。四个阶段全部通过，连续两次运行结果相同：
 
 | 阶段 | 结果 |
