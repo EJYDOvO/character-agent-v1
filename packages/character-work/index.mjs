@@ -34,6 +34,7 @@ export function apply(ctx, config = {}) {
   if (grants.broken) ctx.logger?.warn('The record of folder grants is unreadable; no folder is granted');
   const service = new WorkService({
     grants, tasks, workspaceOf: session => ctx.sandboxPolicy.resolve({session}).workspaceRoot, identity: ctx.get('characterIdentity'), approval: ctx.get('approval'),
+    memory: () => ctx.get('characterMemory'), background: () => ctx.get('longTasks'),
     register: (session, folder) => ctx.sandboxPolicy.registerWritableRoot(session, folder),
   });
   ctx.on('agent/disposed', ({agent}) => service.forget(agent));

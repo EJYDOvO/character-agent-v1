@@ -195,6 +195,7 @@ export function apply(ctx,config){
 
    const previous=JSON.parse(fs.readFileSync(phaseFile,'utf8'));
    if(phase===2)assert.deepEqual(attention.list(),[],'B sees none of A\'s intents');
+   if(phase===2)assert.equal(ctx.get('characterWork').tasks.list().length,0,'B sees none of A\'s handed-over tasks');
    if(phase===3){
     assert.deepEqual(['面试','复诊'].map(t=>[intent(t).status,intent(t).attempts]),[['fired',1],['fired',1]]);assert(Date.parse(intent('复诊').checkedAt)>Date.now()-process.uptime()*1000,'looked at only after A came back');
     scenario('attentionReturn','Attention intents of A: nothing happens while B runs, the missed one is looked at once after the return, the earlier one is not repeated');
@@ -214,6 +215,9 @@ export function apply(ctx,config){
     assert.equal(record('mock-visitor').sessionId,previous.visitorSession,'A resumes its explicit Session');
     assert(visitorRequest.body.includes('VISITOR_A_HISTORY_MARK'),'the explicit Session retains A’s history');
     assert.equal(await canWrite('return',granted),true,'the grant is in force again after two restarts');assert.equal(approvals.length,0,'without another approval');
+    const lessons=async()=>(await tool('recall',{query:'整理门禁文件'})).filter(r=>r.statement.startsWith('草稿先改名再定稿')),checked=ctx.get('characterWork').tasks.list().find(t=>t.verification);
+    assert.equal((await lessons()).length,1,'kept through two restarts');assert.match(await use('work_review',{run:checked.id,outcome:'failed',evidence:'FINAL'}),/failed/);assert.equal((await lessons()).length,0,'the verdict changed');
+    scenario('workExperience','Work experience: a lesson needs a checked run with evidence from its files, survives restarts, stays with A and goes when the verdict changes');
     await executor.ends(granted,async()=>assert.match(await use('work_release',{}),/released/));
     scenario('executorEnds','Executor: loses its folder the moment the grant is withdrawn, and stops when the character cancels the task');
 assert.equal(await canWrite('released',granted),false,'released at once');

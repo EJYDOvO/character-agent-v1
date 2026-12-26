@@ -110,3 +110,11 @@ test('incomplete requests and an unreadable record start nothing', async t => {
   assert.deepEqual([w.runs.length, tasks.list().length], [0, 0]); fs.writeFileSync(tasks.file, '{broken'); const broken = w.start();
   await assert.rejects(() => w.give(broken), /unreadable/); assert.equal(fs.readFileSync(tasks.file, 'utf8'), '{broken');
 });
+
+test('a finished task is checked against its report and the files the Host listed', async t => {
+  const w = world(t), tasks = w.start(), {id, output} = await w.give(tasks), [run] = w.runs; assert.throws(() => tasks.reviewable(id), /went through/); assert.equal(tasks.reviewable('absent'), undefined);
+  w.put(path.join(output, 'list.md'), '共 12 条日程'); w.put(path.join(output, 'big.bin'), 'x'.repeat(1_100_000)); w.put(path.join(output, 'later.md'), 'first'); await w.end(run, 'completed', '做完了');
+  w.put(path.join(output, 'later.md'), 'changed since'); assert.deepEqual(tasks.reviewable(id), {title: '整理会议', texts: ['做完了', '共 12 条日程']}, 'a file changed later is no result of this task');
+  const v = {outcome: 'passed', by: 'character', evidence: '共 12 条日程', at: 'x'}; tasks.setVerification(id, v); assert.deepEqual(w.start().get(id).verification, v); assert.throws(() => tasks.setVerification('absent', v), /No such task/);
+  const two = await w.give(tasks); await w.end(w.runs[1], 'error'); assert.throws(() => tasks.reviewable(two.id), /went through/);
+});

@@ -41,7 +41,7 @@ function brief(task) {
   return {
     id: task.id, title: task.title, revision: task.revision, state: task.executionState,
     schedule: task.schedule?.status ?? null, nextAt: task.schedule?.status === 'active' ? task.schedule.scheduledAt ?? null : null,
-    lastRun: last ? {id: last.id, status: last.status, occurrenceAt: last.occurrenceAt, startedAt: last.startedAt ?? null, endedAt: last.endedAt ?? null} : null,
+    lastRun: last ? {id: last.id, status: last.status, occurrenceAt: last.occurrenceAt, startedAt: last.startedAt ?? null, endedAt: last.endedAt ?? null, ...(last.verification ? {verification: last.verification.outcome} : {})} : null,
     attention: task.deliveryAttention.length,
   };
 }

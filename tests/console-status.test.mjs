@@ -36,6 +36,8 @@ test('one call reports Host, QQ, character, tasks, abnormal deliveries and usage
   assert.deepEqual(s.qq, {state: 'ok', attached: true, connection: 'ready', changedAt: 'c'});
   assert.deepEqual(s.character, {state: 'ok', id: 'ayla'});
   assert.deepEqual(s.tasks, {state: 'ok', total: 1, running: 1, items: [{id: 'task-1', title: '日报', revision: 3, state: 'running', schedule: 'active', nextAt: '2026-12-27T00:00:00Z', lastRun: {id: 'r1', status: 'running', occurrenceAt: 'x1', startedAt: 's1', endedAt: null}, attention: 1}]});
+  const checked = {...task, runs: [{id: 'r2', status: 'completed', occurrenceAt: 'x2', verification: {outcome: 'passed', evidence: 'RESULT_SECRET'}}]}, c = await statusReader(sources({longTasks: () => ({overview: async () => [checked]})}))();
+  assert.equal(c.tasks.items[0].lastRun.verification, 'passed'); assert(!JSON.stringify(c).includes('RESULT_SECRET'), 'the verdict without its evidence');
   assert.deepEqual(s.deliveries, {state: 'ok', items: [{id: 'long-task:r0', kind: 'task_completed', status: 'unknown', at: 'a', attention: 'unknown'}]});
   assert.equal(s.usage.today.input, 7);
   assert.deepEqual([s.usage.date, s.usage.sessions, s.usage.pending], ['2026-12-26', 1, 0]);

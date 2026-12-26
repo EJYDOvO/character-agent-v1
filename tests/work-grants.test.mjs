@@ -158,5 +158,6 @@ test('only the Owner Session hands over tasks and reads their results; a Session
   assert.deepEqual((await work.task(agent, {action: 'list'})).tasks.map(x => Object.keys(x).join()), ['id,title,status,output,startedAt,endedAt']); assert.equal((await work.task(agent, {action: 'result', id: 't'})).report, 'r');
   for (const args of [{action: 'result'}, {action: 'start', id: 't'}]) await assert.rejects(work.task(agent, args));
   await assert.rejects(async () => work.delegate(w.agent('stranger'), {}, {signal}), /Unauthorized/); await assert.rejects(work.task(w.agent('stranger'), {action: 'list'}), /Unauthorized/); assert.equal(seen.length, 1);
+  await assert.rejects(async () => work.review(w.agent('stranger'), {run: 't', outcome: 'passed', evidence: 'text'}), /Unauthorized/);
   assert(work.rootsOf('child')); assert.equal(work.rootsOf('s1'), undefined); assert.equal(work.rootsOf(undefined), undefined);
 });

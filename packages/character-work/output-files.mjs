@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 
-const MAX_ENTRIES = 5000, MAX_LISTED = 200;
+const MAX_ENTRIES = 5000, MAX_LISTED = 200, MAX_TEXT = 1024 * 1024;
 
 /** Every ordinary file below `dir` with the marks of its last change; undefined when there are too many to compare. Links are not followed. */
 export function snapshot(dir) {
@@ -28,6 +28,17 @@ async function sha256(file) {
   const hash = createHash('sha256');
   for await (const part of fs.createReadStream(file)) hash.update(part);
   return hash.digest('hex');
+}
+
+/** The texts of the listed files that are still as the task left them; large ones are left out. */
+export function contents(files, dir) {
+  return files.flatMap(({path: name, change, size, sha256: listed}) => {
+    if (change === 'removed' || size > MAX_TEXT) return [];
+    try {
+      const data = fs.readFileSync(path.join(dir, name));
+      return createHash('sha256').update(data).digest('hex') === listed ? [data.toString('utf8')] : [];
+    } catch { return []; }
+  });
 }
 
 /** @returns {Promise<{files: object[], unlisted: number} | {files: null}>} files is null when the folder holds too much to compare */
