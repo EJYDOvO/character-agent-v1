@@ -116,6 +116,8 @@ test('manager off keeps the current build', () => {
   assert.equal(work.directory, `${install}/off-data`);
   for (const file of ['card.yaml', 'reminder.md']) assert(work.protect.includes(join(template, file)), file + ' cannot be reached by a folder grant');
   assert.equal(built.plugin('qq-character', 'character-work-tools').name, 'dsh-character-work/tools.mjs');
+  assert.equal(built.plugin('qq-character', 'character-attention-tools').name, 'dsh-character-attention/tools.mjs');
+  assert.deepEqual(built.host('character-attention').config, {directory: `${install}/off-data`});
 });
 
 test('manager on wires the runtime persona', () => {
@@ -137,7 +139,7 @@ test('manager on wires the runtime persona', () => {
     profileFile: `${DATA}/profiles/desktop/cordis.patch.yml`,
   }});
   assert.deepEqual(built.host('character-console').config, {directory: current, root: DATA, rolePresets: []});
-  assert.equal(built.host('character-work').config.directory, current);
+  assert.equal(built.host('character-work').config.directory, current); assert.equal(built.host('character-attention').config.directory, current);
   assert.equal(built.manifest.card, null);
   assert.equal(built.manifest.characterId, null);
   assert.equal(built.manifest.characterManager, true);

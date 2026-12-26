@@ -35,7 +35,7 @@ async function main(){
  const workerIds=selectedWorkerIds(settings.specialistWorkers,settings.communityWorkerPresets,{characterPresetId:settings.presetId,rootPresetIds:[creator.config.id]});
  const externalIds=new Set(communityWorkerIds(settings.communityWorkerPresets,{characterPresetId:settings.presetId,rootPresetIds:[creator.config.id]}));
  character.config.plugins.push({id:'character-memory-tools',name:'dsh-character-memory-tools/character.mjs',config:{workerPresets:workerIds,communityWorkerPresets:settings.communityWorkerPresets,characterPresetId:settings.presetId,...(card?.reminder?{reminder:card.reminder}:{})}});
- character.config.plugins.push({id:'character-work-tools',name:'dsh-character-work/tools.mjs'});
+ character.config.plugins.push({id:'character-work-tools',name:'dsh-character-work/tools.mjs'},{id:'character-attention-tools',name:'dsh-character-attention/tools.mjs'});
  if(!workerSupported)throw Error('Installed DSH lacks independent native Worker presets');
  configureWorkers(character,settings.specialistWorkers,settings.communityWorkerPresets);
  // Optional roles: Owner keeps this exact composition (and Persona); contact/guest
@@ -53,6 +53,7 @@ async function main(){
  {id:'im-qqbot',name:'dsh-character-qq-adapter',config:{preset:settings.presetId,access:{c2cMode:'allowlist',c2cAllow:[],groupMode:'disabled',groupAllow:[]},...roleHost?.qq}},
  {id:'character-console',name:'dsh-character-console',config:{directory:settings.dataDirectory,...(manager?{root:manager.root}:{}),rolePresets:roleHost?roleHost.characterIdentity.roles.presets:[]}},
  // Folder grants never reach the installation, this source, the skills or the card.
+ {id:'character-attention',name:'dsh-character-attention',config:{directory:settings.dataDirectory}},
  {id:'character-work',name:'dsh-character-work',config:{directory:settings.dataDirectory,protect:[install,root,settings.skillsDirectory,...(manager?[]:[settings.card.cardPath,settings.card.systemRulesPath,settings.card.reminderPath])].filter(Boolean)}},
  ...(manager?[{id:'character-manager',name:'dsh-character-manager',config:{root:manager.root,maintenanceDirectory:manager.root+'/maintenance',featuresFile:install.replaceAll('\\','/')+'/maintenance/features.json',profileFile:manager.root+'/profiles/desktop/cordis.patch.yml'}}]:[]),...workerIds.filter(id=>!externalIds.has(id)).map(workerPreset),...presets];
  write('bundles/character-core/cordis.patch.yml',dump([{insert:host}]));

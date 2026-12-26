@@ -8,7 +8,7 @@ import {LlmAdapter} from '@deepseek-ai/dsh-llm';
 import {fixtureLoginUrl} from './fixture-owner-cookie.mjs';
 import {openChrome} from './chrome.mjs';
 
-export const inject = ['agents', 'agentIO', 'conversationManager', 'llm', 'schedule', 'webServer', 'characterConsole', 'longTasks', 'dshMemory', 'characterWork', 'sandboxPolicy'];
+export const inject = ['agents', 'agentIO', 'conversationManager', 'llm', 'schedule', 'webServer', 'characterConsole', 'longTasks', 'dshMemory', 'characterWork', 'sandboxPolicy', 'characterAttention'];
 const EVIL = '<img src=x onerror="window.pwned=1"><b>注入</b>';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -66,6 +66,12 @@ export function apply(ctx, config) {
       report.checks.push('Overview after a native sign-in: connection, character, task count and the reported usage of one turn');
 
       await chrome.click('任务'); text = await chrome.until('下次：'); assert(text.includes(EVIL)); assert(!text.includes('PROMPT_MARK')); await clean('tasks'); await step('tasks', 'tasks');
+      // What the character would ask about: shown as text, cancelled from the page.
+      const attention = ctx.get('characterAttention'), soon = new Date(Date.now() + 3600000).toISOString();
+      attention.act(record.agent, {action: 'add', topic: EVIL, due_at: soon});
+      await chrome.click('任务'); text = await chrome.until('不用关心'); assert(text.includes('不会主动发消息')); await clean('attention'); await step('attention', 'attention'); await step('attention', 'attention-phone', {width: 390, height: 844});
+      await chrome.click('不用关心'); await chrome.until('确定不用'); assert.equal(attention.list()[0].status, 'pending'); await chrome.click('确定不用'); await chrome.until('已取消'); assert.equal(attention.list()[0].status, 'cancelled'); await clean('attention cancelled');
+      report.checks.push('Attention intent: shown as text with the note that nothing is sent, cancelled after a second click');
       // A folder grant of the Owner Session is shown and withdrawn from the page.
       const work = ctx.get('characterWork'); work.grants.add({purpose: EVIL, folders: [config.outside.granted], hours: 1}); work.sync(record.agent);
       const open = () => ctx.sandboxPolicy.resolve({session: record.agent.session}).additionalWritableRoots ?? []; assert.deepEqual(open(), [config.outside.granted]);
