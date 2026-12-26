@@ -1,20 +1,20 @@
 {
   "purpose": "Pinned official DSH test Host for native gates. Isolated verification only; not a deployment record.",
-  "version": "0.3.0-rc.4",
+  "version": "0.3.0-rc.5",
   "executable": "DeepSeek Harness.exe",
   "signerIncludes": "Hangzhou DeepSeek Artificial Intelligence Co., Ltd.",
   "executableSha256": null,
   "appAsarSha256": null,
   "appAsarUnpackedTreeSha256": null,
-  "pending": "Windows RC.4 files are not hashed yet; a maintainer runs verify-host --write-pin on a reviewed Windows Host",
+  "pending": "Windows RC.5 files are not hashed yet; a maintainer runs verify-host --write-pin on a reviewed Windows Host",
   "platforms": {
     "darwin": {
       "executable": "MacOS/DeepSeek Harness",
       "signerIncludes": "Hangzhou DeepSeek Artificial Intelligence Co., Ltd",
       "teamIdentifier": "NAN929V4UM",
-      "executableSha256": "48d788d269d9e3b077f08e9c688c7168081aa51aff0cdfa453558b2ede196902",
-      "appAsarSha256": "bc349f7148dc57bac364650196fb4d1a117bffa0eba4f0df2288e17bf28560e4",
-      "appAsarUnpackedTreeSha256": "fd1dd942e5fd505cae0ed5892afb8834e0f8a7afd63363c048b8d4c29a13d4c2"
+      "executableSha256": "73ab3c418b91966b3de61511b56c74127127cb6c279c20220664172d8b09aae0",
+      "appAsarSha256": "d3f3f7c4c953d81be1fe860cae81a8092a3d44536a5d8c99e0616def30036cf9",
+      "appAsarUnpackedTreeSha256": "a9205b272f3a1d8e79b749dd752bd8a3c0be6bd153734f8592098631631dd95f"
     }
   }
 }

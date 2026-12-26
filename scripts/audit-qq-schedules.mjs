@@ -9,7 +9,7 @@ if(!process.env.DSH_INSTALL_ROOT||!path.isAbsolute(process.env.DSH_INSTALL_ROOT)
 const hostAsar=createRequire(import.meta.url)('./host-runtime.cjs').hostLayout(process.env.DSH_INSTALL_ROOT).asar;
 // Revalidate against every new Host before changing this version: the audit reads its Schedule
 // storage and Session headers directly. It does not follow the native Host pin automatically.
-if(read(hostAsar+'/dsh/package.json').version!=='0.3.0-rc.4')throw Error('Audit requires revalidation against this DSH build');
+if(read(hostAsar+'/dsh/package.json').version!=='0.3.0-rc.5')throw Error('Audit requires revalidation against this DSH build');
 // DSH 0.2.2 reads Schedule v1 rows unchanged and writes v2 on the next edit or
 // delivery. Mirror its decoding: an explicit target wins; otherwise the v1
 // Session binding is a fixed target; a row with neither has a create-once
