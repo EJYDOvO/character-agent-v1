@@ -1,6 +1,6 @@
 {
   "name": "dsh-character-memory-core",
-  "version": "0.1.0-test.42",
+  "version": "0.1.0-test.43",
   "private": true,
   "type": "module",
   "main": "index.mjs",

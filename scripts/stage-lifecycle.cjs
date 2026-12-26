@@ -9,7 +9,7 @@ const version=JSON.parse(archive.read('dsh/package.json')).version;
 if(version!==require('../docs/evidence/native-host-pin.json').version)throw Error('Revalidate lifecycle SDK fixture for this Host');
 const toolkitVersion=JSON.parse(fs.readFileSync(toolkit+'/versions.json')).dsh;
 if(toolkitVersion!==version)throw Error('QQTK candidate must target the same Host as Character: '+version);
-const creator=dialect.load(archive.read('dsh/node_modules/@deepseek-ai/dsh-web-app/presets/cordis.patch.yml'))[0].insert[0];archive.close();
+const creator=require('./official-creator.cjs').findCreator(dialect.load(archive.read('dsh/node_modules/@deepseek-ai/dsh-web-app/presets/cordis.patch.yml')));archive.close();
 fs.mkdirSync(project+'/test-data',{recursive:true});const home=require('./test-home.cjs').newHome('lifecycle'),dir=home+'/profiles/lifecycle',runId=randomUUID(),local=rel=>pathToFileURL(path.join(project,rel)).href;
 fs.mkdirSync(dir,{recursive:true});fs.mkdirSync(home+'/tmp');
 const pnpm=require('./toolchain.cjs').pnpm,managerSource=toolkit+'/plugin-sources/dsh-conversation-manager';

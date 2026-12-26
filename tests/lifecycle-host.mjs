@@ -7,6 +7,7 @@ import {defineTool} from '@deepseek-ai/dsh-tools';
 import {notifierFixture} from './notifier-fixture.mjs';
 import {verifySubagentLifecycle} from './subagent-lifecycle-host.mjs';
 import {callTool,denied} from './tool-call-fixture.mjs';
+import {toolNames,visibleTools} from './host-tools.mjs';
 export const name='isolated-lifecycle-probe';
 export const inject=['agents','agentPresets','tools','skills','sessions','schedule','characterIdentity','memoryIdentity','dshMemory','longTasks','lifecycleFixture'];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -108,14 +109,14 @@ export function apply(ctx,config){
     const taskAgent=ctx.agents.get(periodic.sessionId);assert(taskAgent);assert(!taskAgent.session.header.parentSession);assert.equal(ctx.agentPresets.composedPreset(taskAgent.ctx),'long-task');
     assert.throws(()=>ctx.characterIdentity.forSession(taskAgent.id));assert.throws(()=>ctx.memoryIdentity.forSession(taskAgent.id));
     await assert.rejects(async()=>ctx.longTasks.create(taskAgent,{title:'forged',prompt:'x',after_seconds:1}));
-    const ownerTools=ctx.tools.view(record.agent).visible;assert(ownerTools.has('long_task_create'));assert(ownerTools.has('schedule_create'));
+    const ownerTools=visibleTools(ctx,record.agent);assert(ownerTools.has('long_task_create'));assert(ownerTools.has('schedule_create'));
     // DSH 0.2.2 Schedule tools are Host-wide; the Owner root must not reach a task root's Schedule through them.
     const catalog=await ctx.schedule.catalog(),onceRow=catalog.find(r=>r.id===once.scheduleId);assert.deepEqual(onceRow.target,perRunTarget);assert(onceRow.involvedSessionIds.includes(record.sessionId),'Owner Session is the recorded actor');
     for(const [name,args] of [['schedule_edit',{id:once.scheduleId,action:'delete'}],['schedule_edit',{id:periodic.scheduleId,action:'update',target:'this_session'}],['schedule_view',{id:once.scheduleId}]]){
      const result=await callTool(ctx,record.agent,name,args,{signal:AbortSignal.timeout(5000)});assert(denied(result),name+' on a task root Schedule must be denied');}
     assert.deepEqual((await ctx.schedule.view({id:periodic.scheduleId})).target,{kind:'session',sessionId:periodic.sessionId});assert((await ctx.schedule.view({id:once.scheduleId})).target);
     report.checks.push('Owner root cannot view, delete or retarget per-run or fixed-root task Schedules through native tools');
-    assert.deepEqual([...ctx.tools.view(taskAgent).visible.keys()].sort(),['task_fixture_read','task_fixture_slow']);
+    assert.deepEqual(toolNames(ctx,taskAgent).sort(),['task_fixture_read','task_fixture_slow']);
     assert((await ctx.skills.list({scope:record.agent,cwd:config.cwd})).some(s=>s.name==='long-tasks'));
     await ctx.sessions.flush(record.agent.session);
     // Deliberate pre-upgrade missing binding in this synthetic DB only. The
@@ -167,7 +168,7 @@ export function apply(ctx,config){
       const a=ctx.agents.get(id);assert(a,'per-run Session is a live Host Agent');assert(!qq.has(id),'never a QQ Session');
       assert.equal(ctx.agentPresets.composedPreset(a.ctx),'long-task');assert(!a.session.header.parentSession);assert.equal(a.session.header.cwd,config.cwd);
       assert.throws(()=>ctx.characterIdentity.forSession(id));assert.throws(()=>ctx.memoryIdentity.forSession(id));
-      assert.deepEqual([...ctx.tools.view(a).visible.keys()].sort(),['task_fixture_read','task_fixture_slow'],'only the task allowlist');
+      assert.deepEqual(toolNames(ctx,a).sort(),['task_fixture_read','task_fixture_slow'],'only the task allowlist');
       const log=JSON.stringify(a.session.snapshotEvents());assert(!log.includes('OLD_QQ_HISTORY_FIXTURE'),'no QQ chat history');
       assert.equal(a.session.snapshotEvents().filter(e=>e.type==='user/message'&&(e.data?.message??e.data)?.source?.kind==='schedule').length,1,'one occurrence per Session, no earlier run history');}
      const row=await ctx.schedule.view({id:twice.scheduleId});assert.equal(row.target.kind,'new');assert(sessions.includes(row.lastDelivery.targetSessionId),'native lastDelivery names the run Session');

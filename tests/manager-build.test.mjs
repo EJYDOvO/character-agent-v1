@@ -12,9 +12,10 @@ const OFFICIAL_PERSONA = '@deepseek-ai/dsh-persona';
 
 // The build reads the official Creator composition from the Host archive. This
 // fixture archive holds just what the build touches, so the tests need no Host.
-const CREATOR = [{insert: [{id: 'preset-cordis', config: {id: 'cordis', name: 'Cordis', plugins: [
+// The official Creator row as DSH ships it (stable row and Preset ids, Spawn in the delegation group).
+const CREATOR = [{insert: [{id: 'preset-cordis', name: '@deepseek-ai/dsh-agent-preset', config: {id: 'cordis', name: 'Cordis', plugins: [
   {id: 'persona', name: OFFICIAL_PERSONA, config: {prefix: 'official prefix'}},
-  {id: 'delegation', group: true, config: [{id: 'tool-subagent', name: 'tool-subagent', config: {provider: 'spawn'}}]},
+  {id: 'delegation', name: 'cordis:group', group: true, config: [{id: 'tool-subagent', name: '@deepseek-ai/dsh-tool-subagent', config: {provider: 'spawn'}}]},
 ]}}]}];
 
 function asar(files) {

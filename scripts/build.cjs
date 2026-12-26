@@ -21,8 +21,9 @@ async function main(){
  const creatorText=a.read('dsh/node_modules/@deepseek-ai/dsh-web-app/presets/cordis.patch.yml');
  const version=JSON.parse(a.read('dsh/package.json')).version;
  const workerSupported=a.read('dsh/node_modules/@deepseek-ai/dsh-tool-subagent/lib/index.js').includes('allowedAgentPresets');a.close();
- const creator=yaml.load(creatorText,{schema})[0].insert[0];
- const character=yaml.load(creatorText,{schema})[0].insert[0];character.id='preset-qq-character';character.config.id=settings.presetId;character.config.name=card?`Character ${card.name} (V1 测试版)`:'Character (V1 测试版)';
+ const {findCreator}=require('./official-creator.cjs');
+ const creator=findCreator(yaml.load(creatorText,{schema}));
+ const character=findCreator(yaml.load(creatorText,{schema}));character.id='preset-qq-character';character.config.id=settings.presetId;character.config.name=card?`Character ${card.name} (V1 测试版)`:'Character (V1 测试版)';
  const personaRow=audience=>({id:'persona',name:'dsh-character-manager/runtime-persona.mjs',config:{audience,compiledFile:current+'/compiled.json',bindingFile:current+'/binding.json'}});
  if(manager)character.config.plugins[character.config.plugins.findIndex(x=>x.id==='persona')]=personaRow('owner');
  else{const persona=character.config.plugins.find(x=>x.id==='persona').config;persona.prefix=card.prefix;if(card.suffix)persona.suffix=card.suffix;else delete persona.suffix;}

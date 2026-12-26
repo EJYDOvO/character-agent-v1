@@ -8,6 +8,7 @@ import {onceAfter} from './rrule-fixture.mjs';
 import {LlmAdapter,createUserMessage} from '@deepseek-ai/dsh-llm';
 import {defineTool} from '@deepseek-ai/dsh-tools';
 import hostArchive from '../scripts/host-archive.cjs';
+import {toolNames} from './host-tools.mjs';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 export const name='inspector-worker-host-test';export const inject=['agents','agentPresets','tools','llm','characterIdentity','memoryIdentity','dshMemory','webServer','connection','subagents','commands','configEditor'];
 export function apply(ctx,config){
@@ -27,7 +28,7 @@ export function apply(ctx,config){
   const create=async preset=>{const h=await ctx.agents.create({sessionId:randomUUID(),agentOptions:{provider:'inspector-fixture',model:'fixture'},meta:{cwd:config.cwd,agentPreset:preset},setup:async c=>{await ctx.agentPresets.mount(c,preset);}});handles.push(h);return h.agent;};
   const parent=await create('qq-character'),base=await create('cordis');parent.ctx.tools.register(rootOnly);
   const deadline=Date.now()+5000;while(!ctx.tools.get('subagent',parent)&&Date.now()<deadline)await sleep(20);
-  const baseNames=[...ctx.tools.view(base).visible.keys()],names=[...ctx.tools.view(parent).visible.keys()];assert.deepEqual(baseNames.filter(n=>!names.includes(n)),[]);assert(names.includes('character_recall'));report.checks.push('Native Creator tool/Skills/delegation parity');
+  const baseNames=toolNames(ctx,base),names=toolNames(ctx,parent);assert.deepEqual(baseNames.filter(n=>!names.includes(n)),[]);assert(names.includes('character_recall'));report.checks.push('Native Creator tool/Skills/delegation parity');
   if(config.extras){
    assert(ctx.tools.get('extras_contract_fixture',parent),'Actual optional Bundle tool missing');
    await ctx.get('moduleExtras').dispose();assert(!ctx.tools.get('extras_contract_fixture',parent));assert(ctx.tools.get('character_recall',parent));

@@ -4,14 +4,14 @@
 
 ## 执行与选模目标
 
-以下是 RC.4 适配与复杂任务的目标，现有 Alpha.2 默认权限见下节。主角色可直接完成任务，也可委派分析和执行。原生 Agent 保留独立入口，Character 负责核验结果和对用户交付。
+以下是 RC.4 适配与复杂任务的目标，现有默认权限见下节。主角色可直接完成任务，也可委派分析和执行。原生 Agent 保留独立入口，Character 负责核验结果和对用户交付。
 
 - 通过原生 Preset 提供可编辑模板。General 做通用分析，Explore 按授权只读文件与代码，Librarian 检索资料，Oracle 分析指定材料，Metis 澄清风险，Planner 拟定计划，Momus 与可选 Review 评审。新增 Executor 在授权工作区执行命令、生成文件。分析结果和计划不授予执行权。
 - 每个 Worker 可配置默认模型、推理强度、是否允许主角色动态选模、工具、Skills、MCP、文件与网络范围、终端、继续委派、深度、并发和任务预算。优先使用原生能力，管理页标出实际生效值。无法执行的限制应明确拒绝相应操作。
 - 保留[原生子 Agent 模型切换](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/subagent/subagent/README.zh.md)。验证启动选模、运行中切换、冷恢复、父子通信、并发与取消。切换模型不得改变身份或工具权限，也不应改写其他 Worker 和用户的默认模型。
 - 委派时限制工具与数据范围。子 Agent 不接收主角色的一次性授权、私有记忆句柄或账号凭据。额外授权需求交回主角色走原生审批。桌面操作授权可能覆盖子 Agent，须单独验证其应用、账号和操作范围。
 
-升级时先核对 Creator 的插件结构与实际可用工具。现有 `worker-scope.mjs` 使用的 `ctx.tools.schemas()` 在 RC.4 已变更，按[工具注册表接口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/core/tools/README.zh.md)复核 `getAll`、`restrict`、`guard` 和 Native/PTC 两条调用路径。测试晚加载 MCP、工具撤销、未授权写入和跨账号发送。保留插件 ID 仅是构建检查，还需实际调用验证。
+升级时先核对 Creator 的插件结构与实际可用工具。`worker-scope.mjs` 已改用 RC.4 的 `getAll`。后续升级继续按[工具注册表接口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/core/tools/README.zh.md)复核 `getAll`、`restrict`、`guard` 和 Native/PTC 两条调用路径。测试晚加载 MCP、工具撤销、未授权写入和跨账号发送。保留插件 ID 仅是构建检查，还需实际调用验证。
 
 ## 工具范围（test.23）
 
@@ -23,6 +23,13 @@
 - Worker 不获得文件、终端、浏览器或写入能力，网络只保留上述只读搜索。需要代码或文档时由 Root 读取并随任务下发材料（见 Root 策略）；是否给某个 Worker 装配只读文件工具是单独的授权决定。
 
 真实 Host 验证：十个 Worker Preset 在冷恢复与整机重启后，Spawn 前后注册的全局工具都不可见，模型提交的调用不执行；只读搜索与 Preset 自带工具保持可用。
+
+RC.4 起（test.43）另有两点：
+
+- 注册到单个 Agent 自身作用域的工具不受 `restrict` 约束，桌面操作 `cua_run_code` 即以此方式加到每个 Agent。Worker Preset 因此用 `ctx.tools.setRoot()` 选择自己的工具根，只提供 Preset 自带工具和名单内全局工具。后台任务与 Contact/Guest Preset 用原生 `dsh-tool-registry-native` 的 `allow` 达到同样效果。Owner 角色和 Creator 保留桌面操作。
+- 全局工具根若为 PTC（只列出 `run_code`）或不可用，无法列出需屏蔽的工具，Worker Preset 拒绝装配。运行中变为不可读时保留上次的屏蔽名单。
+
+已有 Worker 可由宿主通过原生 `ctx.subagents.selectModel` 切换模型，隔离验证中 Preset、工具和主角色模型不变，宿主重启后保留。该接口只检查模型能否解析，不应用 `allowedModels`，今后向主角色或 QQ 开放时须自行校验名单。
 
 ### test.17 的权限变化（历史）
 

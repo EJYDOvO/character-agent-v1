@@ -55,7 +55,12 @@ test('required gates cover Worker, Identity, Schedule, Long Tasks and the charac
  assert.equal(GATES.find(g=>g.id==='character-manager').script,'run-character-manager.ps1');
  for(const g of GATES)assert(fs.existsSync(new URL('../scripts/'+g.script,import.meta.url)),g.script);
  const pin=JSON.parse(fs.readFileSync(new URL('../docs/evidence/native-host-pin.json',import.meta.url),'utf8'));
- assert.equal(pin.version,'0.2.3-alpha.2');for(const k of ['executableSha256','appAsarSha256','appAsarUnpackedTreeSha256'])assert.match(pin[k],/^[0-9a-f]{64}$/,k);
+ assert.equal(pin.version,'0.3.0-rc.4');const hashes=['executableSha256','appAsarSha256','appAsarUnpackedTreeSha256'];
+ for(const k of hashes)assert.match(pin.platforms.darwin[k],/^[0-9a-f]{64}$/,'darwin '+k);
+ // Windows is pinned on Windows only; until then it is explicitly pending and refused.
+ if(hashes.every(k=>/^[0-9a-f]{64}$/.test(pin[k]??'')))assert.equal(pin.pending,undefined);
+ else{assert(hashes.every(k=>pin[k]===null)&&/write-pin/.test(pin.pending),'Windows pin is either complete or explicitly pending');
+  const h=fakeHost('0.3.0-rc.4');try{const r=verifyHost(h.root,pin,{signature:()=>({status:'Valid',signer:pin.signerIncludes})});assert.equal(r.ok,false);assert.match(r.reason,/No reviewed win32 pin for Host 0\.3\.0-rc\.4: Windows RC\.4/);}finally{h.cleanup();}}
 });
 test('a signature check that errors is a refusal, not a crash or a pass',()=>{
  const h=fakeHost();try{const r=verifyHost(h.root,h.pin,{signature:()=>({status:'error',signer:null,error:'module not loaded'})});assert.equal(r.ok,false);assert.match(r.reason,/signature/);}finally{h.cleanup();}

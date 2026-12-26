@@ -47,7 +47,7 @@ const SIGNATURE={win32:authenticode,darwin:codesign};
 // on top of it (same version, its own files, hashes and publisher identity).
 function pinFor(pin,platform){
  if(platform==='win32')return pin;
- const own=pin.platforms?.[platform];return own?{...pin,...own,platforms:undefined}:null;
+ const own=pin.platforms?.[platform];return own?{...pin,pending:undefined,...own,platforms:undefined}:null;
 }
 function verifyHost(root,basePin=JSON.parse(fs.readFileSync(PIN,'utf8')),{signature,platform=process.platform}={}){
  const checks=[];let kind=platform==='darwin'?'darwin':'win32';
@@ -59,6 +59,10 @@ function verifyHost(root,basePin=JSON.parse(fs.readFileSync(PIN,'utf8')),{signat
  const layout=hostLayout(root,{platform,env:{}});root=layout.root;kind=layout.bundle?'darwin':'win32';
  const pin=pinFor(basePin,kind);if(!pin)return fail('No pinned Host for platform '+kind);
  signature??=SIGNATURE[kind]??(()=>({status:'unsupported-platform',signer:null}));
+ // A platform whose Host files were never hashed on that platform is pending:
+ // refused with its own reason, never compared against a placeholder.
+ const hashes=['executableSha256','appAsarSha256','appAsarUnpackedTreeSha256'];
+ if(hashes.some(k=>!/^[0-9a-f]{64}$/.test(pin[k]??'')))return fail('No reviewed '+kind+' pin for Host '+pin.version+(pin.pending?': '+pin.pending:''));
  const exe=path.join(root,pin.executable),asar=layout.asar,unpacked=layout.unpacked;
  for(const f of [exe,asar,unpacked])if(!fs.existsSync(f))return fail('Missing Host file: '+path.relative(root,f));
  let version;try{version=readVersion(root);}catch(e){return fail('Unreadable Host archive: '+e.message);}
@@ -69,14 +73,14 @@ function verifyHost(root,basePin=JSON.parse(fs.readFileSync(PIN,'utf8')),{signat
  if(sig.status!=='Valid'||!String(sig.signer).includes(pin.signerIncludes)||(pin.teamIdentifier&&sig.teamIdentifier!==pin.teamIdentifier))return fail('Host executable signature is not the pinned publisher');
  return {ok:true,checks,pin:{version:pin.version,platform:kind}};
 }
-module.exports={verifyHost,fileHash,treeHash,parseCodesign,pinFor,PIN};
+module.exports={verifyHost,fileHash,treeHash,parseCodesign,pinFor,PIN,SIGNATURE};
 if(require.main===module){
  const root=process.env.DSH_CHARACTER_HOST_ROOT||process.env.DSH_INSTALL_ROOT,write=process.argv.includes('--write-pin');
  if(write){// Maintainer step for a NEW reviewed Host; never run in CI.
   const pin=JSON.parse(fs.readFileSync(PIN,'utf8')),layout=hostLayout(root,{env:{}}),version=readVersion(layout.root);
   const hashes={executableSha256:fileHash(layout.exe),appAsarSha256:fileHash(layout.asar),appAsarUnpackedTreeSha256:treeHash(layout.unpacked)};
   if(version!==pin.version&&pin.platforms&&process.platform!=='win32')throw Error('Pin version '+pin.version+' differs from this Host '+version+'; update the Windows pin first');
-  if(process.platform==='win32')Object.assign(pin,{version},hashes);
+  if(process.platform==='win32'){Object.assign(pin,{version},hashes);delete pin.pending;}
   else{pin.platforms??={};pin.platforms[process.platform]={...pin.platforms[process.platform],executable:layout.executable,...hashes};}
   fs.writeFileSync(PIN,JSON.stringify(pin,null,2)+'\n');console.log(JSON.stringify(pin,null,2));process.exit(0);}
  const result=verifyHost(root);console.log(JSON.stringify(result,null,2));process.exit(result.ok?0:1);

@@ -10,7 +10,7 @@ const schema=yaml.DEFAULT_SCHEMA.extend([new yaml.Type('tag:yaml.org,2002:js',{k
  if(modules&&(extras||realModel))throw Error('--modules uses an independent ordinary Agent fixture');
  const local=p=>require('node:url').pathToFileURL(path.join(root,p)).href;
  const archive=require('./host-archive.cjs').openArchive();const version=JSON.parse(archive.read('dsh/package.json')).version;
- const creator=yaml.load(archive.read('dsh/node_modules/@deepseek-ai/dsh-web-app/presets/cordis.patch.yml'),{schema})[0].insert[0];archive.close();
+ const creator=require('./official-creator.cjs').findCreator(yaml.load(archive.read('dsh/node_modules/@deepseek-ai/dsh-web-app/presets/cordis.patch.yml'),{schema}));archive.close();
  const character=yaml.load(yaml.dump(creator,{schema}),{schema});character.id='preset-qq-character';character.config.id='qq-character';configureWorkers(character);
  character.config.plugins.find(p=>p.id==='persona').config.prefix='Isolated Character fixture. Retain full assistant abilities.';
  if(workerProbe&&(realModel||modules))throw Error('--workers uses its own deterministic native Host fixture');

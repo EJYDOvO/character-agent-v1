@@ -4,6 +4,11 @@ export const replyPolicy = `Interaction Policy V1：沿用既定 Persona 的语�
 
 // Same limit as the Character card build (tests/reminder-limit.test.mjs).
 export const MAX_STYLE_REMINDER_CHARS=4000;
+// Native Host context projected into an admitted turn, not another input:
+// Alpha.2 kinds plus DSH 0.3.0-rc.4's ptc-mode (the per-Agent cua_run_code
+// environment) and the documented todo-reminder, latest-reminder and
+// plugin-reference projections. Keep QQTK's gateway classification in sync.
+export const HOST_CONTEXT_SOURCES=Object.freeze(['runtime-context','skill-catalog','time-context','agent-instructions','ptc-mode','todo-reminder','latest-reminder','plugin-reference']);
 export const DEFAULT_HANG_ON_TEXT='还在处理中，稍等一下。';
 export const MAX_HANG_ON_TEXT_CHARS=200;
 const ABSOLUTE_PATH=/^(?:[A-Za-z]:[\\/]|\/|\\\\)/u;
@@ -316,7 +321,7 @@ export class Interaction {
       const incoming=d.message??d;
       // Host projections do not change admission, consume an input ticket, or
       // revive canceled/background output. Keep QQ's context classification in sync.
-      if(['runtime-context','skill-catalog','time-context','agent-instructions'].includes(incoming.source?.kind))return;
+      if(HOST_CONTEXT_SOURCES.includes(incoming.source?.kind))return;
       // A Worker started from an admitted reply continues that reply when it
       // settles, however long it ran. Unknown children stay background.
       const child=this.settledChild(incoming),key=incoming?.id??incoming;
