@@ -14,7 +14,7 @@ const PURPOSE = {'memory-extraction': '记忆整理', 'memory-consolidation': '�
 const LAYERS = [['l1', 'L1 经历'], ['l2', 'L2 长期'], ['l3', 'L3 核心']];
 const CATEGORY = {basic: '基本情况', preference: '长期偏好', work: '工作资料'};
 const MEMORY_WORDS = {interaction: '互动经历', task_result: '任务结果', semantic: '语义事实', episodic: '经历记忆', procedural: '操作方法', active: '有效', confirmed: '已确认', supported: '有证据支持', uncertain: '待确认',
-  retired: '已失效', invalidated: '证据已失效', forgotten: '已遗忘', superseded: '已修订', expired: '已过期', merged: '已合并', character: '角色模式', assistant: '助手模式', off: '通用模式'};
+  retired: '已失效', invalidated: '证据已失效', forgotten: '已遗忘', superseded: '已被取代', expired: '已过期', merged: '已合并', character: '角色模式', assistant: '助手模式', off: '通用模式'};
 const word = (words, value) => (Object.hasOwn(words, value) ? words[value] : String(value ?? ''));
 const time = value => (value ? new Date(value).toLocaleString('zh-CN') : '');
 const number = value => value.toLocaleString('en-US');
@@ -155,7 +155,7 @@ export function start({document, fetch, setInterval, clearInterval}) {
     });
     const isShared = shared.some(fact => fact.sourceMemoryId === item.id), box = el('div', {});
     const canShare = share && !isShared && memory.layer === 'l2' && item.valid && ['general', 'user'].includes(item.purpose) && item.statement.length <= 300 && shared.length < 50;
-    return el('article', {class: 'item'}, el('p', {class: 'text'}, text || '正文已隐藏'), el('div', {class: 'row'}, muted(words), isShared && el('span', {class: 'tag'}, '已共享'), memory.layer !== 'l1' && button('查看来源', sources),
+    return el('article', {class: 'item'}, el('p', {class: 'text'}, text || '正文已隐藏'), el('div', {class: 'row'}, muted(words), isShared && el('span', {class: 'tag'}, '已共享'), item.conflict_with && el('span', {class: 'tag'}, '说法不一'), memory.layer !== 'l1' && button('查看来源', sources),
       canShare && button('共享给所有角色', () => askThen(box, '让所有角色都知道这一条？选择类别：', Object.entries(CATEGORY).map(([category, label]) => [label, 'share', {id: item.id, revision: item.revision, category}])))), box, more);
   }
 

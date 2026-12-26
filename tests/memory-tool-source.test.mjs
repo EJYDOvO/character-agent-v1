@@ -88,6 +88,15 @@ test('legacy unlinked forgotten inference holds old evidence across restart/mode
  }}finally{f.store.close();}
 });
 
+test('the settle tool keeps the Owner\'s answer as the evidence of the memory that stays',async()=>{
+ const f=fixture();try{
+  const say=(n,text)=>f.store.noteInput(f.handle,{...f.input,messageId:'m'+n,eventSeq:n,text}),save=statement=>f.call('remember',{kind:'semantic',statement,claimKey:'居住城市'});
+  say(1,'我住在上海');await save('用户住在上海。');say(2,'我搬到杭州了');const next=await save('用户住在杭州。');say(3,'以杭州为准');
+  const kept=await f.call('settle',{id:next.id,revision:next.revision,others:'replaced'});assert.equal(kept.conflict_with,null);
+  assert.deepEqual(f.store.trace(f.handle,next.id).evidence.map(e=>e.body).sort(),['以杭州为准','我搬到杭州了']);
+ }finally{f.store.close();}
+});
+
 test('the share tool needs the Owner\'s words about this very memory; without a shared file it does not exist',async t=>{
  const plain=fixture();assert(!plain.names.includes('memory_share')&&!plain.names.includes('memory_unshare'));plain.store.close();
  const dir=fs.mkdtempSync(join(tmpdir(),'tool-share-'));let current;t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));

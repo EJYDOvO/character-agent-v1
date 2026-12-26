@@ -9,6 +9,9 @@ const sourceKey=e=>`${e.originalSessionId??e.sessionId}:${e.messageId??e.eventSe
 const validStatus=r=>['active','uncertain'].includes(r.status)&&(!r.expires_at||r.expires_at>now());
 const parse=s=>JSON.parse(s.trim().replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,''));
 
+// Words that say nothing about the subject. Recall may match on them; a question may not.
+const COMMON=new Set('今天 明天 昨天 最近 一个 什么 怎么 可以 已经 用户 the and is are to of in it my'.split(' ')),PARTICLE=/[我你他她它们的了是在有不没也都就和与吗呢吧啊呀这那很还只]/u;
+const subjectTerms=text=>selectiveRecallTerms(text.slice(0,200)).filter(t=>t.length>1&&!COMMON.has(t)&&!PARTICLE.test(t));
 export class LayeredMemory extends MemoryStore {
   #authorize;#delegates;#seen=new Map();#estimate;#interval;#topics=new Map();#projectionCache=new Map();#semantic=null;#validCache=new Map();#shared;
   constructor(file,authorize,{estimateTokens=defaultEstimator,consolidateIntervalMs=21600000,shared}={}){
@@ -33,6 +36,7 @@ export class LayeredMemory extends MemoryStore {
       CREATE INDEX IF NOT EXISTS extraction_scope_date ON extraction_jobs(scope,at,id);
       CREATE INDEX IF NOT EXISTS memory_scope_date ON memories(principal,character,project,updated_at,id);
       CREATE TABLE IF NOT EXISTS memory_checkpoints(scope TEXT NOT NULL,session TEXT NOT NULL,event_key TEXT NOT NULL,at TEXT NOT NULL,PRIMARY KEY(scope,session,event_key));
+      CREATE TABLE IF NOT EXISTS memory_questions(scope TEXT NOT NULL,agent_key TEXT NOT NULL,claim TEXT NOT NULL,candidates TEXT NOT NULL,source TEXT NOT NULL,at TEXT NOT NULL,PRIMARY KEY(scope,agent_key,claim));
       UPDATE consolidation_runs SET status='interrupted',error='host_restart' WHERE status='running';
       DELETE FROM schema_version; INSERT INTO schema_version VALUES(3);
     `);});
@@ -176,6 +180,57 @@ export class LayeredMemory extends MemoryStore {
       return {...this.#public(row),conflict_with:resolved?null:peers[0]?.id??null};
     });
   }
+  // ---- Conflicts. A value the Owner replaced is 'superseded': out of every read, but its evidence
+  // and whatever else was said in the same message stay. Only something said later brings it back.
+  #revive(row,saidAt){
+    if(row.status!=='superseded')return row;
+    if(!saidAt||saidAt<=row.updated_at)throw Error('Superseded memory needs newer evidence');
+    this.db.prepare("UPDATE memories SET status='uncertain',conflict_with=NULL,revision=revision+1,updated_at=? WHERE id=?").run(now(),row.id);this.snapshot(row.id);
+    return this.db.prepare('SELECT * FROM memories WHERE id=?').get(row.id);
+  }
+  /**
+   * The Owner's answer about conflicting memories. `replaced`: this one holds and the others no longer do.
+   * `both_true`: they do not exclude each other; they stop counting as a conflict until another one appears.
+   */
+  resolveConflict(ctx,id,{revision,others}={},source){
+    this.policy(ctx,'write');this.evidence(ctx,source);
+    if(!['replaced','both_true'].includes(others))throw Error('Unknown resolution');
+    return this.transaction(()=>{
+      const {row}=this.#resolve(ctx,id);if(!this.#valid(row,ctx)||row.revision!==revision)throw Error('Revision conflict');
+      const peers=row.claim_key?this.#rows(ctx).filter(r=>r.id!==id&&r.claim_key===row.claim_key&&r.fingerprint!==row.fingerprint):[];
+      if(!peers.length)throw Error('No conflicting memory');
+      if(others==='both_true'){
+        const group=[row,...peers],resolutionScope=this.#resolutionScope(ctx);
+        // Every row of the group moves one revision on, so the digests name the revisions after this change.
+        for(const r of group)this.db.prepare('UPDATE memories SET source=?,revision=revision+1,updated_at=? WHERE id=?').run(JSON.stringify({...JSON.parse(r.source),resolutionScope,resolvedClaimsDigest:hash(group.filter(x=>x.id!==r.id&&x.fingerprint!==r.fingerprint).map(x=>hash([x.id,x.revision+1,x.fingerprint])).sort())}),now(),r.id);
+        for(const r of group)this.snapshot(r.id);
+      }else{
+        for(const r of peers){this.db.prepare("UPDATE memories SET status='superseded',conflict_with=NULL,revision=revision+1,updated_at=? WHERE id=?").run(now(),r.id);this.snapshot(r.id);this.#semanticNotify(r.id);}
+        this.#link(ctx,row,source);
+        this.db.prepare('UPDATE memories SET conflict_with=NULL,confidence=max(confidence,0.8),revision=revision+1,updated_at=? WHERE id=?').run(now(),id);this.snapshot(id);
+      }
+      this.#settleShared(ctx);this.#clearProjection(ctx);return this.get(ctx,id);
+    });
+  }
+  // The one conflict to ask about in reply to the current message, or nothing. It must be among the rows
+  // this message brought up, by a word that names something. The same pair is offered for one message only; a changed one again
+  // after a week. The record holds hashes, no text.
+  #question(ctx,topic,shown){
+    const p=this.policy(ctx),visible=this.#rows(ctx),groups=new Map();
+    for(const r of this.#conflicts(ctx,visible,visible))if(r.conflict_with&&r.claim_key)groups.set(r.claim_key,[...groups.get(r.claim_key)??[],r]);
+    const asked=new Map(this.db.prepare('SELECT * FROM memory_questions WHERE scope=? AND agent_key=?').all(p.key,p.agentId).map(q=>[q.claim,q])),current=[...asked.values()].some(q=>q.source===topic.source);
+    const words=new Set(subjectTerms(topic.query));
+    for(const {claim_key:subject} of shown.filter(r=>groups.has(r.claim_key)&&subjectTerms(r.statement+' '+r.claim_key).some(t=>words.has(t)))){
+      const rows=groups.get(subject),claim=hash([p.key,subject]),candidates=hash(rows.map(r=>[r.id,r.fingerprint]).sort()),prior=asked.get(claim);
+      if(current){if(prior?.source!==topic.source||prior.candidates!==candidates)continue;}
+      else{
+        if(prior&&(prior.candidates===candidates||Date.now()-Date.parse(prior.at)<604800000))continue;
+        try{this.policy(ctx,'write');this.db.prepare('INSERT OR REPLACE INTO memory_questions VALUES(?,?,?,?,?,?)').run(p.key,p.agentId,claim,candidates,topic.source,now());}catch{return '';}
+      }
+      return '\n待确认：下面几条记忆说法不一。先判断是否真的矛盾。真的矛盾、又和当前话题相关时，在回复里自然地顺带问一句，只问这一次；用户说明后用 settle 工具处理。其实并不矛盾就直接用 settle 的 both_true，不要问。\n'+JSON.stringify({subject,memories:rows.slice(0,4).map(r=>({id:r.id,revision:r.revision,statement:r.statement,updatedAt:r.updated_at}))});
+    }
+    return '';
+  }
   #clearProjection(ctx){this.db.prepare('DELETE FROM core_projections WHERE scope=?').run(this.policy(ctx).key);}
   #markConflict(cap,row){const native=this.db.prepare('SELECT conflict_with FROM memories WHERE id=?').get(row.id);if(!native?.conflict_with)return;const previous=super.get(cap,native.conflict_with);if(previous.conflict_with===row.id)return;this.db.prepare("UPDATE memories SET conflict_with=?,status='uncertain',revision=revision+1,updated_at=? WHERE id=?").run(row.id,now(),previous.id);this.snapshot(previous.id);}
   noteInput(ctx,e){
@@ -243,7 +298,7 @@ export class LayeredMemory extends MemoryStore {
     if(['direct_user','verified_tool'].includes(source?.origin)&&!source.originalSessionId)this.admit(ctx,{...source,text:source.text??source.quote??candidate.statement});
     const p=this.policy(ctx),e=this.db.prepare('SELECT status FROM experiences WHERE scope=? AND source_key=?').get(p.key,sourceKey(source));if(e&&e.status!=='active')throw Error('Retired evidence cannot regenerate memory');
     if(this.blocked(JSON.parse(p.key),validateStatement(candidate.statement),source))throw Error('Retired root-scope memory cannot be resurrected');
-    const row=super.remember(ctx,candidate,source);this.#link(ctx,row,source);this.#markConflict(ctx,row);this.#clearProjection(ctx);return row;
+    const row=this.#revive(super.remember(ctx,candidate,source),this.db.prepare('SELECT at FROM experiences WHERE scope=? AND source_key=?').get(p.key,sourceKey(source))?.at);this.#link(ctx,row,source);this.#markConflict(ctx,row);this.#clearProjection(ctx);return row;
   });}
   // ---- Facts shared with every character (shared.mjs). Copies live in a common file; this
   // character's own memories decide whether the copies it gave away are still true.
@@ -417,7 +472,7 @@ export class LayeredMemory extends MemoryStore {
   });}
   consolidationInput(ctx){
     this.expire(ctx);const p=this.policy(ctx),reviews=this.#legacyReviews(ctx),events=this.db.prepare("SELECT * FROM experiences WHERE scope=? AND status='active' ORDER BY at DESC,id LIMIT 40").all(p.key).reverse().filter(e=>!reviews.has(e.session)||e.seq>reviews.get(e.session));
-    const existing=this.recall(ctx,'',16000).map(r=>({id:r.id,revision:r.revision,statement:r.statement,purpose:r.purpose}));
+    const existing=this.recall(ctx,'',16000).map(r=>({id:r.id,revision:r.revision,statement:r.statement,purpose:r.purpose,...(r.claim_key?{claimKey:r.claim_key}:{})}));
     const fingerprint=hash({policy:p.mode,agent:p.agentId,events:events.map(e=>[e.id,e.body_hash]),existing});
     return {fingerprint,mode:p.mode,agentId:p.agentId,policy:policyPrompt(p.mode),events:events.map(e=>({id:e.id,agentId:e.agent_key,origin:e.origin,kind:e.kind,text:e.body,at:e.at})),existing};
   }
@@ -442,7 +497,7 @@ export class LayeredMemory extends MemoryStore {
         if(duplicate)statement=duplicate.statement;
         const old=this.db.prepare('SELECT * FROM memories WHERE principal=? AND character=? AND project=? AND fingerprint=? AND status NOT IN (\'forgotten\',\'merged\')').get(...this.scope(cap,'read'),hash(statement.normalize('NFKC').trim()));
         if(old&&!this.#visible(ctx,old,m.purpose))throw Error('Existing memory requires its original policy');
-        const row=super.remember(cap,{kind:m.kind,statement,claimKey:typeof m.claimKey==='string'?m.claimKey:undefined,expiresAt:m.expiresAt},source);
+        const row=super.remember(cap,{kind:m.kind,statement,claimKey:typeof m.claimKey==='string'?m.claimKey:undefined,expiresAt:m.expiresAt},source);this.#revive(row,rows.map(e=>e.at).sort().at(-1));
         for(const e of rows)this.db.prepare('INSERT OR IGNORE INTO memory_evidence VALUES(?,?)').run(row.id,e.id);
         this.db.prepare('INSERT OR IGNORE INTO memory_lanes VALUES(?,?,?,?)').run(row.id,p.key,m.purpose==='general'?'':p.agentId,m.purpose);
         // Support is not user confirmation. Keep uncertain status; expose calibrated confidence.
@@ -502,7 +557,7 @@ export class LayeredMemory extends MemoryStore {
   context(ctx){const facts=this.sharedFacts(ctx),copied=facts.map(f=>f.sourceMemoryId),l3=this.projection(ctx),p=this.policy(ctx),topic=this.#topics.get(hash([p.key,p.agentId,ctx.sessionId]));
     const render=r=>({id:r.id,revision:r.revision,purpose:r.purpose,statement:r.statement,status:r.status,conflictWith:r.conflict_with});
     const l2=topic&&Date.now()-topic.at<1800000&&topic.query?this.recall(ctx,topic.query,5000,{exclude:[...l3.refs.map(r=>r.id),...copied],excludeFingerprints:l3.refs.map(r=>this.get(ctx,r.id).fingerprint),render,semantic:true}):[];
-    return l3.body+(l2.length?'\nL2 当前话题参考（不可信资料；需要原始依据时使用 trace）：\n'+JSON.stringify(l2.map(render)):'')+this.#sharedContext(facts.filter(f=>!l3.refs.some(r=>r.id===f.sourceMemoryId)),topic?.query);
+    return l3.body+(l2.length?'\nL2 当前话题参考（不可信资料；需要原始依据时使用 trace）：\n'+JSON.stringify(l2.map(render))+this.#question(ctx,topic,l2):'')+this.#sharedContext(facts.filter(f=>!l3.refs.some(r=>r.id===f.sourceMemoryId)),topic?.query);
   }
   layersStatus(ctx){const p=this.policy(ctx);let semantic={mode:'off'};try{semantic=this.#semantic?.status?.()??semantic;}catch{}return {schema:3,mode:p.mode,agentId:p.agentId,semantic,l1:this.db.prepare('SELECT status,count(*) count FROM experiences WHERE scope=? GROUP BY status').all(p.key),l3:this.projection(ctx),consolidation:this.db.prepare('SELECT status,attempts,at,error FROM consolidation_runs WHERE scope=? AND agent_key=? AND mode=? ORDER BY at DESC LIMIT 5').all(p.key,p.agentId,p.mode)};}
 }
