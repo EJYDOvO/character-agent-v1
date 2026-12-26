@@ -44,11 +44,14 @@ data/characters/.archive/<id>-<时间>/ 归档的角色（可手动移回）
 data/character-<id>/                 旧位置，接入后原地使用，不搬动
 data/character-current               目录联接 → 当前角色目录（以联接实际指向为准，不另存当前角色）
 data/account/                        角色模式的 identity-access.json、identity-owner.json，以及共享资料 shared-memory.sqlite（与角色无关，不经联接）
-data/maintenance/character-switch*.json   切换请求、进行中快照、结果与历史
+data/maintenance/character-switch*.json   切换请求、等待中的切换、进行中快照、结果与历史
 ```
 
 - **切换前提：watchdog 在运行。** 只有 watchdog 能停 Host、改联接、再拉起 Host。`maintenance/features.json` 的 `watchdog.enabled` 为真，且 `data/maintenance/watchdog-state.json` 两分钟内有更新，管理页才写切换请求；否则拒绝并提示先启用 watchdog。每小时最多 4 次切换请求；切换引起的启动不计入 `watchdog.maxStartsPerHour`。`character-switch.json` 或 `character-switch.inprogress.json` 任一存在都表示有未完成的切换，期间不接受新请求。
-- **切换会做什么。** 目标的 `compiled.json` 必须有效。第一次切到新角色时会为其初始化会话命名空间，并为 Owner 私聊和各登记角色已经记录的会话键预置独立 Session。再次切入同一角色时保留已有的显式和派生路由。任一已有的 `conversations.json` 读不出来时拒绝切换。watchdog 等待空闲后停 Host、改联接、启动 Host，等到 QQ 就绪并确认 `runtime-health.json` 来自新进程、角色 ID 正确且人设来自编译文件，才确认成功。失败或中断后，通过进行中记录恢复原角色。旧角色的提醒和长期任务在其他角色下不执行，切回后恢复。
+- **切换会做什么。** 目标的 `compiled.json` 必须有效。第一次切到新角色时会为其初始化会话命名空间，并为 Owner 私聊和各登记角色已经记录的会话键预置独立 Session。再次切入同一角色时保留已有的显式和派生路由。任一已有的 `conversations.json` 读不出来时拒绝切换。watchdog 等待空闲后停 Host、改联接、启动 Host，等到 QQ 就绪并确认 `runtime-health.json` 来自新进程、角色 ID 正确且人设来自编译文件，才确认成功。失败或中断后，通过进行中记录恢复原角色。
+- **有任务在运行时。** 切换前先列出正在运行的后台任务和执行者任务，由你选“等它们完成再切换”或“停止它们并切换”。停止只停当前这一轮，后台任务和它的定时都保留；确认真正停下后才写切换请求，停不下来就不切换。看过列表之后任务又有变化，会要求重新选择。等待记在 `character-switch-wait.json`，重启后继续；任务结束后最多再等 2 分钟让结果发到 QQ，24 小时后自动取消，也可以随时改为停止或不切换。
+- **错过的提醒。** 旧角色的提醒和后台任务在其他角色下不执行。切回后，每条错过的提醒只补发一次；重复提醒错过多次时只补最近一次。晚到 2 分钟以上的标明“已错过”和原定时间，并列在 `/character/` 概览里。没有发出的消息留在旧角色，切回后继续发。
+- **在 QQ 里切换。** 只有 Owner 私聊能用：`/switch` 看可选角色，`/switch <id>` 切换；有任务时按提示回复 `/switch <id> wait` 或 `/switch <id> cancel`，`/switch off` 放弃等待。
 - **会话命名空间。** 首次接入时，`adopt-character.cjs --link` 在注册表记录唯一的旧会话归属角色。该角色继续按原公式推导未登记的 Session ID，新角色用自己的 `sessionNamespace` 推导。切回时原路由保持不变，其他角色后来记录过相同会话键也不影响续接。目标带有其他角色的命名空间时拒绝切换。旧版 Conversation Manager 会丢弃命名空间字段，因此角色管理须配套 QQTK `dsh-conversation-manager` 0.1.0-test.6 或更高。
 - **角色目录被删除或移走。** 联接指向不存在的目录时，Host 无法在该目录写 `runtime-health.json`：切换校验得到「no runtime health」，按失败退回原角色。Host 若直接以这种联接启动，人设用中性回退文本，Identity 读不到 `binding.json`，QQ 无法连接；把目录放回原位或把联接改回有效角色后重启。
 - **第一个角色必须接入（adopt）。** 导入新角色时，`binding.json` 的 appId、ownerId、projectId 取自当前角色。还没有当前角色时导入的角色只有 `characterId`，不能被切换到，直到用 `adopt-character.cjs` 接入当前角色后重新导入。因此生产先接入现有角色（`--link`），再导入其他角色。

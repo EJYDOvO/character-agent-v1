@@ -75,6 +75,10 @@ export class WorkService {
       ...(memory ? {memory: {reviewed: run => memory.reviewed(owner, run), learn: lesson => memory.learn(owner, lesson, agent.session.seq)}} : {})}, args);
   }
 
+  /** Host only, for a character switch: what the Executor does now, and stopping all of it. */
+  running() { return this.tasks.list().filter(t => t.status === 'running').map(t => ({id: t.id, title: t.title, startedAt: t.startedAt})); }
+  async stopAll() { await Promise.all(this.running().map(t => this.tasks.cancel(t.id))); }
+
   /** What the calling Session may read and write as an Executor; asked before every file operation. */
   rootsOf(sessionId) { return typeof sessionId === 'string' ? this.tasks.roots(sessionId) : undefined; }
 

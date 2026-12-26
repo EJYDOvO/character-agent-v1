@@ -46,16 +46,17 @@ test('the page API only reads status and usage, and hides internal errors', asyn
 
 const STATUS = {observedAt: '2026-12-26T04:00:00Z', host: {state: 'ok', pid: 7, startedAt: '2026-12-26T01:00:00Z'}, qq: {state: 'ok', attached: true, connection: 'ready', changedAt: null}, character: {state: 'ok', id: 'ayla'},
   tasks: {state: 'ok', total: 1, running: 1, items: [{id: 't1', title: EVIL, revision: 1, state: 'running', schedule: 'active', nextAt: '2026-12-27T00:00:00Z', lastRun: {id: 'r', status: 'completed', occurrenceAt: '2026-12-26T00:00:00Z', startedAt: null, endedAt: null}, attention: 1}]},
-  deliveries: {state: 'ok', items: [{id: 'e', kind: 'task_activity', status: 'unknown', at: '2026-12-26T00:00:00Z'}]},
+  deliveries: {state: 'ok', items: [{id: 'e', kind: 'task_activity', status: 'unknown', at: '2026-12-26T00:00:00Z'}], missed: []},
   usage: {state: 'ok', date: '2026-12-26', today: {calls: 3, unreported: 1, input: 1200, output: 30, cacheRead: 5, cacheWrite: 0}, sessions: 4, pending: 0, unreadable: 0}};
 const row = (over = {}) => ({date: '2026-12-26', characterId: 'ayla', sessionId: 's', taskId: null, kind: 'chat', background: false, delegated: false, provider: 'p', model: 'm', calls: 3, unreported: 1, input: 1200, output: 30, cacheRead: 5, cacheWrite: 0, ...over});
+const IDLE = {tasks: [], reminders: [], pendingOutbox: 0, revision: 'r0', waiting: null};
 const APIS = {
   '/character/api': {status: () => STATUS, usage: () => ({timeZone: 'UTC', totals: STATUS.usage.today, rows: [row(), row({characterId: null, kind: 'other', input: 7}), row({kind: 'background', purpose: 'memory-extraction', input: 41}), row({kind: 'background', purpose: 'memory-consolidation', input: 2}), row({kind: 'background', purpose: 'constructor', input: 9})]})},
   '/memory-inspector/api': {contexts: () => ({writable: false, state: 'ready', contexts: [{id: 'c1', agent: 'character', mode: 'character', scope: ['a', 'b', 'c']}]}),
     browse: ({filter}) => ({items: [{id: 'm1', kind: 'semantic', status: 'active', statement: EVIL + filter.layer, updated_at: '2026-12-26T00:00:00Z'}], total: 45, offset: filter.offset}),
     detail: () => ({valid: true, memory: {id: 'm1', kind: 'semantic', status: 'active', statement: EVIL, confidence: 0.9, updated_at: '2026-12-26T00:00:00Z'}, evidence: [{id: 'x', body: EVIL, at: '2026-12-26T00:00:00Z', status: 'active'}], revisions: []})},
   '/character-manager/api': {list: () => ({characters: [{id: 'ayla', name: EVIL, current: true, archived: false, warningCount: 0, publicPending: true, publicApproved: false}, {id: 'bryn', name: 'Bryn', current: false, archived: false, warningCount: 0}, {id: 'old', name: 'old', archived: true}],
-    switch: {pending: null, inProgress: false, result: null}, profileWarnings: []}), switch: () => ({ok: true})},
+    switch: {pending: null, inProgress: false, result: null}, profileWarnings: []}), switch: () => ({status: 'requested'}), switchPreflight: () => IDLE, switchCancel: () => ({ok: true})},
 };
 async function page(over = {}) {
   const document = fakeDocument(['nav', 'main', 'notice', 'updated', 'refresh']), calls = [], timers = [];
@@ -113,10 +114,29 @@ test('shared facts: listed for everyone, changed only where the memory page may 
 test('switching needs a confirmation that names the character, and is sent once', async () => {
   const p = await page(); await p.nav('角色');
   await p.click('切换到 Bryn'); assert(!p.calls.some(c => c.operation === 'switch'));
-  assert(p.text().includes('提醒和长期任务')); await p.click('取消'); assert(!p.document.button('确定切换'));
+  assert(p.text().includes('提醒和后台任务')); await p.click('取消'); assert(!p.document.button('确定切换'));
   await p.click('切换到 Bryn'); const confirm = p.document.button('确定切换'); await Promise.all([confirm.fire('click'), confirm.fire('click')]); await p.app.idle();
-  assert.deepEqual(p.calls.filter(c => c.operation === 'switch'), [{path: '/character-manager/api', operation: 'switch', id: 'bryn'}]);
+  assert.deepEqual(p.calls.filter(c => c.operation === 'switch'), [{path: '/character-manager/api', operation: 'switch', id: 'bryn', revision: 'r0'}]);
   assert.match(p.text(), /正在切换/); assert.equal(p.timers.length, 0, 'the page stops asking a Host that restarts');
+});
+
+test('running work is shown before a switch: wait for it or stop it; a waiting switch can be given up', async () => {
+  const manager = (over, list = {}) => ({'/character-manager/api': {...APIS['/character-manager/api'], ...over, list: () => { const value = APIS['/character-manager/api'].list(); return {...value, switch: {...value.switch, ...list}}; }}});
+  const seen = {tasks: [{kind: 'background', id: 'r', title: EVIL, startedAt: null}, {kind: 'executor', id: 't', title: '整理', startedAt: null}], reminders: [{id: 'a', title: null, nextAt: '2026-12-29T00:00:00Z'}, {id: 'b', title: null, nextAt: '2026-12-28T00:00:00Z'}], pendingOutbox: 2, revision: 'r7', waiting: null};
+  for (const [label, policy] of [['等它们完成再切换', 'wait'], ['停止它们并切换', 'cancel']]) {
+    const p = await page(manager({switchPreflight: () => seen, switch: () => ({status: policy === 'wait' ? 'waiting' : 'requested'})})); await p.nav('角色'); await p.click('切换到 Bryn');
+    for (const text of ['还有 2 项任务在运行', EVIL + '（后台任务）', '整理（执行者）', '2 条提醒', '还有 2 条消息没有发出']) assert(p.text().includes(text), text);
+    assert(!p.document.button('确定切换'), 'no way around the choice'); await p.click(label);
+    assert.deepEqual(p.calls.filter(c => c.operation === 'switch').map(c => [c.revision, c.policy]), [['r7', policy]]); assert.equal(p.text().includes('正在切换到'), policy === 'cancel');
+  }
+  const p = await page(manager({}, {waiting: {target: 'bryn', requestedAt: 0, expiresAt: Date.parse('2026-12-28T00:00:00Z'), problem: 'watchdog 没有在运行'}})); await p.nav('角色');
+  assert(p.text().includes('任务完成后会切换到「bryn」') && p.text().includes('watchdog 没有在运行')); await p.click('不切换了'); assert.equal(p.calls.filter(c => c.operation === 'switchCancel').length, 1);
+});
+
+test('reminders that came up late are listed with their time and what became of them', async () => {
+  const late = [['sent', '已补发'], ['pending', '等待补发'], ['unknown', '结果未知']], p = await page({'/character/api': {...APIS['/character/api'], status: () => ({...STATUS, deliveries: {state: 'ok', items: [], missed: late.map(([status], i) => ({id: 'm' + i, status, at: 'x', dueAt: '2026-12-25T00:00:00Z'}))}})}});
+  assert(p.text().includes('错过的提醒')); for (const [, text] of late) assert(p.text().includes(text), text);
+  assert(!(await page()).text().includes('错过的提醒'));
 });
 
 test('missing plugins, a lost login and a stopped Host are explained', async () => {

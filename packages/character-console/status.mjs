@@ -14,7 +14,7 @@ export function statusReader({now = Date.now, startedAt, timeZone, identity, lon
       const items = (await (longTasks() ?? missing()).overview()).map(brief);
       return {total: items.length, running: items.filter(task => task.state === 'running').length, items};
     },
-    deliveries: () => ({items: (identity() ?? missing()).deliveryAttention()}),
+    deliveries: () => ({items: (identity() ?? missing()).deliveryAttention(), missed: identity().missedReminders()}),
     async usage() {
       const {rows, ...coverage} = await usage(), date = dayOf(timeZone)(now() / 3600000);
       return {date, today: summarize(rows, {timeZone, from: date, to: date}).totals, ...coverage};

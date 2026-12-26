@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import yaml from 'js-yaml';
 import {controller} from '../packages/character-manager/controller.mjs';
+import {Switcher} from '../packages/character-manager/switcher.mjs';
 import {ownerHttp} from '../packages/character-identity/owner-http.mjs';
 import * as plugin from '../packages/character-manager/index.mjs';
 import {characterDir} from '../packages/character-manager/registry.mjs';
@@ -25,7 +26,8 @@ function fixture() {
   const featuresFile = join(base, 'features.json');
   writeFileSync(featuresFile, JSON.stringify({watchdog: {enabled: true}}));
   const profileFile = join(base, 'cordis.patch.yml');
-  const api = controller({root, maintenanceDirectory, featuresFile, profileFile, parseYaml: text => yaml.load(text)});
+  const switcher = new Switcher({root, maintenanceDirectory, featuresFile, work: {tasks: async () => [], stop: async () => {}, reminders: async () => [], pendingOutbox: () => 0}});
+  const api = controller({root, maintenanceDirectory, switcher, profileFile, parseYaml: text => yaml.load(text)});
   const importCard = (id, card = CARD) => {
     const {uploadId} = api({operation: 'uploadBegin'});
     const bytes = Buffer.from(JSON.stringify(card));
@@ -34,7 +36,7 @@ function fixture() {
     assert.equal(api({operation: 'uploadChunk', uploadId, index: 1, data: bytes.subarray(half).toString('base64')}).bytes, bytes.length);
     return api({operation: 'import', uploadId, id});
   };
-  return {base, root, maintenanceDirectory, featuresFile, profileFile, api, importCard};
+  return {base, root, maintenanceDirectory, featuresFile, profileFile, api, importCard, switcher};
 }
 
 function tree(dir) {
@@ -52,7 +54,7 @@ test('import, list, approve', () => {
   assert.deepEqual(listed.characters.map(c => [c.id, c.name, c.current, c.archived, c.publicPending, c.publicApproved]), [['yuha', '小夜', false, false, true, false]]);
   assert.equal(typeof listed.characters[0].tokens, 'number');
   assert.equal(listed.characters[0].warningCount, 0);
-  assert.deepEqual(listed.switch, {pending: null, inProgress: false, result: null});
+  assert.deepEqual(listed.switch, {pending: null, inProgress: false, result: null, waiting: null});
   assert.deepEqual(listed.profileWarnings, []);
 
   const {pendingPublic} = f.api({operation: 'get', id: 'yuha'}).compiled;
@@ -133,7 +135,7 @@ test('errors do not leak the data directory', () => {
   assert(!message.includes(f.root) && !message.includes(f.root.replace(/\\/g, '/')), message);
 });
 
-test('export, archive and switch', () => {
+test('export, archive and switch', async () => {
   const f = fixture();
   f.importCard('yuha');
   f.importCard('tasha');
@@ -141,11 +143,15 @@ test('export, archive and switch', () => {
   symlinkSync(characterDir(f.root, 'yuha'), join(f.root, 'character-current'), 'junction');
   assert.equal(f.api({operation: 'list'}).characters.find(c => c.id === 'yuha').current, true);
   assert.throws(() => f.api({operation: 'archive', id: 'yuha'}), /当前/);
-  assert.throws(() => f.api({operation: 'switch', id: 'tasha'}), /watchdog/);
+  const {revision} = await f.api({operation: 'switchPreflight'});
+  await assert.rejects(f.api({operation: 'switch', id: 'tasha', revision}), /watchdog/);
+  assert.deepEqual(await f.api({operation: 'switchCancel'}), {ok: false});
+  f.switcher.work.tasks = async () => { throw new Error('cannot read ' + f.root + '/x'); };
+  await assert.rejects(f.api({operation: 'switchPreflight'}), error => !error.message.includes(f.root) && error.message.includes('…'));
   assert.deepEqual(f.api({operation: 'archive', id: 'tasha'}), {ok: true});
   const archived = f.api({operation: 'list'}).characters.find(c => c.id === 'tasha');
   assert.equal(archived.archived, true);
-  assert.deepEqual(f.api({operation: 'switchStatus'}), {pending: null, inProgress: false, result: null});
+  assert.deepEqual(f.api({operation: 'switchStatus'}), {pending: null, inProgress: false, result: null, waiting: null});
 });
 
 test('one broken character does not fail the list', () => {
@@ -196,19 +202,22 @@ test('unknown operations and path-like parameters are refused', () => {
   assert(!existsSync(join(f.base, 'x')));
 });
 
-function applyPlugin(root, {characterId = 'yuha', host = '127.0.0.1'} = {}) {
+function applyPlugin(root, {characterId = 'yuha', host = '127.0.0.1', services = {}} = {}) {
+  const provided = {};
   const routes = [];
   const cleanups = [];
   const ctx = {
     webServer: {host, getOrigin: () => `http://${host}:1`, register: route => { routes.push(route); return () => routes.splice(routes.indexOf(route), 1); }},
     connection: {admit: () => ({rejection: 401})},
-    characterIdentity: {conversationScope: () => ({characterId})},
+    characterIdentity: {conversationScope: () => ({characterId}), reminders: async () => [], pendingDeliveries: () => 0},
+    get: name => services[name],
+    provide: (name, value) => { provided[name] = value; },
     ownerHttp: {handler: ownerHttp},
     effect: fn => cleanups.push(fn()),
   };
   const dirs = {root, maintenanceDirectory: join(root, 'maintenance'), featuresFile: join(root, 'features.json')};
   plugin.apply(ctx, dirs);
-  return {routes, cleanups, ctx, dirs};
+  return {routes, cleanups, ctx, dirs, provided};
 }
 
 test('runtime health', () => {
@@ -240,6 +249,18 @@ test('runtime health', () => {
   assert.equal(neutral.compiledRevision, null);
   assert.equal(neutral.characterId, 'yuha');
   assert.deepEqual(readdirSync(current).filter(name => name.endsWith('.tmp')), []);
+});
+
+test('running work comes from the background tasks and the Executor, whichever is loaded', async () => {
+  const f = fixture(); f.importCard('yuha'); f.importCard('tasha'); const link = join(f.root, 'character-current'); symlinkSync(characterDir(f.root, 'yuha'), link, 'junction');
+  const none = applyPlugin(f.root); assert.match(await none.provided.characterManager.command({args: ['tasha']}), /没有切换.*watchdog/); none.cleanups.forEach(fn => fn());
+  const services = {longTasks: {running: async () => [{id: 'r', title: '周报', startedAt: null}]}, characterWork: {running: () => [{id: 't', title: '整理', startedAt: null}]}};
+  const both = applyPlugin(f.root, {services}); assert.match(await both.provided.characterManager.command({args: ['tasha']}), /周报（后台任务）[\s\S]*整理（执行者）/); both.cleanups.forEach(fn => fn());
+  const stopped = [], end = name => async () => { stopped.push(name); for (const s of Object.values(services)) s.running = async () => []; };
+  services.longTasks.stopRuns = end('background'); services.characterWork.stopAll = end('executor');
+  writeFileSync(join(link, 'binding.json'), JSON.stringify({appId: 'a', ownerId: 'o', projectId: 'p', characterId: 'yuha'})); writeFileSync(join(characterDir(f.root, 'tasha'), 'binding.json'), JSON.stringify({appId: 'a', ownerId: 'o', projectId: 'p', characterId: 'tasha'}));
+  writeFileSync(join(f.root, 'features.json'), JSON.stringify({watchdog: {enabled: true}})); writeFileSync(join(f.maintenanceDirectory, 'watchdog-state.json'), JSON.stringify({checkedAt: new Date().toISOString()}));
+  const run = applyPlugin(f.root, {services}), say = (...args) => run.provided.characterManager.command({args}); await say('tasha'); assert.match(await say('tasha', 'cancel'), /正在切换/); assert.deepEqual(stopped.sort(), ['background', 'executor']); run.cleanups.forEach(fn => fn());
 });
 
 test('a link to a missing directory does not stop the Host', () => {

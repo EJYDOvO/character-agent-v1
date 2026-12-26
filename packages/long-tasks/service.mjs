@@ -184,6 +184,17 @@ export class LongTasks {
   for(const id of sessions){this.disarm(id);this.h.agents.get(id)?.cancel({kind:'user'});}
   const cancelled={...cancelling,state:'cancelled'};await this.h.tasks.put(id,cancelled);return {...cancelled,stopping};
  });}
+ // Host only, for a character switch: what runs now, and stopping just that.
+ // The task and its schedule stay, unlike cancel().
+ async running(){await this.ready;return this.serial(()=>[...this.active.values()].map(run=>({id:run.id,title:run.title??this.h.tasks.get(run.taskId)?.title,startedAt:run.startedAt??null})));}
+ async stopRuns(waitMs=15000){
+  await this.ready;
+  // Not inside the serial chain: the end of each run is recorded through it.
+  const sessions=await this.serial(()=>[...this.active.keys()]);
+  for(const id of sessions){this.disarm(id);this.h.agents.get(id)?.cancel({kind:'user'});}
+  const end=Date.now()+waitMs;
+  while(sessions.some(id=>this.active.has(id))){if(Date.now()>=end)throw Error('A background task has not stopped yet');await new Promise(r=>setTimeout(r,50));}
+ }
  // The task a Session is bound to: the running run's task, a historical task
  // root, or the per-run task whose run (running or settled) owns this Session.
  // Binding is established only by a persisted pre-step decision (admitRun or

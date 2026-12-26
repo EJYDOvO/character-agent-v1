@@ -159,7 +159,7 @@ function identity(directory=mkdtempSync(join(tmpdir(),'notify-service-')),{notif
  const runtime={manager,config:{appId:'app',preset:'qq-character',access:{c2cMode:'allowlist',c2cAllow:['owner'],groupMode:'disabled'}},sender:{sendMarkdown:async()=>{throw Error('no direct Gateway send');}},notifications:n};
  return {directory,stateFile,service,runtime,manager,n,events,makeAgent,host,dispose:()=>dispose()};
 }
-const reminder=(scheduleId,at='2026-11-01T08:00:00.000Z',prompt='喝水')=>({type:'user/message',data:{message:{source:{kind:'schedule'},content:[{type:'text',text:`[SCHEDULE REMINDER]\nschedule_id_json: ${JSON.stringify(scheduleId)}\noccurrence_at: ${at}\nreminder_prompt_json: ${JSON.stringify(prompt)}`}]}}});
+const reminder=(scheduleId,at=new Date().toISOString(),prompt='喝水')=>({type:'user/message',data:{message:{source:{kind:'schedule'},content:[{type:'text',text:`[SCHEDULE REMINDER]\nschedule_id_json: ${JSON.stringify(scheduleId)}\noccurrence_at: ${at}\nreminder_prompt_json: ${JSON.stringify(prompt)}`}]}}});
 async function scheduleOn(f,agent,message){f.events.get('session/event')(agent.session,message);await tick(30);}
 
 test('Gateway reattachment switches pump authority after the old result, without stale holds or duplicate sends',async t=>{
@@ -183,12 +183,36 @@ test('a reminder from a rotated (historical) Session with its persisted binding 
   f.service.attach(f.runtime);await f.manager.getOrCreate('c2c','owner','owner',{scope:'c2c',targetId:'owner'});
   const old=f.host.agents.get('old');f.manager.commit({...f.manager.record,sessionId:'new',agent:f.makeAgent('new')});
   assert.throws(()=>f.service.forSession('old'),/not bound|Historical/,'the old Session has no chat authority any more');
-  await scheduleOn(f,old,reminder('s-1'));
+  const due=reminder('s-1');await scheduleOn(f,old,due);
   assert.deepEqual(f.n.sent,['[提醒到期]\n喝水']);
   const db=new DatabaseSync(f.stateFile);assert.equal(db.prepare("SELECT value FROM identity_state WHERE key LIKE 'outbox-source:%'").get().value,'old');db.close();
-  await scheduleOn(f,old,reminder('s-1'));assert.equal(f.n.sent.length,1,'the same occurrence is one event');
+  await scheduleOn(f,old,due);assert.equal(f.n.sent.length,1,'the same occurrence is one event');
   await scheduleOn(f,old,{type:'user/message',data:{message:{source:{kind:'schedule'},content:[{type:'text',text:'[SCHEDULE REMINDER BATCH]\nreminders_json: '+JSON.stringify([{schedule_id:'s-2',occurrence_at:'2026-11-01T09:00:00.000Z',reminder_prompt:'一'},{schedule_id:'s-3',occurrence_at:'2026-11-01T09:00:00.000Z',reminder_prompt:'二'}])}]}}});
-  assert.deepEqual(f.n.sent.slice(1),['[提醒到期]\n一','[提醒到期]\n二'],'a batch is one event per reminder, in order');
+  assert.deepEqual(f.n.sent.slice(1).map(text=>text.replace(/^\[提醒已错过，原定 .+\]/,'[错过]')),['[错过]\n一','[错过]\n二'],'a batch is one event per reminder, in order');
+ }finally{await f.dispose();}
+});
+test('a reminder that came up late is delivered once, marked, and stays on record; one seen in time keeps its text when it is seen again late',async t=>{
+ const f=identity();try{
+  const detach=f.service.attach(f.runtime);await f.manager.getOrCreate('c2c','owner','owner',{scope:'c2c',targetId:'owner'});detach();
+  const old=f.host.agents.get('old');await scheduleOn(f,old,reminder('late','2026-11-01T08:00:00.000Z'));assert.equal(f.service.pendingDeliveries(),1,'no Gateway yet');assert.equal(f.service.missedReminders()[0].status,'pending');
+  f.service.attach(f.runtime);await f.manager.getOrCreate('c2c','owner','owner',{scope:'c2c',targetId:'owner'});await tick(30);
+  assert.equal(f.n.sent.length,1);assert.match(f.n.sent[0],/^\[提醒已错过，原定 .+\]\n喝水$/);assert.equal(f.service.pendingDeliveries(),0);
+  assert.deepEqual(f.service.missedReminders().map(r=>[r.status,r.dueAt]),[['sent','2026-11-01T08:00:00.000Z']]);await scheduleOn(f,old,reminder('late','2026-11-01T08:00:00.000Z'));assert.equal(f.n.sent.length,1);
+  const now=Date.now(),due=reminder('again',new Date(now).toISOString());await scheduleOn(f,old,due);t.mock.method(Date,'now',()=>now+3600000);await scheduleOn(f,old,due);assert.equal(f.n.sent.length,2);assert.equal(f.service.missedReminders().length,1);
+  const at=new Date(now).toISOString(),batch={type:'user/message',data:{message:{source:{kind:'schedule'},content:[{type:'text',text:'[SCHEDULE REMINDER BATCH]\nreminders_json: '+JSON.stringify([{schedule_id:'again',occurrence_at:at,reminder_prompt:'喝水'},{schedule_id:'other',occurrence_at:at,reminder_prompt:'吃药'}])}]}}};
+  await scheduleOn(f,old,batch);assert.equal(f.n.sent.length,3,'one already seen does not hold back the rest');assert.match(f.n.sent[2],/吃药/);
+ }finally{await f.dispose();}
+});
+test('reminders still to come are those of this character, and /switch belongs to the Owner\'s private chat',async()=>{
+ const f=identity();try{
+  f.service.attach(f.runtime);await f.manager.getOrCreate('c2c','owner','owner',{scope:'c2c',targetId:'owner'});
+  const entry=(id,sessionId,status='active')=>({id,title:id,status,scheduledAt:'2026-12-28T00:00:00Z',target:{kind:'session',sessionId}});
+  assert.deepEqual(await f.service.reminders(),[],'without native Schedule there are none');
+  f.host.schedule={catalog:async()=>[entry('mine','old'),entry('done','old','ended'),entry('other','foreign'),{...entry('task','old'),target:{kind:'new',create:{}}}]};
+  assert.deepEqual(await f.service.reminders(),[{id:'mine',title:'mine',nextAt:'2026-12-28T00:00:00Z'}]);
+  const [spec]=f.service.commands(),call=(sender,conversation=sender)=>({sender:{id:sender},conversation:{type:'direct',id:conversation},args:['b']});assert.deepEqual([spec.name,spec.scopes],['switch',['direct']]);
+  assert.deepEqual([call('owner'),call('friend'),call('owner','friend'),call('friend','owner')].map(spec.authorize),[true,false,false,false]);
+  assert.match(await spec.execute(call('owner')),/没有启用/);f.host.characterManager={command:async c=>'to '+c.args[0]};assert.equal(await spec.execute(call('owner')),'to b','the plugin is found when it is used');
  }finally{await f.dispose();}
 });
 test('an unproven or forged reminder root is refused; a binding revoked before the send and an Owner revoked by policy are refused at send time',async()=>{

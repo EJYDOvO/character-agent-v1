@@ -200,6 +200,9 @@ export function apply(ctx,config){
     assert.deepEqual(['面试','复诊'].map(t=>[intent(t).status,intent(t).attempts]),[['fired',1],['fired',1]]);assert(Date.parse(intent('复诊').checkedAt)>Date.now()-process.uptime()*1000,'looked at only after A came back');
     scenario('attentionReturn','Attention intents of A: nothing happens while B runs, the missed one is looked at once after the return, the earlier one is not repeated');
     assert.equal(health().characterId,'a');
+    // The reminder that fell due under B: native Schedule delivers it again after the return.
+    const late=()=>bot.sent.filter(t=>t.includes(REMINDER_PROMPT));for(let i=0;i<150&&!late().length;i++)await sleep(100);
+    assert.equal(late().length,1,'the missed reminder arrives');assert.match(late()[0],/^\[提醒(到期|已错过，原定 .+)\]\n/); // marked from two minutes on; this Host may be back sooner
     await say('mock-owner','hello again');const facts=(await tool('recall',{query:''})).filter(r=>r.shared).map(r=>r.statement);
     assert.deepEqual(facts,[SHARED],'back at A: what B withdrew stays withdrawn');
     const quietTurn=await say('mock-quiet','QUIET_RETURN_MARK');
@@ -220,8 +223,20 @@ export function apply(ctx,config){
     scenario('workExperience','Work experience: a lesson needs a checked run with evidence from its files, survives restarts, stays with A and goes when the verdict changes');
     await executor.ends(granted,async()=>assert.match(await use('work_release',{}),/released/));
     scenario('executorEnds','Executor: loses its folder the moment the grant is withdrawn, and stops when the character cancels the task');
-assert.equal(await canWrite('released',granted),false,'released at once');
+    assert.equal(await canWrite('released',granted),false,'released at once');
     scenario('grantReturn','Folder grant of A: restored in a new Host process without asking, closed at once by work_release');
+    // Switching with running work, asked for in QQ. A supervised Host would really switch: the macOS switch gate covers that.
+    assert.match((await say('mock-friend','/switch b')).out.join('\n'),/无权限/);assert.match((await say('mock-owner','/switch')).out.join('\n'),/当前角色：Ayla[\s\S]*b（Bryn）/);
+    if(!config.supervised){
+     const maintenance=config.data+'/maintenance',file=name=>maintenance+'/character-switch'+name+'.json',owner=async text=>(await say('mock-owner',text)).out.join('\n');fs.mkdirSync(maintenance,{recursive:true});
+     assert.match(await owner('/switch b'),/watchdog/);fs.writeFileSync(maintenance+'/features.json',JSON.stringify({watchdog:{enabled:true}}));fs.writeFileSync(maintenance+'/watchdog-state.json',JSON.stringify({checkedAt:new Date().toISOString()}));
+     const task=await executor.busy('还在整理');assert.match(await owner('/switch b'),/1 项任务[\s\S]*还在整理（执行者）/);assert.match(await owner('/switch b wait'),/完成后切换到 Bryn/);
+     await sleep(6000);assert(fs.existsSync(file('-wait')));assert(!fs.existsSync(file('')),'not while the Executor works');await task.end();
+     for(let i=0;i<200&&!fs.existsSync(file(''));i++)await sleep(100);assert.equal(JSON.parse(fs.readFileSync(file(''),'utf8')).target,'b');assert(!fs.existsSync(file('-wait')));fs.rmSync(file(''));
+     const more=await executor.busy('再整理');assert.match(await owner('/switch b'),/再整理/);assert.match(await owner('/switch b cancel'),/正在切换到 Bryn/);assert.equal(more.status(),'cancelled');assert(fs.existsSync(file('')));
+    }
+    assert.equal(late().length,1,'the missed reminder came once');
+    scenario('switchWork','Switch with running work: only the Owner may ask; waiting requests the switch after the Executor ended, stopping requests it after the Executor stopped; the reminder that fell due under B came once after the return');
     scenario('return','Guest conversations with derived and explicit routes return to their original Sessions and history');
     report.ok=true;return;
    }

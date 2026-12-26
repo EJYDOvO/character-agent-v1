@@ -7,7 +7,7 @@ import {approvePublic, compileCharacter, ensureCompiled, readSettings, readTexts
 import {
   appendUpload, archiveCharacter, beginUpload, cardInfo, characterDir, currentId, exportCard, importCharacter, readRegistry,
 } from './registry.mjs';
-import {requestSwitch, switchStatus} from './switch.mjs';
+import {switchStatus} from './switch.mjs';
 
 const PROFILE_WARNING = '检测到 Profile 覆盖了 persona 行（例如 Preset Manager 的修改），运行时人设可能被盖掉。';
 const PATH_LIKE = /path|dir|file/i;
@@ -25,21 +25,24 @@ const OPERATIONS = {
   save: ['id', 'draft', 'revision'],
   approvePublic: ['id', 'hash'],
   exportCard: ['id'],
-  switch: ['id'],
+  switchPreflight: [],
+  switch: ['id', 'revision', 'policy'],
+  switchCancel: [],
   switchStatus: [],
   archive: ['id'],
 };
 
 /**
- * @param {{root: string, maintenanceDirectory: string, featuresFile: string,
+ * @param {{root: string, maintenanceDirectory: string, switcher: Switcher,
  *   profileFile?: string, parseYaml: (text: string) => unknown}} options
  * @returns {(request: unknown) => unknown}
  */
-export function controller({root, maintenanceDirectory, featuresFile, profileFile, parseYaml}) {
+export function controller({root, maintenanceDirectory, switcher, profileFile, parseYaml}) {
+  const status = () => ({...switchStatus({maintenanceDirectory}), waiting: switcher.waiting()});
   const operations = {
     list: () => ({
       characters: readRegistry(root).characters.map(entry => summary(entry)),
-      switch: switchStatus({maintenanceDirectory}),
+      switch: status(),
       profileWarnings: profileWarnings(),
     }),
     get({id}) {
@@ -67,8 +70,10 @@ export function controller({root, maintenanceDirectory, featuresFile, profileFil
       return approvePublic({dir: characterDir(root, id), characterId: id, parseYaml, hash});
     },
     exportCard: ({id}) => exportCard(root, id, parseYaml),
-    switch: ({id}) => requestSwitch({root, maintenanceDirectory, featuresFile, target: id}),
-    switchStatus: () => switchStatus({maintenanceDirectory}),
+    switchPreflight: () => switcher.preflight(),
+    switch: params => switcher.switch(params),
+    switchCancel: () => switcher.cancelWait(),
+    switchStatus: status,
     archive({id}) {
       archiveCharacter(root, id);
       return {ok: true};
@@ -105,10 +110,12 @@ export function controller({root, maintenanceDirectory, featuresFile, profileFil
 
   return request => {
     const {operation, ...params} = checkRequest(request);
+    const fail = error => { throw new Error(scrub(error.message)); };
     try {
-      return operations[operation](params);
+      const result = operations[operation](params);
+      return result instanceof Promise ? result.catch(fail) : result;
     } catch (error) {
-      throw new Error(scrub(error.message));
+      return fail(error);
     }
   };
 }

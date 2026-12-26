@@ -124,7 +124,7 @@ test('confirmation texts', () => {
   const f = fixture();
   f.exported.apply(f.ctx);
   assert.equal(f.registration.helpers.switchConfirmText('小夜'),
-    '切换后 QQ 会断开约 30 秒，桌面窗口会关闭后重新打开。旧角色设的提醒和长期任务切换后不会执行。确定切换到「小夜」？');
+    '切换后 QQ 会断开约 30 秒，桌面窗口会关闭后重新打开。切走期间，旧角色的提醒和后台任务不会执行；到点的提醒会在切回来时补发一次。确定切换到「小夜」？');
 });
 
 test('render errors are contained without exposing details', () => {
@@ -194,6 +194,7 @@ const handlers = () => ({
   get: () => ({settings: {userName: '用户', hangOnText: 'x', relationship: {}, publicExclude: [], revision: 3}, rules: '规则文本', reminder: '提醒', compiled, card: {spec: 'v3', format: 'json'}}),
   preview: () => ({compiled}),
   approvePublic: () => compiled,
+  switchPreflight: () => ({tasks: [], reminders: [], pendingOutbox: 0, revision: 'r0', waiting: null}),
   switch: () => ({target: 'b'}),
 });
 
@@ -208,12 +209,12 @@ test('the page lists characters, asks before switching and never mentions permis
     assert.equal(m.nodes().filter(n => n.tag === 'Button' && JSON.stringify(n.children).includes('切换到此角色')).length, 1);
     assert(m.find('Button', '切换到此角色'));
 
-    m.find('Button', '切换到此角色').props.onClick();
+    await m.find('Button', '切换到此角色').props.onClick();
     m.render();
-    assert(m.text.includes('切换后 QQ 会断开约 30 秒，桌面窗口会关闭后重新打开。旧角色设的提醒和长期任务切换后不会执行。确定切换到「Tasha」？'));
+    assert(m.text.includes('切换后 QQ 会断开约 30 秒，桌面窗口会关闭后重新打开。切走期间，旧角色的提醒和后台任务不会执行；到点的提醒会在切回来时补发一次。确定切换到「Tasha」？'));
     assert(!m.requests.some(r => r.operation === 'switch'));
     await m.find('Button', '确定').props.onClick();
-    assert.deepEqual(plain(m.requests.find(r => r.operation === 'switch')), {operation: 'switch', id: 'b'});
+    assert.deepEqual(plain(m.requests.find(r => r.operation === 'switch')), {operation: 'switch', id: 'b', revision: 'r0'});
 
     m.find('Button', 'Tasha').props.onClick();
     m.render();

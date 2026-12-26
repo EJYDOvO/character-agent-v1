@@ -466,3 +466,12 @@ test('verification: a finished run is given with its whole reply; the verdict st
  const seen=await f.service.result(f.owner,{id:task.id});assert.deepEqual([seen.execution,seen.goalVerification,seen.verification],['completed','failed',v]);const next=await f.restart();assert.equal((await next.list(f.owner))[0].runs[0].goalVerification,'failed');
  const g=await fixture(),t=await g.service.create(g.owner,periodic),q=await start(g,t,T1);await end(g,q,{answer:''});await assert.rejects(g.service.reviewable(g.owner,q.id),/went through/);await assert.rejects(g.service.reviewable({id:'x'},q.id),/Host Agent/);await assert.rejects(g.service.setVerification({id:'x'},q.id,v),/Host Agent/);
 });
+
+test('a character switch stops what runs now and keeps the task with its schedule',async()=>{
+ const f=await fixture(),task=await f.service.create(f.owner,periodic),r=await start(f,task,T0);
+ assert.deepEqual((await f.service.running()).map(x=>[x.id,x.title]),[[r.id,task.title]]);
+ await assert.rejects(f.service.stopRuns(60),/not stopped yet/);assert.deepEqual(r.agent.cancelled,{kind:'user'});assert.equal(f.runs.get(r.id).status,'running','not called stopped before it is');
+ const stopping=f.service.stopRuns(5000);await end(f,r,{reason:'aborted',answer:null});await stopping;
+ assert.equal(f.runs.get(r.id).status,'interrupted');assert.deepEqual(await f.service.running(),[]);assert.equal(f.tasks.get(task.id).state,'active');assert(f.host.schedule.calls.every(c=>c[0]!=='edit'),'the schedule is untouched');
+ const next=await start(f,task,T1);assert.equal(next.admitted,true,'the next occurrence runs');
+});

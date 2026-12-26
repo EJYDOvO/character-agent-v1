@@ -4,7 +4,7 @@
 
 - `runtime-persona.mjs`：Preset 插件，每次组装提示时读 `data/character-current/compiled.json`。
 - `index.mjs`：Host 插件。注册 `/character-manager/api`（只接受 loopback 上原生认证的 Owner），启动时写 `data/character-current/runtime-health.json`。
-- `registry.mjs`、`compile.mjs`、`switch.mjs`：角色清单与导入、编译、切换请求。`controller.mjs` 分发 RPC，`http.mjs` 只做传输与认证，`client.js` 是设置页。
+- `registry.mjs`、`compile.mjs`、`switch.mjs`：角色清单与导入、编译、切换请求。`switcher.mjs` 在切换前处理正在运行的任务（等待或停止），`command.mjs` 是 QQ 里的 `/switch`。`controller.mjs` 分发 RPC，`http.mjs` 只做传输与认证，`client.js` 是设置页。
 
 RPC 请求体上限 256 KiB；角色卡通过 `uploadBegin` / `uploadChunk` 分块上传（上限 20 MB）。浏览器只传角色 `id`，从不传路径。
 
