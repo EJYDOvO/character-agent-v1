@@ -70,7 +70,6 @@ function characterData(dir, characterId, sessions) {
 
 test('Sessions of every character are recognised from its own binding records, read only', t => {
   const root = temp(t), live = characterData(path.join(root, 'character-ayla'), 'ayla', ['a1', 'a2']);
-  t.after(() => live.close());
   characterData(path.join(root, 'character-bryn'), 'bryn', ['b1']).close();
   fs.symlinkSync(path.join(root, 'character-ayla'), path.join(root, 'character-current'), 'junction');
   fs.mkdirSync(path.join(root, 'character-new')); fs.mkdirSync(path.join(root, 'account'));
@@ -79,5 +78,7 @@ test('Sessions of every character are recognised from its own binding records, r
   assert.deepEqual([...sessionOwners({directory: path.join(root, 'character-current'), root})].sort(), [['a1', 'ayla'], ['a2', 'ayla'], ['b1', 'bryn']]);
   assert.deepEqual(fs.readdirSync(path.join(root, 'character-bryn')).sort(), before);
   live.prepare('INSERT INTO qq_bindings VALUES(?,?,?)').run('a3', 'c', 'character');
-  assert.equal(sessionOwners({directory: path.join(root, 'character-ayla')}).get('a3'), 'ayla', 'the running character is read while its database is open');
+  const seen = sessionOwners({directory: path.join(root, 'character-ayla')}).get('a3');
+  live.close(); // before the directory is removed: Windows refuses to delete an open file
+  assert.equal(seen, 'ayla', 'the running character is read while its database is open');
 });
