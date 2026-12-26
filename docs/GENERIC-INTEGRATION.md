@@ -14,7 +14,9 @@ Character 专用集成通过 QQ 插件自有 `apply(ctx, config, integration)` �
 
 ## 官方 IM 迁移检查
 
-目标为 DSH 0.3.0-rc.4 的[实验性 IM 组合包](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/im-bundle/README.zh.md)与独立增强插件。组合包 `@deepseek-ai/dsh-im-bundle` 不随桌面安装包提供，0.3.0-rc.4 已发布在公共 npm，须按精确版本安装。它要求的宿主包在 RC.4 桌面版中均存在且版本相符，仅核对了包清单，未安装运行。它把 `im_*` 工具注册为全局工具，Contact/Guest 与 Worker 的名单须保持不含它们。以下是迁移验收条件，尚未替换现行网关。先在隔离 Home 用普通 Agent 验证，再叠加 Character。新旧实现分开运行，同一账号仅一个网关。优先通过[官方扩展接口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/im/src/api.ts)接入。
+官方 IM 于 2026-12-26 降为观察项，满足[触发条件](https://github.com/EJYDOvO/character-agent-v1/blob/main/docs/STATUS.md#官方-im-触发条件)才启动迁移，启动时按当时版本重新核对本节。
+
+评估对象为 DSH 0.3.0-rc.4 的[实验性 IM 组合包](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/im-bundle/README.zh.md)与独立增强插件。组合包 `@deepseek-ai/dsh-im-bundle` 不随桌面安装包提供，0.3.0-rc.4 已发布在公共 npm，须按精确版本安装。它要求的宿主包在 RC.4 桌面版中均存在且版本相符，仅核对了包清单，未安装运行。它把 `im_*` 工具注册为全局工具，Contact/Guest 与 Worker 的名单须保持不含它们。以下是迁移验收条件，尚未替换现行网关。先在隔离 Home 用普通 Agent 验证，再叠加 Character。新旧实现分开运行，同一账号仅一个网关。优先通过[官方扩展接口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/im/src/api.ts)接入。
 
 | 范围 | 复用与迁移 | 必须验证 |
 |---|---|---|
