@@ -4,11 +4,13 @@ const path=require('node:path');
 // Inside an Electron Host, fs treats an .asar path as a folder; read the archive
 // file itself through Electron's unpatched original-fs.
 const fs=process.versions.electron?require('original-fs'):require('node:fs');
-const runtimeRoot=process.env.DSH_CHARACTER_HOST_ROOT||require('./installation.cjs').install;
-if(!path.isAbsolute(runtimeRoot))throw Error('DSH_CHARACTER_HOST_ROOT must be absolute');
+function selectedRoot(){
+ const root=process.env.DSH_CHARACTER_HOST_ROOT||require('./installation.cjs').install;
+ if(!path.isAbsolute(root))throw Error('DSH_CHARACTER_HOST_ROOT must be absolute');return root;
+}
 // root: another reviewed Host (scripts/capability-baseline.cjs compares two).
 function openArchive(root){
- const {hostLayout}=require('./host-runtime.cjs'),layout=root===undefined?hostLayout(runtimeRoot,{resourcesDir:process.env.DSH_RESOURCES_DIR}):hostLayout(root);
+ const {hostLayout}=require('./host-runtime.cjs'),layout=root===undefined?hostLayout(selectedRoot(),{resourcesDir:process.env.DSH_RESOURCES_DIR}):hostLayout(root);
  const archive=layout.asar,fd=fs.openSync(archive,'r');
  try{
   const prefix=Buffer.alloc(16);fs.readSync(fd,prefix,0,16,0);
@@ -22,4 +24,4 @@ function openArchive(root){
   },close:()=>fs.closeSync(fd)};
  }catch(e){fs.closeSync(fd);throw e;}
 }
-module.exports={openArchive,runtimeRoot};
+module.exports={openArchive,get runtimeRoot(){return selectedRoot();}};

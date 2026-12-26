@@ -13,9 +13,12 @@ export async function openChrome(home) {
   const exe = [process.env.DSH_TEST_BROWSER, ...(PLACES[process.platform] ?? [])].find(file => file && fs.existsSync(file));
   if (!exe) throw Error('No Chrome found; set DSH_TEST_BROWSER to its executable');
   const profile = path.join(home, 'chrome'), {ELECTRON_RUN_AS_NODE: _, ...env} = process.env;
+  const portFile = path.join(profile, 'DevToolsActivePort'); fs.rmSync(portFile, {force: true}); // left by an earlier run on this profile
   const child = spawn(exe, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
     '--disable-component-update', '--disable-sync', '--disable-extensions', '--use-mock-keychain', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', 'about:blank'], {env, stdio: 'ignore'});
-  const portFile = path.join(profile, 'DevToolsActivePort');
+  try { return await connect(portFile, child); } catch (error) { child.kill('SIGKILL'); throw error; }
+}
+async function connect(portFile, child) {
   for (let i = 0; i < 200 && !fs.existsSync(portFile); i++) await sleep(100);
   const [port] = fs.readFileSync(portFile, 'utf8').split('\n');
   const target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t => t.type === 'page');

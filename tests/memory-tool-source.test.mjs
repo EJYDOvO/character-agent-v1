@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {LayeredMemory} from '../packages/character-memory-core/layered.mjs';
-import {processJob} from '../packages/character-memory-core/extraction.mjs';
+import {processJobs} from '../packages/character-memory-core/extraction.mjs';
 
 function fixture(file=':memory:'){
  const handle={sessionId:'synthetic-session'},scope={principalId:'owner',namespaceId:'memory',projectId:'test',agentId:'root',memoryMode:'off'};
@@ -23,10 +23,10 @@ test('manual Memory tool links trusted L1; forgetting defeats a paraphrased extr
   const memory=await f.call('remember',{kind:'semantic',statement:'测试项目代号是 QA-PENGUIN-739。'});
   assert.equal(memory.status,'uncertain','linking an input does not turn model inference into a confirmed fact');
   const job=f.store.db.prepare('SELECT * FROM extraction_jobs').get();let resolve,started;
-  const ready=new Promise(r=>started=r),pending=processJob(f.store,f.identity,job,()=>{started();return new Promise(r=>resolve=r);});
+  const ready=new Promise(r=>started=r),pending=processJobs(f.store,f.identity,[job],()=>{started();return new Promise(r=>resolve=r);});
   await ready;await f.call('forget',{id:memory.id,revision:memory.revision});
   resolve(JSON.stringify({memories:[{kind:'semantic',statement:'用户当前的项目测试标识为 QA-PENGUIN-739。',quote:f.input.text}]}));
-  assert.equal((await pending).saved,0,'old L1 must not create a new differently worded L2');
+  assert.equal((await pending)[0].saved,0,'old L1 must not create a new differently worded L2');
   assert.equal(f.store.trace(f.handle,memory.id).evidence[0].status,'retired');
   assert.equal(f.store.recall(f.handle,'QA-PENGUIN',16000).length,0);
  }finally{f.store.close();}
@@ -71,7 +71,7 @@ test('legacy unlinked forgotten inference holds old evidence across restart/mode
   f.store.enqueue(f.handle,f.input);
   const row=f.store.remember(f.handle,{kind:'semantic',statement:'测试项目使用代号 QA-PENGUIN-739。'},{sessionId:f.handle.sessionId,eventSeq:9,origin:'inference'});
   const job=f.store.db.prepare('SELECT * FROM extraction_jobs').get();f.store.forget(f.handle,row.id,1);
-  let calls=0;await assert.rejects(processJob(f.store,f.identity,job,async()=>{calls++;return '{"memories":[]}';}),e=>e.code==='MEMORY_SOURCE_REVIEW');
+  let calls=0;await assert.rejects(processJobs(f.store,f.identity,[job],async()=>{calls++;return '{"memories":[]}';}),e=>e.code==='MEMORY_SOURCE_REVIEW');
   assert.equal(calls,0);assert.equal(f.store.consolidationInput(f.handle).events.length,0);
   assert.equal(f.store.db.prepare('SELECT status FROM experiences').get().status,'active','do not invent an association or destroy other evidence');
   const otherSession={...f.input,originalSessionId:'another-session'};assert.doesNotThrow(()=>f.store.assertReusableEvidence(f.handle,otherSession));

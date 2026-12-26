@@ -68,7 +68,7 @@ test('the summary groups by local day and keeps every key of the usage record', 
   const where = {sessionId: 's', characterId: 'c', taskId: null, kind: 'chat', background: false, delegated: false};
   const shanghai = summarize(usageRows([{state, where}]), {timeZone: 'Asia/Shanghai'});
   assert.deepEqual(shanghai.rows.map(r => [r.date, r.input]), [['2026-12-26', 1], ['2026-12-27', 2]], '15:30 and 16:30 UTC are two days there');
-  assert.deepEqual(Object.keys(shanghai.rows[0]), ['date', 'characterId', 'sessionId', 'taskId', 'kind', 'background', 'delegated', 'provider', 'model', 'calls', 'unreported', 'input', 'output', 'cacheRead', 'cacheWrite']);
+  assert.deepEqual(Object.keys(shanghai.rows[0]), ['date', 'characterId', 'sessionId', 'taskId', 'kind', 'background', 'delegated', 'purpose', 'provider', 'model', 'calls', 'unreported', 'input', 'output', 'cacheRead', 'cacheWrite']);
   assert.equal(summarize(usageRows([{state, where}]), {timeZone: 'UTC'}).rows.length, 1);
   const late = summarize(usageRows([{state, where}]), {timeZone: 'Asia/Shanghai', from: '2026-12-27', to: '2026-12-27'});
   assert.deepEqual([late.rows.length, late.totals.input], [1, 2]);

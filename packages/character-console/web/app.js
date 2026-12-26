@@ -10,6 +10,7 @@ const EVENTS = {scheduled_reminder: '提醒', task_activity: '任务进度', tas
 const TASK = {running: '运行中', active: '等待下次', paused: '已暂停', ended: '已结束', cancelled: '已取消', failed: '创建失败', creating: '正在创建', schedule_mismatch: '计划不一致'};
 const RUN = {running: '运行中', completed: '已完成', failed: '失败', interrupted: '已中断', needs_review: '需要检查', cancelled: '已取消', unrecorded: '没有记录'};
 const USE = {chat: '聊天', task: '长期任务', visitor: '其他账号', other: '未归属'};
+const PURPOSE = {'memory-extraction': '记忆整理', 'memory-consolidation': '记忆整理', 'interaction-hang-on': '提示和插话判断', 'interaction-judge': '提示和插话判断'};
 const LAYERS = [['l1', 'L1 经历'], ['l2', 'L2 长期'], ['l3', 'L3 核心']];
 const MEMORY_WORDS = {interaction: '互动经历', task_result: '任务结果', semantic: '语义事实', episodic: '经历记忆', procedural: '操作方法', active: '有效', confirmed: '已确认', supported: '有证据支持', uncertain: '待确认',
   retired: '已失效', invalidated: '证据已失效', forgotten: '已遗忘', superseded: '已修订', expired: '已过期', merged: '已合并', character: '角色模式', assistant: '助手模式', off: '通用模式'};
@@ -73,7 +74,7 @@ export function start({document, fetch, setInterval, clearInterval}) {
     ];
   }
 
-  function usageView({rows, totals, pending, unreadable}) {
+  function usageView({rows, totals, pending, unreadable, backgroundMissing}) {
     const heads = first => [first, '调用', '输入', '输出', '缓存读', '缓存写'], keys = ['calls', 'input', 'output', 'cacheRead', 'cacheWrite'];
     const grouped = name => {
       const groups = new Map();
@@ -83,11 +84,12 @@ export function start({document, fetch, setInterval, clearInterval}) {
     if (!rows.length && !pending) return [muted('还没有模型调用。')];
     return [
       table(heads('日期'), grouped(row => row.date).sort((a, b) => (a[0] < b[0] ? 1 : -1))),
-      table(heads('归属'), grouped(row => (row.characterId ? `${row.characterId} · ${word(USE, row.kind)}` : word(USE, row.kind)))),
+      table(heads('归属'), grouped(row => [row.characterId, row.kind === 'background' ? `后台 · ${Object.hasOwn(PURPOSE, row.purpose) ? PURPOSE[row.purpose] : '其他'}` : word(USE, row.kind)].filter(Boolean).join(' · '))),
       totals.unreported > 0 && el('p', {class: 'warn'}, `${number(totals.unreported)} 次没有报告用量，实际消耗比表里多。`),
       pending > 0 && el('p', {class: 'warn'}, `还有 ${number(pending)} 个旧会话没有算进来，刷新会继续读取。`),
       unreadable > 0 && el('p', {class: 'warn'}, `${number(unreadable)} 个会话读不出来，没有计入。`),
-      el('p', {class: 'muted'}, '不含会话标题、记忆整理等会话以外的模型调用。'),
+      backgroundMissing && el('p', {class: 'warn'}, '后台用量暂时读不到，合计里没有它。'),
+      el('p', {class: 'muted'}, '“后台”是聊天之外的模型调用，只记次数和 token，保留一年；启用这项记录之前的用量没有数据。'),
     ];
   }
 

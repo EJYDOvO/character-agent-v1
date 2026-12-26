@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {LayeredMemory} from '../packages/character-memory-core/layered.mjs';
 import {MemoryStore} from '../packages/character-memory-core/store.mjs';
 import {observeLifecycle,taskEvidence} from '../packages/character-memory-core/lifecycle.mjs';
-import {processJob} from '../packages/character-memory-core/extraction.mjs';
+import {processJobs} from '../packages/character-memory-core/extraction.mjs';
 import {estimateTokens} from '../packages/character-memory-core/token-budget.mjs';
 function fixture(){
  const issued=new WeakMap(),file=join(mkdtempSync(join(tmpdir(),'layered-memory-')),'memory.sqlite');
@@ -126,7 +126,7 @@ test('compaction success reconciles missing admitted evidence only; replay and f
 test('rotated Session extraction keeps original evidence link, verified tool origin and restart',async()=>{
  const f=fixture(),c=f.bind(),db=f.open();try{
   const e=event(c,1,'实际运行检查完成，错误栈已保留。','verified_tool');const id=db.enqueue(c,e),job=db.db.prepare('SELECT * FROM extraction_jobs WHERE id=?').get(id),next=f.bind({sessionId:'s2'});
-  const result=await processJob(db,{forSession(){throw Error('rotated');},current:()=>next},job,async input=>{assert.equal(input.origin,'verified_tool');return JSON.stringify({memories:[{kind:'episodic',statement:'错误栈已保留。',quote:'错误栈已保留。'}]});});
+  const [result]=await processJobs(db,{forSession(){throw Error('rotated');},current:()=>next},[job],async input=>{assert.equal(input.messages[0].origin,'verified_tool');return JSON.stringify({memories:[{kind:'episodic',statement:'错误栈已保留。',quote:'错误栈已保留。'}]});});
   assert.equal(result.saved,1);const r=db.recall(next,'错误栈',16000)[0];assert.equal(db.trace(next,r.id).evidence[0].session,'s1');assert.equal(JSON.parse(r.source).inputOrigin,'verified_tool');
  }finally{db.close();}
 });

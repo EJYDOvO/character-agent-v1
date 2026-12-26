@@ -4,6 +4,7 @@
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), cp = require('node:child_process');
 const project = path.resolve(__dirname, '..'), qqtk = path.join(project, 'qqtk');
 const {isInside} = require('../qqtk/scripts/private-path.cjs');
+const modelCheck = require('./model-check.cjs'), {parseEnv} = require('node:util');
 const doctor = require('./doctor.cjs'), {FIELDS, collect, writeConfig, templateCard} = require('./setup-config.cjs');
 
 const HELP = `用法：node scripts/dsh-character.cjs <命令> --home <目录>
@@ -13,6 +14,7 @@ const HELP = `用法：node scripts/dsh-character.cjs <命令> --home <目录>
   start    启动。macOS 在后台运行并在登录时自动启动，其他系统在前台运行
   stop     停止后台运行（macOS）
   status   查看是否在运行（--json）
+  model    查看模型能不能读图片、上下文多长（--test-image 发一张小图实测，--save 写入配置）
 
 选项：
   --home <目录>      安装目录，放在源码仓库之外
@@ -26,7 +28,7 @@ setup 没有配置文件时会逐项询问，也可以直接给出：
 ${FIELDS.map(f => `  --${f.flag.padEnd(17)}${f.ask}`).join('\n')}
 
 密钥不在这里输入，由你自己填进 <目录>/.env。`;
-const SWITCHES = ['json', 'no-start', 'foreground'];
+const SWITCHES = ['json', 'no-start', 'foreground', 'test-image', 'save'];
 const VALUES = ['home', 'runtime', 'config', 'label', ...FIELDS.map(f => f.flag)];
 function parseArgs(argv) {
   const [command, ...rest] = argv, flags = {};
@@ -71,6 +73,11 @@ function runScript(name, args) {
 const REAL = {
   platform: process.platform, say: line => console.log(line), sleep: ms => new Promise(r => setTimeout(r, ms)), waitSeconds: 90, listening,
   diagnose: target => doctor.diagnose(target), findHost: runtime => doctor.findHost(runtime, doctor.REAL),
+  // What DSH's own catalog says about a model; a damaged or unknown Host simply has no answer.
+  catalogModel(root, id) {
+    let archive; try { archive = require('./host-archive.cjs').openArchive(root); return modelCheck.catalogModel(archive, id); } catch { return undefined; } finally { archive?.close(); }
+  },
+  inspectModel: modelCheck.inspectModel, applyToHome: modelCheck.applyToHome,
   verified: home => { try { doctor.REAL.verifyHome(home); return true; } catch { return false; } },
   // The locked dependencies of this checkout; npm ci is skipped when they are in place.
   async dependencies(say) {
@@ -179,7 +186,8 @@ function createCommands(overrides = {}) {
       if (!fs.existsSync(file)) {
         const answers = await collect(flags, {ask, say: d.say});
         answers.card ??= templateCard.copy(path.dirname(file));
-        writeConfig(file, answers, {runtimeRoot: d.findHost(flags.runtime).root});
+        const {root} = d.findHost(flags.runtime), catalog = d.catalogModel(root, answers['model-id']);
+        writeConfig(file, answers, {runtimeRoot: root, catalog});
         d.say('配置已写入 ' + file);
       }
       const {card} = JSON.parse(fs.readFileSync(file, 'utf8')), cardFile = typeof card === 'string' && path.resolve(path.dirname(file), card);
@@ -214,8 +222,37 @@ function createCommands(overrides = {}) {
     d.say('已安装，检查通过');
     return flags['no-start'] ? 0 : start({home, flags});
   }
+  const reads = image => image ? '能读图片' : '只读文字';
+  async function model({home, flags}) {
+    const file = path.resolve(flags.config ?? home + '-config/portable.config.json');
+    if (!fs.existsSync(file)) throw Error('找不到配置文件：' + file);
+    const config = JSON.parse(fs.readFileSync(file, 'utf8')), m = config.model, env = path.join(home, '.env');
+    const key = fs.existsSync(env) ? parseEnv(fs.readFileSync(env, 'utf8'))[m.apiKeyEnv]?.trim() : undefined;
+    if (!key) throw Error(`还没有填写 ${m.apiKeyEnv}：${env}`);
+    if (flags.save && fs.existsSync(path.join(home, 'portable-operation.lock'))) throw Error('先停止再保存：dsh-character.cjs stop --home ' + home);
+    const found = await d.inspectModel({model: m, key, catalog: d.catalogModel(config.runtimeRoot, m.id), testImage: flags['test-image']});
+    const origin = {'image-test': '用图片实测', service: '服务提供的信息', catalog: 'DSH 自带目录，未实测'}[found.source];
+    if (flags.json) d.say(JSON.stringify({model: m.id, configured: m.input ?? ['text'], ...found}));
+    else {
+      d.say(`${m.id}：${found.image === null ? '查不到能不能读图片' : `${reads(found.image)}（${origin}）`}`);
+      if (found.contextWindow) d.say(`上下文长度 ${found.contextWindow}${found.maxTokens ? `，单次最大输出 ${found.maxTokens}` : ''}（服务提供的信息）`);
+      for (const note of found.notes) d.say('! ' + note);
+      d.say(`现在的配置：${reads(m.input?.includes('image'))}`);
+    }
+    if (!flags.save) return 0;
+    if (found.image === null) throw Error('没有查到结果，配置没有改动');
+    const at = new Date().toISOString();
+    Object.assign(m, {input: found.image ? ['text', 'image'] : ['text'], inputSource: {source: found.source, at}});
+    // Sizes the Owner wrote stay; missing ones are filled only as a pair.
+    if (m.contextWindow === undefined && m.maxTokens === undefined && found.contextWindow && found.maxTokens) Object.assign(m, {contextWindow: found.contextWindow, maxTokens: found.maxTokens, observedAt: at, capabilitySource: 'endpoint-discovery'});
+    if (doctor.homeState(home) === 'prepared') d.applyToHome(home, m);
+    modelCheck.replace(file, JSON.stringify(config, null, 2) + '\n');
+    if (!flags.json) d.say('已保存，下次启动生效');
+    return 0;
+  }
+
   return {
-    setup, start, stop, status,
+    setup, start, stop, status, model,
     async doctor({home, flags}) {
       const list = await d.diagnose({home, runtime: flags.runtime});
       if (flags.json) d.say(JSON.stringify(list, null, 2)); else report(list);

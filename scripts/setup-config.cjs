@@ -50,20 +50,24 @@ async function collect(flags, {ask, say = () => {}}) {
 }
 
 /** Write the private config. An existing file is never replaced. */
-function writeConfig(file, a, {runtimeRoot}) {
+function writeConfig(file, a, {runtimeRoot, catalog}) {
   const beside = name => { const f = a.card && path.join(path.dirname(a.card), name); return f && fs.existsSync(f) ? f : undefined; };
   const rules = {system: beside('rules.md'), reminder: beside('reminder.md')}, context = a['model-context'];
   const config = {
     runtimeRoot, profileName: 'character', card: a.card, rules, characterId: a['character-id'],
     dataDirectory: 'character', projectId: 'personal', memoryMode: 'off',
-    model: {provider: 'configured-provider', id: a['model-id'], api: 'openai-completions', baseURL: a['model-url'], apiKeyEnv: 'MODEL_API_KEY', input: ['text'],
+    model: {provider: 'configured-provider', id: a['model-id'], api: 'openai-completions', baseURL: a['model-url'], apiKeyEnv: 'MODEL_API_KEY',
+      // Not measured yet: the key is filled in later, then `dsh-character.cjs model --test-image` settles it.
+      input: catalog?.image ? ['text', 'image'] : ['text'], inputSource: {source: catalog ? 'catalog' : 'default', at: new Date().toISOString()},
       ...(context === undefined ? {} : {contextWindow: context, maxTokens: a['model-max-tokens'], observedAt: new Date().toISOString()})},
     // portable requires both identifiers even while QQ is off.
     qq: {enabled: a['qq-app-id'] !== undefined, appId: a['qq-app-id'] ?? 'not-configured', ownerId: a['qq-owner-id'] ?? 'not-configured', appSecretEnv: 'QQ_APP_SECRET'},
     interaction: {enabled: true},
+    skillsDirectory: 'skills', // beside this file; the character sees what is put there
     inspector: {enabled: true, writable: false}, // the memory view of the management page
   };
   fs.mkdirSync(path.dirname(file), {recursive: true, mode: 0o700});
+  fs.mkdirSync(path.join(path.dirname(file), 'skills'), {recursive: true, mode: 0o700});
   fs.writeFileSync(file, JSON.stringify(config, null, 2) + '\n', {flag: 'wx', mode: 0o600});
 }
 

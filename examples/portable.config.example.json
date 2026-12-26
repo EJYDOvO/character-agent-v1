@@ -23,6 +23,7 @@
     "appSecretEnv": "QQ_APP_SECRET"
   },
   "interaction": {"enabled": true},
+  "computerUse": {"enabled": false},
   "inspector": {"enabled": false, "writable": false},
   "longTasks": false,
   "extras": false,

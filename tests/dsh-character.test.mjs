@@ -34,6 +34,8 @@ function harness(t, {problems = {}, service = {}, platform = 'darwin', prepareFa
     },
     findHost: () => ({root: '/Host', result: {ok: true}}),
     verified: () => installed,
+    catalogModel: (root, id) => id === 'm-1' ? {image: true} : undefined,
+    inspectModel: async options => { calls.push('inspect'); deps.asked = options; return deps.found; }, applyToHome: (_, m) => { calls.push('apply ' + m.input.join('+')); },
     portable: (command, args) => {
       calls.push(command);
       if (command === 'prepare') {
@@ -176,4 +178,24 @@ test('doctor --json prints only the results and fails when a check fails', t => 
   assert.equal(list.find(i => i.id === 'home').status, 'fail');
   assert(list.every(i => Object.keys(i).join() === 'id,status,message,fix'));
   assert.equal(spawnSync(process.execPath, [script, 'nonsense'], {encoding: 'utf8'}).status, 2);
+});
+
+test('model shows what the model can read and changes nothing until told to save', async t => {
+  const h = harness(t), run = flags => h.commands.model({home: h.home, flags});
+  await assert.rejects(run({}), /找不到配置文件/);
+  await h.commands.setup({home: h.home, flags: {...FLAGS, card: h.card}});
+  const config = () => JSON.parse(fs.readFileSync(h.config, 'utf8')).model;
+  assert.deepEqual([config().input, config().inputSource.source], [['text', 'image'], 'catalog'], 'setup starts from the DSH catalog');
+  await assert.rejects(run({}), /MODEL_API_KEY/);
+  fill(h.home); const before = fs.readFileSync(h.config, 'utf8');
+  h.deps.found = {image: false, source: 'image-test', contextWindow: 128000, maxTokens: 8192, notes: ['提醒']}; h.said.length = 0;
+  assert.equal(await run({}), 0); assert.equal(h.deps.asked.testImage, undefined); assert.equal(h.deps.asked.key, 'x');
+  assert.match(h.said.join('\n'), /只读文字（用图片实测）[^]*128000[^]*提醒[^]*现在的配置：能读图片/); assert.equal(fs.readFileSync(h.config, 'utf8'), before);
+  fs.writeFileSync(path.join(h.home, 'portable-operation.lock'), ''); await assert.rejects(run({save: true}), /先停止/); fs.rmSync(path.join(h.home, 'portable-operation.lock'));
+  assert.equal(await run({save: true, 'test-image': true}), 0); assert.equal(h.deps.asked.testImage, true);
+  assert(h.calls.includes('apply text')); assert.deepEqual([config().input, config().inputSource.source, config().contextWindow, config().maxTokens, config().capabilitySource], [['text'], 'image-test', 128000, 8192, 'endpoint-discovery']);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(h.config).mode & 0o777, 0o600);
+  h.deps.found = {image: true, source: 'service', contextWindow: 5000, maxTokens: 10, notes: []}; await run({save: true}); assert.equal(config().contextWindow, 128000, 'known sizes stay');
+  h.deps.found = {image: null, source: null, notes: []}; await assert.rejects(run({save: true}), /没有改动/); assert.deepEqual(config().input, ['text', 'image']);
+  assert(!h.said.join('\n').includes('MODEL_API_KEY=')); assert.deepEqual(parseArgs(['model', '--test-image', '--save']).flags, {'test-image': true, save: true});
 });

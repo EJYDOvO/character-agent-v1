@@ -17,7 +17,7 @@ export function apply(ctx,config){
   const prompt=JSON.stringify(request.messages);
   if(prompt.includes('guard-attack')&&!request.messages.some(m=>m.role==='tool')){yield {type:'tool-call-delta',index:0,id:'guard-fixture-call',name:'worker_scoped_danger',argumentsDelta:'{}'};yield {type:'finish',reason:{kind:'stop'}};return;}
   let text='Analysis complete. Proposal: parent reviews and performs any required operation with its own approval.';
-  if(request.purpose==='memory-extraction'||(JSON.stringify(request.system)??'').includes('后台记忆整理器')){const input=JSON.parse(request.messages.filter(m=>m.role==='user').at(-1).content.filter(b=>b.type==='text').map(b=>b.text).join(''));text=JSON.stringify({memories:[{kind:'procedural',statement:input.evidence,quote:input.evidence}]});}
+  if(request.purpose==='memory-extraction'||(JSON.stringify(request.system)??'').includes('后台记忆整理器')){const input=JSON.parse(request.messages.filter(m=>m.role==='user').at(-1).content.filter(b=>b.type==='text').map(b=>b.text).join(''));text=JSON.stringify({memories:input.messages.map(m=>({kind:'procedural',statement:m.text,message:m.n,quote:m.text}))});}
   yield {type:'text-delta',index:0,text};yield {type:'finish',reason:{kind:'stop'}};
  }}
  ctx.llm.registerAdapter(['inspector-fixture'],new Fixture());

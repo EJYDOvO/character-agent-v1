@@ -29,19 +29,21 @@
 
 ## 用量怎么算
 
-用量注册为 DSH 原生的会话投影 `characterUsage`：DSH 对每个事件只累计一次，自己保存进度并在重启后接着算。这里没有另外的用量数据库，删掉会话后它的用量也随之消失。
+会话内的用量注册为 DSH 原生的会话投影 `characterUsage`：DSH 对每个事件只累计一次，自己保存进度并在重启后接着算。删掉会话后它的用量也随之消失。
 
-每行的键是 `date, characterId, sessionId, taskId, kind, background, delegated, provider, model`，值是 `calls, unreported, input, output, cacheRead, cacheWrite`。
+会话外的调用（记忆整理、等待提示、插话判断，以及其他插件自己发起的调用）不在任何会话里，由 `background.mjs` 在 DSH 的 `llm/stream` 上记到数据目录的 `background-usage.sqlite`：只有小时、角色、用途、模型和 token 数，没有内容，保留一年。DSH 的约定是普通会话请求不带 `purpose`，据此区分，两边不会重复计。
+
+每行的键是 `date, characterId, sessionId, taskId, kind, background, delegated, purpose, provider, model`，值是 `calls, unreported, input, output, cacheRead, cacheWrite`。
 
 - `input` 不含缓存读写。`unreported` 是没有返回用量的模型调用次数，这些调用的消耗未知，不是 0。
 - 失败后重试的调用会计入；从其他会话分叉来的历史不重复计。
 - 子 Agent 的用量归到它所属的会话，`delegated` 为 `true`。
-- `kind`：`chat`（Owner 聊天）、`task`（长期任务）、`visitor`（其他账号）、`other`（无法证明归属，如网页里直接开的会话）。角色归属只看各角色自己的会话绑定记录和任务账本，不根据标题或 Preset 猜。
-- `pending` 是还没算进来的旧会话数。安装本插件之前的会话要读一遍原始记录，每次最多读 50 个，再次查询会继续。`unreadable` 是读不出来的会话数。
+- `kind`：`chat`（Owner 聊天）、`task`（长期任务）、`visitor`（其他账号）、`background`（会话外的调用，`purpose` 是用途）、`other`（无法证明归属，如网页里直接开的会话）。角色归属只看各角色自己的会话绑定记录和任务账本，不根据标题或 Preset 猜。
+- `pending` 是还没算进来的旧会话数。安装本插件之前的会话要读一遍原始记录，每次最多读 50 个，再次查询会继续。`unreadable` 是读不出来的会话数。`backgroundMissing` 为 `true` 时，后台用量读不到，合计里没有它。
 
 ## 已知限制
 
-- 只统计写进会话的模型调用。会话标题生成、记忆整理、语义向量等会话外的调用不在内。
+- 后台用量从启用这项记录起算，之前的调用补不回来。语义向量在本机计算，不是模型调用，不计。
 - 按 UTC 整点归集后再换算成当地日期；时差不是整小时的地区，日界线附近最多差 30 或 45 分钟。
 - Host 在一轮对话中途崩溃时，这一轮最后几秒的用量可能要等该会话再次打开后才补上。
 
