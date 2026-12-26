@@ -145,3 +145,17 @@ test('only a visible overview or task view refreshes by itself', async () => {
   p.document.hidden = true; n = asked(); await p.timers[0].fn(); await p.app.idle(); assert.equal(asked(), n); p.document.hidden = false;
   await p.nav('记忆'); n = p.calls.length; await p.timers[0].fn(); await p.app.idle(); assert.equal(p.calls.length, n);
 });
+
+test('the task view lists the folders the character may write and withdraws one after a second click', async () => {
+  let grants = [{id: 'g1', revision: 3, purpose: EVIL, folders: ['/Users/x/Documents/会议'], approvedAt: '2026-12-26T00:00:00Z', expiresAt: '2026-12-27T00:00:00Z'}], unreadable = false;
+  const api = {list: () => ({unreadable, grants}), revoke: () => { grants = []; return {unreadable, grants}; }};
+  const p = await page({'/character-work/api': api}); await p.nav('任务');
+  for (const text of [EVIL, '/Users/x/Documents/会议', '到期', '读取文件不受这里限制']) assert(p.text().includes(text), text);
+  await p.click('收回'); assert(!p.calls.some(c => c.operation === 'revoke'));
+  const before = p.calls.length; await p.timers[0].fn(); await p.app.idle(); assert.equal(p.calls.length, before, 'the open question is not refreshed away');
+  await p.click('取消'); await p.timers[0].fn(); await p.app.idle(); assert(p.calls.length > before);
+  await p.click('收回'); await p.click('确定收回');
+  assert.deepEqual(p.calls.filter(c => c.operation === 'revoke'), [{path: '/character-work/api', operation: 'revoke', id: 'g1', revision: 3}]); assert(p.text().includes('会先请你批准'));
+  unreadable = true; await p.nav('任务'); assert(p.text().includes('读不出来'));
+  const without = await page(); await without.nav('任务'); assert(!without.text().includes('可写文件夹')); assert.equal(without.notice(), '');
+});

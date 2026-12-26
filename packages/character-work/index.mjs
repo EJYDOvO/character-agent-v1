@@ -1,0 +1,50 @@
+// Host plugin: folders the Owner lets this character write, kept across
+// restarts. Provides `characterWork` and, with a Web listener, the Owner page's
+// operations. The model's tools are a Preset plugin of their own (tools.mjs).
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {Grants} from './grants.mjs';
+import {WorkService} from './service.mjs';
+
+export const name = 'character-work';
+export const inject = ['characterIdentity', 'sandboxPolicy', 'approval'];
+const API_PATH = '/character-work/api';
+
+/**
+ * @param {object} ctx
+ * @param {{directory: string, protect?: string[]}} config
+ *   directory: data of the running character; protect: files and folders that no grant may reach
+ */
+export function apply(ctx, config = {}) {
+  const {directory, protect = []} = config;
+  if (typeof directory !== 'string' || !path.isAbsolute(directory)) throw Error('Invalid character work option: directory');
+  if (!Array.isArray(protect) || protect.some(place => typeof place !== 'string' || !path.isAbsolute(place))) throw Error('Invalid character work option: protect');
+  const {characterId} = JSON.parse(fs.readFileSync(path.join(directory, 'binding.json'), 'utf8').replace(/^\uFEFF/, ''));
+  if (typeof characterId !== 'string' || !characterId) throw Error('The character binding names no character');
+  const grants = new Grants({
+    file: path.join(directory, 'work-grants.json'), characterId, home: os.homedir(),
+    protect: [...protect, directory, ...(process.env.DSH_HOME ? [path.resolve(process.env.DSH_HOME)] : [])],
+  });
+  if (grants.broken) ctx.logger?.warn('The record of folder grants is unreadable; no folder is granted');
+  const service = new WorkService({
+    grants, identity: ctx.get('characterIdentity'), approval: ctx.get('approval'),
+    register: (session, folder) => ctx.sandboxPolicy.registerWritableRoot(session, folder),
+  });
+  ctx.on('agent/disposed', ({agent}) => service.forget(agent));
+  ctx.provide('characterWork', service);
+
+  ctx.inject(['webServer', 'connection', 'connection.authentication', 'ownerHttp'], web => {
+    if (!['127.0.0.1', '::1'].includes(web.webServer.host)) return;
+    let closed = false;
+    const handler = web.ownerHttp.handler({
+      connection: web.connection, origin: () => web.webServer.getOrigin(), path: API_PATH, maxBytes: 4096, isClosed: () => closed,
+      dispatch: request => service.dispatch(request), unavailable: 'Folder grants unavailable', code: 'work',
+      failure: error => (/Revision conflict|not in force/.test(error.message) ? {status: 409, message: '这项授权已经变了，请刷新后再试。'} : {status: 400, message: 'Request could not be answered'}),
+    });
+    web.effect(() => {
+      const release = web.webServer.register({kind: 'prefix', path: '/character-work', auth: 'required', handler});
+      return () => { closed = true; release(); };
+    });
+  });
+}

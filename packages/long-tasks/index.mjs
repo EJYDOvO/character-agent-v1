@@ -12,7 +12,7 @@ export async function apply(ctx,config={}){
  if(config.enabled===false)return;
  const presetId=config.presetId??'long-task',allowTools=config.allowTools??[];
  const taskPlugins=config.taskPlugins??[];
- if(!/^[a-z][a-z0-9-]{0,63}$/.test(presetId)||!Array.isArray(allowTools)||allowTools.some(n=>typeof n!=='string'||/^(?:character_|memory_|long_task_|schedule_|subagent$|plugin_manager$)/.test(n)))throw Error('Invalid background task policy');
+ if(!/^[a-z][a-z0-9-]{0,63}$/.test(presetId)||!Array.isArray(allowTools)||allowTools.some(n=>typeof n!=='string'||/^(?:character_|memory_|long_task_|schedule_|work_|subagent$|plugin_manager$)/.test(n)))throw Error('Invalid background task policy');
  if(!Array.isArray(taskPlugins)||taskPlugins.some(p=>!p||typeof p.name!=='string'||['task-role','task-persona','task-tool-registry'].includes(p.id))||(allowTools.length&&!taskPlugins.length))throw Error('Explicit task-scoped plugins required for allowed tools');
  // Optional activity-report timing (seconds); defaults 90 s first report, 5 min interval.
  const report=config.activityReport??{},seconds=(v,max)=>v===undefined||(Number.isSafeInteger(v)&&v>=1&&v<=max);

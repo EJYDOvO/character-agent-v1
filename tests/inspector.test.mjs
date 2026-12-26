@@ -32,7 +32,7 @@ test('Inspector L1/L2/L3, filters, links and pagination use authorized contexts'
  assert.equal(f.call('browse',{filter:{layer:'l2',query:'长期'}}).total,1);
  assert.equal(f.call('browse',{filter:{layer:'l2',offset:2,limit:2}}).items.length,2);
  assert(f.call('browse',{filter:{layer:'l1'}}).items.some(e=>e.memories.includes(row.id)));
- assert(f.call('browse',{filter:{layer:'l3'}}).items[0].refs.some(r=>r.id===row.id));
+ assert(f.call('browse',{filter:{layer:'l3'}}).items.some(i=>i.refs.some(r=>r.id===row.id))); // memories made in one millisecond have no fixed order
  assert.equal(f.call('stats').l2,7);assert.equal(f.call('detail',{id:row.id}).revisions.length,1);
  assert.throws(()=>f.api({operation:'browse',context:'other'}),/Unauthorized/);
  assert.throws(()=>f.api({operation:'browse',context:f.c.sessionId,principalId:'test-owner'}),/Unknown/);

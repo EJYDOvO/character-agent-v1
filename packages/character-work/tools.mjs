@@ -1,0 +1,29 @@
+// Preset plugin of the Owner character: the two grant tools, and the check that
+// brings the Session's native write list up to date before anything can use it.
+import {defineTool} from '@deepseek-ai/dsh-tools';
+
+export const name = 'character-work-tools';
+export const inject = ['tools'];
+
+export function apply(ctx) {
+  // The Host service may be switched off: the character then simply has no such tools.
+  ctx.inject(['characterWork'], inner => {
+    const work = inner.get('characterWork');
+    inner.on('agent/pre-step', ({agent}, next) => { work.sync(agent); return next(); });
+    inner.on('tools/execute', (exec, next) => { if (exec.agent) work.sync(exec.agent); return next(); });
+    const register = (name, description, parameters, run) => inner.tools.register(defineTool({
+      name, description, parameters, output: {schema: {type: 'string'}, render: (_args, value) => [{type: 'text', text: value}]},
+      async execute(args, execution) { return JSON.stringify(await run(args, execution)); },
+    }));
+    register('work_grant', '请 Owner 批准写入工作目录以外的文件夹。要在别处新建、修改、移动多个文件时先用它，一次说清要用的文件夹；只读不需要。会弹出原生审批，批准后在期限内对这些文件夹及其内容有效，重启后仍有效。产物没有指定位置时，放在当前工作目录下以任务命名的文件夹里，不需要授权。被拒绝就停下说明，不要换路径绕过。',
+      {
+        purpose: {type: 'string', required: true, description: '用途，一句话，Owner 会看到'},
+        folders: {type: 'array', required: true, items: {type: 'string'}, description: '已存在的文件夹的绝对路径，1–5 个，范围越小越好'},
+        hours: {type: 'integer', description: '有效小时数，1–720，默认 24'},
+      },
+      (args, exec) => work.request(exec.agent, args, {callId: exec.callId, signal: exec.signal}));
+    register('work_release', '收回已批准的可写文件夹。任务做完或 Owner 要求时使用；不填 folder 表示全部收回。已经在运行的命令不受影响。',
+      {folder: {type: 'string', description: '已批准的文件夹的绝对路径'}},
+      (args, exec) => work.release(exec.agent, args));
+  });
+}

@@ -20,7 +20,7 @@ const MEMORY='A_PRIVATE_MEMORY_MARK 只属于 Ayla 的记忆';
 const SHARED='SHARED_FACT_MARK 我对花生过敏',WITHDRAWN='WITHDRAWN_FACT_MARK 我住在杭州';
 export function apply(ctx,config){
  // Every model request: the system prompt, the whole request and how many tools it offered.
- const requests=[];
+ const requests=[],called=new Set();
  class Fixture extends LlmAdapter{async *stream(request){
   // Alpha logs prompt deltas. Fold the source records to inspect the current
   // instructions, and retain the raw request for cross-audience privacy checks.
@@ -35,6 +35,9 @@ export function apply(ctx,config){
    }
   }
   requests.push({system:[...active.values()].join('\n'),notices,body:JSON.stringify(request),tools:(request.tools??[]).length});
+  // `CALL {"name":…,"args":…}` in a message makes the model call that tool once.
+  const call=request.messages.filter(m=>m.role==='user').flatMap(m=>m.content??[]).map(b=>/^CALL (\S+) (\{.*\})$/s.exec(b.text??'')).filter(Boolean).at(-1);
+  if(call&&!called.has(call[1])){called.add(call[1]);const {name,args}=JSON.parse(call[2]);yield {type:'tool-call-delta',index:0,id:call[1],name,argumentsDelta:JSON.stringify(args)};yield {type:'finish',reason:{kind:'tool-use'}};return;}
   yield {type:'text-delta',index:0,text:'reply '+requests.length};yield {type:'finish',reason:{kind:'stop'}};
  }}
  ctx.llm.registerAdapter(['character-manager-fixture'],new Fixture());
@@ -73,6 +76,16 @@ export function apply(ctx,config){
    const phaseFile=config.cwd+'/character-manager-phase1.json';
    // The Owner's Agent calling one of its own tools, as a model turn would.
    const tool=async(name,args)=>{const {agent}=record('mock-owner');return JSON.parse(await ctx.tools.get('character_'+name,agent).execute(args,{agent,signal:AbortSignal.timeout(5000)}));};
+
+   // Folder grants: real tool calls in real turns, the native approval and the native sandbox.
+   const approvals=[];ctx.on('approval/request',(req,next)=>{if(req.toolName!=='work_grant')return next();approvals.push(req.reason);return Promise.resolve('allowed-once');},true);
+   const use=async(name,args)=>{const id=`call-${phase}-${++n}`;await say('mock-owner',`CALL ${id} ${JSON.stringify({name,args})}`);
+    const event=record('mock-owner').agent.session.snapshotEvents().find(e=>e.type==='tool/result'&&JSON.stringify(e.data).includes(id));assert(event,name+' answered');return JSON.stringify(event.data);};
+   const {granted,other}=config.outside;
+   const canWrite=async(label,dir)=>{const wrote=[];
+    await use('write',{file_path:`${dir}/${label}-tool.txt`,content:'x'});wrote.push(fs.existsSync(`${dir}/${label}-tool.txt`));
+    if(process.platform!=='win32'){await use('bash',{command:`echo x > '${dir}/${label}-shell.txt'`,description:'probe'});wrote.push(fs.existsSync(`${dir}/${label}-shell.txt`));}
+    assert.equal(new Set(wrote).size,1,'file tool and terminal agree: '+label+' '+wrote);return wrote[0];};
 
    if(phase===1){
     const origin=ctx.webServer.getOrigin(),cookie=await fixtureOwnerCookie(ctx);
@@ -150,6 +163,13 @@ export function apply(ctx,config){
     await say('mock-owner','所有角色都记住：'+WITHDRAWN);await tool('share',{id:kept.id,category:'basic'});
     await say('mock-owner','所有角色都记住：'+SHARED);await tool('share',{id:(await tool('remember',{kind:'semantic',statement:SHARED})).id,category:'basic'});
     scenario('share','A shares two facts through its tools, only after the Owner asked for it');
+    assert.equal(await canWrite('before',granted),false,'control: refused before the grant');assert.equal(approvals.length,0);
+    assert.match(await use('work_grant',{purpose:'门禁',folders:[config.data]}),/cannot be granted/);assert.equal(approvals.length,0,'the installation cannot even be asked for');
+    assert.match(await use('work_grant',{purpose:'整理会议',folders:[granted]}),/granted/);assert.equal(approvals.length,1);assert(approvals[0].includes(granted)&&approvals[0].includes('整理会议'));
+    assert.equal(await canWrite('after',granted),true,'written after one approval');assert.equal(approvals.length,1,'and not asked again');
+    assert.equal(await canWrite('sibling',other),false,'the folder next to it stays closed');assert.equal(await canWrite('link',granted+'/way-out'),false,'so does a link that leads out');
+    assert.deepEqual(fs.readdirSync(other),[]);
+    scenario('grant','Folder grant: refused, then one native approval opens exactly that folder to the file tool and the terminal; its sibling, a link out and the installation stay closed');
     const reminder=await ctx.schedule.create({title:'A reminder',prompt:REMINDER_PROMPT,timing:{kind:'after',after_seconds:60},target:{kind:'session',sessionId:ownerSession}},ownerSession);
     fs.writeFileSync(phaseFile,JSON.stringify({ownerSession,contactSession,visitorDerived,visitorSession,quietDerived,friend,stranger,reminder:reminder.id,dueAt:Date.now()+60000}));
     report.checks.push('Switch setup: A memory remembered and recalled; A reminder due in 60 s on the Owner Session');
@@ -173,6 +193,9 @@ export function apply(ctx,config){
     assert(visitorRequest,'the Guest with an explicit route reaches the model after switching back');
     assert.equal(record('mock-visitor').sessionId,previous.visitorSession,'A resumes its explicit Session');
     assert(visitorRequest.body.includes('VISITOR_A_HISTORY_MARK'),'the explicit Session retains A’s history');
+    assert.equal(await canWrite('return',granted),true,'the grant is in force again after two restarts');assert.equal(approvals.length,0,'without another approval');
+    assert.match(await use('work_release',{}),/released/);assert.equal(await canWrite('released',granted),false,'released at once');
+    scenario('grantReturn','Folder grant of A: restored in a new Host process without asking, closed at once by work_release');
     scenario('return','Guest conversations with derived and explicit routes return to their original Sessions and history');
     report.ok=true;return;
    }
@@ -192,6 +215,7 @@ export function apply(ctx,config){
    assert(!request.body.includes('A_PRIVATE_MEMORY_MARK')&&!JSON.stringify(await tool('recall',{query:'A_PRIVATE_MEMORY_MARK'})).includes('A_PRIVATE_MEMORY_MARK'),'and nothing A kept to itself');
    const fact=(await tool('recall',{query:WITHDRAWN})).find(r=>r.statement===WITHDRAWN);assert(fact.shared);await tool('unshare',{id:fact.id});
    assert(!memory.context(identity.forSession(ownerSession)).includes('WITHDRAWN_FACT_MARK'));
+   assert.equal(await canWrite('b',granted),false,'a folder granted to A is closed to B');
    // A Guest who keeps the Guest role across the switch: B's own new Session (the
    // one prepared for B), none of A's history, although Guest Sessions of A exist.
    request=one(await say('mock-visitor','hello B'));assert.equal(record('mock-visitor').agentPreset,'character-guest');
