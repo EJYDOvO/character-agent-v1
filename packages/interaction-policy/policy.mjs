@@ -11,12 +11,16 @@ export const MAX_STYLE_REMINDER_CHARS=4000;
 export const HOST_CONTEXT_SOURCES=Object.freeze(['runtime-context','skill-catalog','time-context','agent-instructions','ptc-mode','todo-reminder','latest-reminder','plugin-reference']);
 export const DEFAULT_HANG_ON_TEXT='还在处理中，稍等一下。';
 export const MAX_HANG_ON_TEXT_CHARS=200;
+// An input can wait behind a long tool call before DSH appends it. Its trusted
+// registration lasts as long as QQ accepts a passive reply to that message.
+export const DEFAULT_INPUT_TTL_MS=3_600_000;
+export const EXPIRED_INPUT_TEXT='刚才那条消息等得太久，结果没有自动发到这里，请再问我一次。';
 const ABSOLUTE_PATH=/^(?:[A-Za-z]:[\\/]|\/|\\\\)/u;
 
 export function options(input={}) {
   const hangOnMs=input.hangOnMs??8000;
-  const result={enabled:input.enabled!==false,hangOnMs,hangOnDraftMs:input.hangOnDraftMs??(Number.isInteger(hangOnMs)?Math.round(hangOnMs/2):0),throttleMs:input.throttleMs??180,maxBubbles:input.maxBubbles??3,chatMaxChars:input.chatMaxChars??240,bubbleTargetChars:input.bubbleTargetChars??300,hangOnText:input.hangOnText??DEFAULT_HANG_ON_TEXT};
-  for(const [key,min,max]of [['hangOnMs',10,300000],['throttleMs',0,5000],['maxBubbles',1,4],['chatMaxChars',20,1000]])if(!Number.isInteger(result[key])||result[key]<min||result[key]>max)throw Error('Invalid interaction option: '+key);
+  const result={enabled:input.enabled!==false,hangOnMs,hangOnDraftMs:input.hangOnDraftMs??(Number.isInteger(hangOnMs)?Math.round(hangOnMs/2):0),throttleMs:input.throttleMs??180,maxBubbles:input.maxBubbles??3,chatMaxChars:input.chatMaxChars??240,bubbleTargetChars:input.bubbleTargetChars??300,hangOnText:input.hangOnText??DEFAULT_HANG_ON_TEXT,inputTtlMs:input.inputTtlMs??DEFAULT_INPUT_TTL_MS};
+  for(const [key,min,max]of [['hangOnMs',10,300000],['throttleMs',0,5000],['maxBubbles',1,4],['chatMaxChars',20,1000],['inputTtlMs',1000,DEFAULT_INPUT_TTL_MS]])if(!Number.isInteger(result[key])||result[key]<min||result[key]>max)throw Error('Invalid interaction option: '+key);
   if(!Number.isInteger(result.hangOnDraftMs)||result.hangOnDraftMs<0||result.hangOnDraftMs>=result.hangOnMs)throw Error('Invalid interaction option: hangOnDraftMs');
   if(typeof result.hangOnText!=='string'||!result.hangOnText.trim()||result.hangOnText.length>MAX_HANG_ON_TEXT_CHARS)throw Error('Invalid hangOnText');
   if(!Number.isInteger(result.bubbleTargetChars)||result.bubbleTargetChars<100||result.bubbleTargetChars>1000)throw Error('Invalid bubbleTargetChars');
@@ -163,10 +167,13 @@ export class Interaction {
   admitInput(message){
     if(!message||typeof message!=='object')throw Error('Native input required');
     this.inputs??=new Map();
-    for(const [key,input]of this.inputs)if(this.clock.now()-input.at>300000)this.inputs.delete(key);
+    // Expired entries stay recognisable until the bounded table needs the room:
+    // event() answers a late input instead of mistaking it for an unknown source.
+    if(this.inputs.size>=100)for(const [key,input]of this.inputs)if(this.expired(input))this.inputs.delete(key);
     if(this.inputs.size>=100)throw Error('Too many pending interaction inputs');
     this.inputs.set(message.id??message,{message,at:this.clock.now()});
   }
+  expired(input){return this.clock.now()-input.at>this.config.inputTtlMs;}
   queue(fn,token=this.token) {
     const run=()=>{if(!this.closed&&!token.cancelled)return fn();};
     this.chain=this.chain.then(()=>this.hold?this.hold.promise.then(run):run()).catch(()=>{this.errors.push('transport-failed');if(this.errors.length>10)this.errors.shift();});return this.chain;
@@ -210,6 +217,12 @@ export class Interaction {
     this.queue(async()=>{
       if(this.token===token&&this.active&&!this.delivered&&this.agent.status==='running'&&!this.transport.waitingForUser?.())await this.transport.sendText(text,{...this.metadata(token,undefined,'status'),transient:true,state,dynamic,cancelled:()=>token.cancelled});
     },token);
+  }
+  // The withheld turn keeps its cancelled token; the notice has its own.
+  expiredNotice(input){
+    this.trace('input-expired',{});if(this.expiredTurn===this.turn)return;this.expiredTurn=this.turn;
+    this.beginReply(input);const token=ticket();
+    this.queue(()=>this.transport?.sendText(EXPIRED_INPUT_TEXT,{...this.metadata(token,undefined,'status'),transient:true,cancelled:()=>token.cancelled}),token);
   }
   trace(event,fields={}){try{this.transport?.trace?.(event,{turn:this.turn,reply:this.reply,...fields});}catch{}}
   // One reply context per admitted input: its own bubble budget and numbering,
@@ -324,13 +337,14 @@ export class Interaction {
       if(HOST_CONTEXT_SOURCES.includes(incoming.source?.kind))return;
       // A Worker started from an admitted reply continues that reply when it
       // settles, however long it ran. Unknown children stay background.
-      const child=this.settledChild(incoming),key=incoming?.id??incoming;
+      const child=this.settledChild(incoming),key=incoming?.id??incoming;let late=false;
       if(this.transport?.requireIngress){
         const admitted=this.inputs?.get(key);
         this.inputs?.delete(key);
-        this.background=!child&&(!admitted||this.clock.now()-admitted.at>300000);
+        late=!child&&!!admitted&&this.expired(admitted);
+        this.background=!child&&(!admitted||late);
       }else this.background=!child&&incoming.source?.kind!==undefined&&incoming.source.kind!=='user';
-      if(this.background)this.invalidate();else if(this.token.cancelled){this.token=ticket();this.suppressSettlement=false;}
+      if(this.background){this.invalidate();if(late)this.expiredNotice(key);}else if(this.token.cancelled){this.token=ticket();this.suppressSettlement=false;}
       if(!this.background&&this.active){const input=child?child.input:key;if(this.replyCtx&&(this.replyCtx.input!==undefined||this.replyCtx.seq>0))this.beginReply(input);else if(this.replyCtx)this.replyCtx.input=input;if(!child&&this.replyCtx)this.replyCtx.text=textOf(incoming).slice(-1500);}
     }
     if(event.type!=='turn/start'&&d.turn!==undefined&&this.turn!==undefined&&d.turn!==this.turn)return;
