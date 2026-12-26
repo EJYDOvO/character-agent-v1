@@ -61,6 +61,23 @@ node scripts/macos-service.cjs unlock --home <HOME>
 
 设置好上文的宿主和 QQTK 路径后，单独运行 `node scripts/run-macos-switch.mjs` 验证角色隔离、切回后的会话续接和强制中断恢复。它与五项门禁共用测试目录索引，须顺序运行。Windows 可手动触发 Native Host gates，设 `hosted=true` 并指定配套 `qqtk_ref`，在临时运行器上校验安装包和签名后解压测试。两端均使用隔离数据和模拟消息、模型。
 
+## DSH 更新检查
+
+开始宿主适配、发布或升级实例前执行。只跟进官方桌面稳定版，发现新版先报告差异，下载和升级另行确认。
+
+1. 以官方桌面更新源的 `version`、`releaseDate`、`sha512` 为准，两个平台分别核对：
+
+   ```sh
+   curl -fsS -m 15 https://download.deepseek.com/dsh-desk/feeds/mac-arm64/stable-mac.yml
+   curl -fsS -m 15 https://download.deepseek.com/dsh-desk/feeds/win-x64/stable.yml
+   ```
+
+   [GitHub Releases](https://github.com/deepseek-ai/deepseek-harness/releases) 和 npm 会先出现 alpha 版，只作参考。当前固定版本见 [native-host-pin.json](evidence/native-host-pin.json)。
+2. 阅读发布说明和两个 tag 之间的提交，重点核对工具注册、权限与审批、会话格式、子 Agent、Schedule 和 Creator 结构。
+3. 改动不涉及上述接口时，更新两仓固定值并重跑门禁。接口有调整时单独立项适配。alpha 版只记录差异，不适配。
+4. 依次核对安装包 SHA-512 与官方签名，与旧版并存解压，`verify-host.cjs --write-pin` 写入固定值，运行两仓回归、五项门禁、切换测试和[能力对照](#宿主能力对照)。
+5. 全部通过后，停机备份实例再升级。任一项失败则实例保持原版本。
+
 ## 宿主能力对照
 
 两个官方签名宿主可重复对照，使用隔离 Home 和本地模拟模型，不需要 QQ、账号或付费模型：
