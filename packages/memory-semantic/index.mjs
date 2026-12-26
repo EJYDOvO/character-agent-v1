@@ -16,9 +16,9 @@ import fs from 'node:fs';
 
 // The sidecar must never be the Memory Core database or one of its journal files, under any spelling:
 // relative segments, hard links and directory links included. Same file = same device and inode, or the
-// same real path for files that do not exist yet.
+// same real path for files that do not exist yet. NTFS ids exceed 2^53, so they are compared as bigints.
 function sameFile(a,b){
- try{const x=fs.statSync(a),y=fs.statSync(b);if(x.ino&&y.ino)return x.dev===y.dev&&x.ino===y.ino;}catch{}
+ try{const x=fs.statSync(a,{bigint:true}),y=fs.statSync(b,{bigint:true});if(x.ino&&y.ino)return x.dev===y.dev&&x.ino===y.ino;}catch{}
  const real=p=>{try{return fs.realpathSync.native(p);}catch{try{return path.join(fs.realpathSync.native(path.dirname(p)),path.basename(p));}catch{return path.resolve(p);}}};
  const ra=real(a),rb=real(b);return process.platform==='win32'?ra.toLowerCase()===rb.toLowerCase():ra===rb;
 }

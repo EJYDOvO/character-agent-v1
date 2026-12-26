@@ -550,3 +550,19 @@ test('a request that meets a worker which just died restarts it once instead of 
   assert.equal(p.usage().starts,4);
  }finally{p.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('neighbouring 64-bit file ids, as NTFS assigns them, are not mistaken for the same file',t=>{
+ const w=world();try{
+  w.runtime.close();const core=path.join(w.dir,'memory.sqlite'),real=fs.statSync,ids=new Map();
+  // Distinct as bigints, equal once rounded to a double.
+  const first=(40n<<48n)|1235n;assert.equal(Number(first),Number(first+1n));
+  t.mock.method(fs,'statSync',(file,options)=>{
+   const s=real(file,options),key=String(real(file,{bigint:true}).ino);if(!ids.has(key))ids.set(key,first+BigInt(ids.size));
+   const ino=ids.get(key);return Object.assign(Object.create(s),{dev:s.dev,ino:options?.bigint?ino:Number(ino)});
+  });
+  w.runtime=attach(w.store,{mode:'active',indexFile:w.indexFile,model:MODEL,indexIntervalMs:3600000},{provider:w.provider});
+  assert(ids.size>=2,'both files were compared by id');w.runtime.close();
+  const link=path.join(w.dir,'alias.sqlite');fs.linkSync(core,link);
+  assert.throws(()=>attach(w.store,{mode:'active',indexFile:link,model:MODEL},{provider:w.provider}),/Memory Core database/,'a hard link is still recognised');
+ }finally{t.mock.restoreAll();w.close();}
+});
