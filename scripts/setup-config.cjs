@@ -61,6 +61,7 @@ function writeConfig(file, a, {runtimeRoot}) {
     // portable requires both identifiers even while QQ is off.
     qq: {enabled: a['qq-app-id'] !== undefined, appId: a['qq-app-id'] ?? 'not-configured', ownerId: a['qq-owner-id'] ?? 'not-configured', appSecretEnv: 'QQ_APP_SECRET'},
     interaction: {enabled: true},
+    inspector: {enabled: true, writable: false}, // the memory view of the management page
   };
   fs.mkdirSync(path.dirname(file), {recursive: true, mode: 0o700});
   fs.writeFileSync(file, JSON.stringify(config, null, 2) + '\n', {flag: 'wx', mode: 0o600});

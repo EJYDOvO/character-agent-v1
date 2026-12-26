@@ -1,0 +1,195 @@
+// The Owner's management page. It keeps no data: every view is read again from
+// the Host. All content goes in as text nodes; markup is never built from it.
+const CONSOLE = '/character/api', MEMORY = '/memory-inspector/api', MANAGER = '/character-manager/api';
+const REFRESH_MS = 30000, PAGE = 20, USAGE_DAYS = 7;
+
+const UNAVAILABLE = {not_loaded: '未启用', failed: '读取失败', timeout: '读取超时'};
+const CONNECTION = {ready: '已连接', connecting: '正在连接', disconnected: '已断开，等待重连', detached: '未接入', unknown: '状态未知'};
+const DELIVERY = {unknown: '结果未知', partial: '只发出一部分', 'not-sent': '没有发出', pending: '长时间没有发出'};
+const EVENTS = {scheduled_reminder: '提醒', task_activity: '任务进度', task_completed: '任务结果'};
+const TASK = {running: '运行中', active: '等待下次', paused: '已暂停', ended: '已结束', cancelled: '已取消', failed: '创建失败', creating: '正在创建', schedule_mismatch: '计划不一致'};
+const RUN = {running: '运行中', completed: '已完成', failed: '失败', interrupted: '已中断', needs_review: '需要检查', cancelled: '已取消', unrecorded: '没有记录'};
+const USE = {chat: '聊天', task: '长期任务', visitor: '其他账号', other: '未归属'};
+const LAYERS = [['l1', 'L1 经历'], ['l2', 'L2 长期'], ['l3', 'L3 核心']];
+const MEMORY_WORDS = {interaction: '互动经历', task_result: '任务结果', semantic: '语义事实', episodic: '经历记忆', procedural: '操作方法', active: '有效', confirmed: '已确认', supported: '有证据支持', uncertain: '待确认',
+  retired: '已失效', invalidated: '证据已失效', forgotten: '已遗忘', superseded: '已修订', expired: '已过期', merged: '已合并', character: '角色模式', assistant: '助手模式', off: '通用模式'};
+const word = (words, value) => (Object.hasOwn(words, value) ? words[value] : String(value ?? ''));
+const time = value => (value ? new Date(value).toLocaleString('zh-CN') : '');
+const number = value => value.toLocaleString('en-US');
+const daysBefore = (date, days) => new Date(Date.parse(date) - days * 86400000).toISOString().slice(0, 10);
+
+class Disabled extends Error {}
+
+export function start({document, fetch, setInterval, clearInterval}) {
+  const at = id => document.getElementById(id), main = at('main');
+  const el = (tag, props = {}, ...children) => {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props)) {
+      if (key === 'onclick' || key === 'onsubmit' || key === 'onchange') node.addEventListener(key.slice(2), value);
+      else if (value !== undefined && value !== false) node.setAttribute(key, value === true ? '' : value);
+    }
+    node.append(...children.flat(9).filter(child => child !== null && child !== undefined && child !== false).map(child => (typeof child === 'object' ? child : document.createTextNode(child))));
+    return node;
+  };
+  const muted = (...text) => el('span', {class: 'muted'}, ...text), button = (label, onclick, props = {}) => el('button', {type: 'button', onclick, ...props}, label);
+  const table = (heads, rows) => el('div', {class: 'scroll'}, el('table', {}, el('thead', {}, el('tr', {}, heads.map(h => el('th', {scope: 'col'}, h)))), el('tbody', {}, rows.map(cells => el('tr', {}, cells.map(c => el('td', {}, c)))))));
+
+  // `view` changes with every navigation; an answer for an older one is dropped.
+  let current = 'overview', view = 0, timer, busy = new Set();
+  const memory = {context: '', layer: 'l2', query: '', offset: 0};
+  const notice = text => at('notice').replaceChildren(...(text ? [document.createTextNode(text)] : []));
+
+  async function call(path, operation, args = {}) {
+    let response;
+    try { response = await fetch(path, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({operation, ...args})}); } catch {
+      throw Error('连不上 Host，它可能已经停止或正在重启。在终端运行 dsh-character.cjs status 查看；重启后需要用新的登录链接打开。');
+    }
+    if (response.status === 401) throw Error('登录已失效。请用登录链接重新打开 DSH 网页，再回到这里。');
+    if ([404, 405].includes(response.status) || !response.headers.get('content-type')?.startsWith('application/json')) throw new Disabled('not enabled');
+    const body = await response.json();
+    if (!response.ok) throw Error(String(body.error ?? '请求没有成功'));
+    return body;
+  }
+
+  function part(value, show) { return value.state === 'ok' ? show(value) : [el('strong', {class: value.reason === 'not_loaded' ? 'muted' : 'bad'}, word(UNAVAILABLE, value.reason))]; }
+  const card = (title, body) => el('section', {class: 'card'}, muted(title), body);
+
+  async function overview() {
+    const status = await call(CONSOLE, 'status');
+    // Usage has its own request: old Sessions can make it slow or incomplete.
+    const usage = status.usage.state === 'ok' ? await call(CONSOLE, 'usage', {from: daysBefore(status.usage.date, USAGE_DAYS - 1), to: status.usage.date}) : null;
+    return [
+      el('div', {class: 'cards'},
+        card('Host', part(status.host, v => [el('strong', {}, '运行中'), muted('启动于 ' + time(v.startedAt))])),
+        card('QQ', part(status.qq, v => [el('strong', {class: v.connection === 'ready' ? undefined : 'warn'}, word(CONNECTION, v.connection)), v.changedAt && muted(time(v.changedAt))])),
+        card('当前角色', part(status.character, v => [el('strong', {}, v.id)])),
+        card('任务', part(status.tasks, v => [el('strong', {}, `${v.running} 个运行中`), muted(`共 ${v.total} 个`)])),
+        card('今天的用量', part(status.usage, v => [el('strong', {}, number(v.today.input + v.today.output + v.today.cacheRead + v.today.cacheWrite) + ' token'), muted(`${number(v.today.calls)} 次模型调用`)]))),
+      el('h2', {}, '异常投递'),
+      part(status.deliveries, v => (v.items.length
+        ? v.items.map(item => el('div', {class: 'item'}, el('div', {class: 'row'}, el('span', {class: 'tag'}, word(EVENTS, item.kind)), el('span', {class: 'warn'}, word(DELIVERY, item.status)), muted(time(item.at)))))
+        : [muted('没有。')])),
+      el('h2', {}, `最近 ${USAGE_DAYS} 天用量`), usage ? usageView(usage) : muted('暂时读不到。'),
+    ];
+  }
+
+  function usageView({rows, totals, pending, unreadable}) {
+    const heads = first => [first, '调用', '输入', '输出', '缓存读', '缓存写'], keys = ['calls', 'input', 'output', 'cacheRead', 'cacheWrite'];
+    const grouped = name => {
+      const groups = new Map();
+      for (const row of rows) { const key = name(row), sum = groups.get(key) ?? keys.map(() => 0); groups.set(key, sum.map((value, i) => value + row[keys[i]])); }
+      return [...groups].map(([key, sum]) => [key, ...sum.map(number)]);
+    };
+    if (!rows.length && !pending) return [muted('还没有模型调用。')];
+    return [
+      table(heads('日期'), grouped(row => row.date).sort((a, b) => (a[0] < b[0] ? 1 : -1))),
+      table(heads('归属'), grouped(row => (row.characterId ? `${row.characterId} · ${word(USE, row.kind)}` : word(USE, row.kind)))),
+      totals.unreported > 0 && el('p', {class: 'warn'}, `${number(totals.unreported)} 次没有报告用量，实际消耗比表里多。`),
+      pending > 0 && el('p', {class: 'warn'}, `还有 ${number(pending)} 个旧会话没有算进来，刷新会继续读取。`),
+      unreadable > 0 && el('p', {class: 'warn'}, `${number(unreadable)} 个会话读不出来，没有计入。`),
+      el('p', {class: 'muted'}, '不含会话标题、记忆整理等会话以外的模型调用。'),
+    ];
+  }
+
+  async function tasks() {
+    const {tasks: value} = await call(CONSOLE, 'status');
+    if (value.state !== 'ok') return el('p', {}, value.reason === 'not_loaded' ? '长期任务没有启用。' : `任务${word(UNAVAILABLE, value.reason)}，稍后刷新重试。`);
+    if (!value.items.length) return el('p', {}, '还没有长期任务。在聊天里让角色创建。');
+    return value.items.map(task => el('article', {class: 'item'},
+      el('div', {class: 'row'}, el('h3', {}, task.title), el('span', {class: 'tag'}, word(TASK, task.state)), task.attention > 0 && el('span', {class: 'warn'}, `通知异常 ${task.attention}`)),
+      el('p', {class: 'muted'}, task.nextAt ? '下次：' + time(task.nextAt) : '没有下次执行'),
+      task.lastRun && el('p', {class: 'muted'}, `最近一次：${word(RUN, task.lastRun.status)} · ${time(task.lastRun.endedAt ?? task.lastRun.startedAt ?? task.lastRun.occurrenceAt)}`)));
+  }
+
+  async function memories() {
+    let list;
+    try { list = await call(MEMORY, 'contexts'); } catch (error) { if (error instanceof Disabled) return el('p', {}, '记忆查看没有启用。它由私有配置里的 inspector.enabled 控制，默认只读。'); throw error; }
+    const {contexts} = list;
+    if (!contexts.length) return el('p', {}, '现在没有可以查看的会话。先在 QQ 里和角色说一句话，再刷新。');
+    if (!contexts.some(c => c.id === memory.context)) { memory.context = contexts[0].id; memory.offset = 0; }
+    const change = values => () => { Object.assign(memory, {offset: 0}, values); return open('memory'); };
+    const filter = {layer: memory.layer, query: memory.query, offset: memory.offset, limit: PAGE};
+    const found = await call(MEMORY, 'browse', {context: memory.context, filter}), last = memory.offset + PAGE >= found.total;
+    const query = el('input', {type: 'search', 'aria-label': '搜索记忆', placeholder: '搜索正文', maxlength: '200', value: memory.query});
+    return [
+      el('div', {class: 'row item'},
+        contexts.length > 1 && el('select', {'aria-label': '会话', onchange: event => change({context: event.target.value})()}, contexts.map(c => el('option', {value: c.id, selected: c.id === memory.context}, `${c.agent} · ${word(MEMORY_WORDS, c.mode)}`))),
+        LAYERS.map(([id, label]) => button(label, change({layer: id}), {'aria-pressed': String(id === memory.layer)})),
+        el('form', {class: 'row', onsubmit: event => { event.preventDefault(); return change({query: query.value})(); }}, query, el('button', {type: 'submit'}, '搜索'))),
+      found.items.map(item => memoryItem(item)),
+      !found.items.length && el('p', {}, '没有匹配的记录。'),
+      el('div', {class: 'row item'}, button('上一页', change({offset: Math.max(0, memory.offset - PAGE)}), {disabled: memory.offset === 0}), button('下一页', change({offset: memory.offset + PAGE}), {disabled: last}),
+        muted(`共 ${number(found.total)} 条，第 ${Math.floor(memory.offset / PAGE) + 1} 页`)),
+      el('p', {class: 'muted'}, '这里只能查看。纠正或遗忘请在 DSH 设置的“记忆管理”里操作。'),
+    ];
+  }
+
+  function memoryItem(item) {
+    const text = item.statement ?? item.body, more = el('div', {});
+    const words = [word(MEMORY_WORDS, item.kind), word(MEMORY_WORDS, item.status), time(item.updated_at ?? item.at)].filter(Boolean).join(' · ');
+    const sources = () => guarded(async stale => {
+      const detail = await call(MEMORY, 'detail', {context: memory.context, id: item.id});
+      if (stale()) return;
+      more.replaceChildren(el('p', {class: 'muted'}, `来源（${detail.evidence.length} 条）`), ...detail.evidence.map(e => el('p', {class: 'text'}, e.body || '正文已隐藏', ' ', muted(time(e.at)))));
+    });
+    return el('article', {class: 'item'}, el('p', {class: 'text'}, text || '正文已隐藏'), el('div', {class: 'row'}, muted(words), memory.layer !== 'l1' && button('查看来源', sources)), more);
+  }
+
+  async function characters() {
+    let list;
+    try { list = await call(MANAGER, 'list'); } catch (error) {
+      if (!(error instanceof Disabled)) throw error;
+      const {character} = await call(CONSOLE, 'status');
+      return el('p', {}, character.state === 'ok' ? `当前角色：${character.id}。` : '', '多角色管理没有启用，这个安装只有一个角色。');
+    }
+    const box = el('div', {}), pending = list.switch.pending, result = list.switch.result;
+    const ask = target => box.replaceChildren(el('section', {class: 'item confirm', role: 'group', 'aria-label': '确认切换'},
+      el('p', {}, `切换到「${target.name}」？QQ 会断开约 30 秒，桌面窗口会关闭后重新打开。当前角色设的提醒和长期任务在切换后不会执行。`),
+      el('div', {class: 'row'}, button('确定切换', () => confirm(target)), button('取消', () => box.replaceChildren()))));
+    let sent = false;
+    const confirm = target => {
+      if (sent) return undefined;
+      sent = true;
+      return guarded(async () => {
+        try { await call(MANAGER, 'switch', {id: target.id}); } catch (error) { sent = false; throw error; }
+        clearInterval(timer); view++;
+        main.replaceChildren(el('section', {class: 'item'}, el('h3', {}, `正在切换到「${target.name}」`), el('p', {}, 'Host 会重启，这个页面随后会失效。请稍后从桌面应用或新的登录链接重新打开。')));
+      });
+    };
+    return [
+      box,
+      pending && el('p', {class: 'warn'}, '有一次切换正在进行，请等它完成。'),
+      result && el('p', {class: result.ok ? 'muted' : 'warn'}, `最近一次切换${result.target ? `到「${result.target}」` : ''}：${result.ok ? '成功' : `失败${result.reason ? `（${result.reason}）` : ''}`}${result.at ? ' · ' + time(result.at) : ''}`),
+      list.profileWarnings.map(text => el('p', {class: 'warn'}, text)),
+      list.characters.filter(c => !c.archived).map(c => el('article', {class: 'item'},
+        el('div', {class: 'row'}, el('h3', {}, c.name), muted(c.id), c.current && el('span', {class: 'tag'}, '当前'), c.publicPending && el('span', {class: 'warn'}, '公开版待确认'), c.warningCount > 0 && muted(`${c.warningCount} 条提示`)),
+        c.error && el('p', {class: 'bad'}, c.error),
+        !c.current && !c.error && el('div', {class: 'row'}, button(`切换到 ${c.name}`, () => ask(c), {disabled: !!pending})))),
+      el('p', {class: 'muted'}, '导入、编辑和确认公开版请在 DSH 设置的“角色管理”里操作。'),
+    ];
+  }
+
+  const VIEWS = {overview: ['概览', overview], tasks: ['任务', tasks], memory: ['记忆', memories], characters: ['角色', characters]};
+
+  function guarded(run) {
+    const mine = view, stale = () => mine !== view, work = (async () => {
+      try { await run(stale); if (!stale()) notice(''); } catch (error) { if (!stale()) notice(error instanceof Disabled ? '这项功能没有启用。' : error.message); }
+    })();
+    busy.add(work); work.finally(() => busy.delete(work));
+    return work;
+  }
+  function open(name, {quiet = false} = {}) {
+    if (!quiet) { view++; current = name; }
+    at('nav').replaceChildren(...Object.entries(VIEWS).map(([id, [label]]) => button(label, () => { main.replaceChildren(muted('正在读取…')); return open(id); }, {'aria-current': id === current ? 'page' : undefined})));
+    return guarded(async stale => {
+      const content = await VIEWS[current][1]();
+      if (stale()) return;
+      main.replaceChildren(...[content].flat(9).filter(Boolean));
+      at('updated').replaceChildren(document.createTextNode('更新于 ' + new Date().toLocaleTimeString('zh-CN')));
+    });
+  }
+
+  at('refresh').addEventListener('click', () => open(current));
+  timer = setInterval(() => { if (!document.hidden && ['overview', 'tasks'].includes(current) && !busy.size) return open(current, {quiet: true}); return undefined; }, REFRESH_MS);
+  return {ready: open('overview'), async idle() { while (busy.size) await Promise.all(busy); }};
+}

@@ -2,7 +2,8 @@
 // scripts/run-*.ps1 launchers; same staging, phases, timeouts and assertions).
 //   node scripts/run-gate.cjs <gate> [gate args...]
 // Gates: lifecycle, inspector, roles, schedule-restart, character-manager,
-//        communication, interaction, semantic, schedule-migration.
+//        communication, interaction, semantic, schedule-migration,
+//        web-console (needs Chrome, or DSH_TEST_BROWSER).
 // Each Host is started in Node mode (ELECTRON_RUN_AS_NODE=1) on an isolated
 // Home; only the Host's own process tree is stopped. Exit 0 only after every
 // phase reported ok. Synthetic model/QQ transport; never production data.
@@ -154,6 +155,16 @@ const GATES={
    if(!reported)throw Error('Isolated probe timed out or failed to load; inspect private stderr log');
    const r=readJson(run.result);if(r.runId!==run.runId)throw Error('Stale probe result');
    print(r);if(!r.ok)throw Error('Isolated Interaction assertions failed');
+  }finally{await stopHost(child);}
+ },
+ // The Owner page in a headless browser; screenshots stay in the isolated Home.
+ async 'web-console'(){
+  stage('stage-web-console.cjs');const run=runFile('web-console');
+  const {child,reported}=await runHost({home:run.home,profile:'inspector',resolver:'lifecycle-sdk-resolver.mjs',result:run.result,timeoutSeconds:120,log:'host'});
+  try{
+   if(!reported)throw Error('Isolated probe timed out or failed to load; inspect private stderr log');
+   const r=readJson(run.result);if(r.runId!==run.runId)throw Error('Stale probe result');
+   print(r);if(!r.ok)throw Error('Isolated Owner page assertions failed');
   }finally{await stopHost(child);}
  },
  async interaction(){
