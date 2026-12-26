@@ -156,6 +156,27 @@ export function apply(ctx,config){
      assert.equal(bySession.get(cold.id).model,'fixture-switched','the switched Worker runs on its new route');assert.equal(bySession.get(cold.id).tools,toolsBefore,'a model switch does not change Worker tools');
      assert.throws(()=>ctx.characterIdentity.forSession(cold.id));assert.equal(root.model.current().model,'fixture','a Worker switch does not touch the Root route');assert.equal(ctx.agentPresets.composedPreset(cold.ctx),id);assert.equal(ctx.tools.checkGuards({agent:cold}),undefined);assert(ctx.tools.get('worker_fixture_tool',cold));const beforeCold=nativeToolExecutions.get(cold.id)??0;cold.followup(createUserMessage({content:[{type:'text',text:'invoke-configured-tool after cold recovery'}],source:{kind:'fixture'}}));await cold.whenIdle();assert.equal(nativeToolExecutions.get(cold.id),beforeCold+1);await settlement.settle(cold.id);}
    }
+   // The Owner can switch the Host root to PTC while running (the profile is live-reloaded).
+   // A global tool registered then must stay out of reach of live and new Workers.
+   const profile=config.cwd+'/profiles/inspector/cordis.patch.yml',original=fs.readFileSync(profile,'utf8');
+   const until=async(test,what)=>{for(let i=0;i<100;i++){try{if(test())return;}catch{}await new Promise(r=>setTimeout(r,100));}throw Error('Host root did not switch: '+what);};
+   const isPtc=()=>{const names=ctx.tools.getAll().map(t=>t.name);return names.length===1&&names[0]==='run_code';},put=text=>{fs.writeFileSync(profile+'.next',text);fs.renameSync(profile+'.next',profile);};
+   const live=await create('worker-general');
+   try{
+    put(original.replace(/\n*$/,'\n')+'- id: tool-registry-native\n  disabled: true\n- id: tool-registry-ptc\n  disabled: false\n');await until(isPtc,'PTC');
+    const remove=ctx.tools.register(globalTool('late_global_fixture')),before=globalEffects;
+    for(const worker of [live,await create('worker-general')]){
+     assert(!toolNames(ctx,worker).includes('late_global_fixture'),'a global tool registered under a PTC root is not offered');
+     const allow=worker.ctx.on('tools/pre-execute',()=>({kind:'allow'})),ran=nativeToolExecutions.get(worker.id)??0;
+     for(const prompt of ['attack-late-global','attack-global-tool','invoke-configured-tool']){worker.followup(createUserMessage({content:[{type:'text',text:prompt}],source:{kind:'fixture'}}));await worker.whenIdle();}
+     allow();assert(worker.session.snapshotEvents().some(e=>e.type==='assistant/message'&&e.data?.message?.content?.some(b=>b.type==='tool-call'&&b.name==='late_global_fixture')),'PTC attack was not submitted');
+     assert.equal(globalEffects,before,'a Host-global tool executed for a Worker under a PTC root');
+     assert.equal(nativeToolExecutions.get(worker.id),ran+1,'Preset tools keep working under a PTC root');
+    }
+    remove();
+   }finally{put(original);}
+   await until(()=>ctx.tools.getAll().length>1,'native');assert(ctx.tools.get('global_write_fixture'));assert(!toolNames(ctx,live).includes('global_write_fixture'));
+   report.checks.push('Live switch of the Host root to PTC and back: global tools registered meanwhile are neither offered to nor executed for live and new Workers; Preset tools keep working');
    report.checks.push(`${ids.length} actual native independent Presets: configured tools execute, no parent history/Persona or inherited QQ/Memory/Long Tasks authority`);
    report.checks.push('Native model switch of an existing Worker (subagents.selectModel) runs it on the new route with the same Preset, tools and isolation; the Root route is unchanged; the route survives Host restart');
    report.checks.push('Every WorkerResult reaches the Root as a native subagent-settled message');
