@@ -1,0 +1,3198 @@
+diff --git a/dist/features/approval-channel.js b/dist/features/approval-channel.js
+index 15182b6..73f8102 100644
+--- a/dist/features/approval-channel.js
++++ b/dist/features/approval-channel.js
+@@ -1,142 +1,4 @@
+-import { decodeButtonData } from "./button-utils.js";
+-import { buildApprovalKeyboard, buildApprovalText } from "./approval-renderer.js";
+-const COMMAND_CLIP = 500;
+-/**
+- * 从 session log 按 callId 找回被 gate 的命令（审批请求本身不重复携带 arguments）。
+- * 对齐 TUI/web 的 `commandOf` 语义。
+- */
+-function commandOf(req) {
+-    if (req.callId === undefined)
+-        return undefined;
+-    const events = req.agent.session.events;
+-    for (let i = events.length - 1; i >= 0; i -= 1) {
+-        const event = events[i];
+-        if (!event || event.type !== 'tool/call')
+-            continue;
+-        const data = event.data;
+-        if (String(data?.callId) !== String(req.callId))
+-            continue;
+-        const raw = data?.arguments;
+-        if (typeof raw !== 'string')
+-            return undefined;
+-        try {
+-            const parsed = JSON.parse(raw);
+-            if (parsed !== null && typeof parsed === 'object' && 'command' in parsed) {
+-                const command = parsed.command;
+-                if (typeof command === 'string')
+-                    return command;
+-            }
+-        }
+-        catch {
+-            // 非 JSON，回退到原始字符串
+-        }
+-        return raw.length <= COMMAND_CLIP ? raw : `${raw.slice(0, COMMAND_CLIP)}…`;
+-    }
+-    return undefined;
+-}
++// Retired internal entry: native Approval now uses Agent I/O openHITL().
+ export class ApprovalChannel {
+-    pending = new Map();
+-    manager;
+-    sender;
+-    logger;
+-    constructor(manager, sender, logger) {
+-        this.manager = manager;
+-        this.sender = sender;
+-        this.logger = logger;
+-    }
+-    /**
+-     * 注册 approval/request waterfall answerer。approval 服务未挂载时优雅禁用。
+-     */
+-    install(ctx) {
+-        let hasApproval = false;
+-        try {
+-            hasApproval = ctx.get('approval') !== undefined;
+-        }
+-        catch {
+-            hasApproval = false;
+-        }
+-        if (!hasApproval) {
+-            this.logger.debug('im-qqbot: approval service unavailable — approval channel disabled');
+-            return;
+-        }
+-        const self = this;
+-        ctx.on('approval/request', (req, next) => {
+-            const request = req;
+-            const nextFn = next;
+-            const record = self.manager.findBySessionId(request.agent.id);
+-            if (record)
+-                return self.park(record, request);
+-            return nextFn();
+-        }, { prepend: true });
+-        this.logger.info('im-qqbot: QQ approval channel installed');
+-    }
+-    /** 会话回收时清理其 pending 审批，避免 Promise 悬挂 */
+-    cancelPending(sessionKey) {
+-        const entry = this.pending.get(sessionKey);
+-        if (!entry)
+-            return;
+-        this.pending.delete(sessionKey);
+-        this.removeAbort(entry);
+-        entry.resolve('cancelled');
+-    }
+-    /** 按钮点击决策：解码 button_data，settle pending 审批 */
+-    handleInteraction(event) {
+-        const peerId = event.group_openid ?? event.user_openid;
+-        if (!peerId)
+-            return false;
+-        const scope = event.group_openid ? 'group' : 'c2c';
+-        const record = this.manager.getSessionRecord(scope, peerId);
+-        if (!record)
+-            return false;
+-        const entry = this.pending.get(record.sessionKey);
+-        if (!entry)
+-            return false;
+-        const data = event.data?.resolved?.button_data;
+-        if (!data)
+-            return false;
+-        const button = decodeButtonData(data);
+-        if (!button || button.t !== 'approval')
+-            return false;
+-        this.pending.delete(record.sessionKey);
+-        this.removeAbort(entry);
+-        entry.resolve(button.d === 'allow' ? 'allowed-once' : 'rejected');
+-        return true;
+-    }
+-    /** 走 QQ 通道：发审批消息 + 挂起 Promise，等待用户决策 */
+-    async park(record, request) {
+-        const key = record.sessionKey;
+-        // 会话回收/取消可能在发送前发生：signal 已 abort 则直接失败
+-        if (request.signal?.aborted)
+-            return 'cancelled';
+-        const command = commandOf(request);
+-        try {
+-            await this.sender.sendMarkdown(record.replyTarget, buildApprovalText(request, command), { keyboard: buildApprovalKeyboard() });
+-        }
+-        catch (err) {
+-            const msg = err instanceof Error ? err.message : String(err);
+-            this.logger.error(`im-qqbot: approval send failed key=${key}: ${msg}`);
+-            return 'unavailable'; // 无法呈现审批，fail-closed
+-        }
+-        return new Promise((resolve) => {
+-            const entry = { record, request, resolve };
+-            if (request.signal) {
+-                const onAbort = () => {
+-                    if (this.pending.get(key) !== entry)
+-                        return;
+-                    this.pending.delete(key);
+-                    resolve('cancelled');
+-                };
+-                entry.onAbort = onAbort;
+-                request.signal.addEventListener('abort', onAbort, { once: true });
+-            }
+-            this.pending.set(key, entry);
+-            this.logger.info(`im-qqbot: approval sent to QQ, waiting for decision key=${key}`);
+-        });
+-    }
+-    removeAbort(entry) {
+-        if (entry.onAbort && entry.request.signal) {
+-            entry.request.signal.removeEventListener('abort', entry.onAbort);
+-        }
+-    }
++    constructor() { throw new Error('Legacy QQ ApprovalChannel is retired; use conversation.openHITL'); }
+ }
+-//# sourceMappingURL=approval-channel.js.map
+\ No newline at end of file
+diff --git a/dist/features/approval-renderer.js b/dist/features/approval-renderer.js
+index ad00ad3..0d9965d 100644
+--- a/dist/features/approval-renderer.js
++++ b/dist/features/approval-renderer.js
+@@ -1,5 +1,8 @@
+-import { encodeButtonData } from "./button-utils.js";
+-/** 把审批请求渲染成 QQ 文本（含被 gate 的命令回显） */
++/**
++ * 把审批请求渲染成 QQ 文本（含被 gate 的命令回显）。按钮（允许一次 / 拒绝）由
++ * HITL Bridge 签发、QQ Adapter 渲染为键盘；dsh 审批结果为闭合集合
++ * （allowed-once/rejected/cancelled/unavailable），没有 allow-always。
++ */
+ export function buildApprovalText(request, command) {
+     const lines = ['🔐 **执行审批**', ''];
+     lines.push(`🔧 工具: ${request.toolName}`);
+@@ -17,36 +20,3 @@ export function buildApprovalText(request, command) {
+     lines.push('> 👇 点击下方按钮确认是否允许执行');
+     return lines.join('\n');
+ }
+-/**
+- * 构建审批键盘：两按钮（允许一次 / 拒绝）。
+- *
+- * dsh 审批协议 outcome 是闭合集合（allowed-once/rejected/cancelled/unavailable），
+- * 无 allow-always，因此只提供两个按钮；`group_id` 相同实现单选互斥变灰。
+- * button_data 编码 `{"t":"approval","d":"allow"|"deny"}`，由分发器解码。
+- */
+-export function buildApprovalKeyboard() {
+-    const allow = {
+-        id: 'approval-allow',
+-        render_data: { label: '✅ 允许一次', visited_label: '✓ 已允许', style: 1 },
+-        action: {
+-            type: 1,
+-            permission: { type: 2 },
+-            click_limit: 1,
+-            data: encodeButtonData({ t: 'approval', d: 'allow' }),
+-        },
+-        group_id: 'approval',
+-    };
+-    const deny = {
+-        id: 'approval-deny',
+-        render_data: { label: '❌ 拒绝', visited_label: '✓ 已拒绝', style: 0 },
+-        action: {
+-            type: 1,
+-            permission: { type: 2 },
+-            click_limit: 1,
+-            data: encodeButtonData({ t: 'approval', d: 'deny' }),
+-        },
+-        group_id: 'approval',
+-    };
+-    return { content: { rows: [{ buttons: [allow, deny] }] } };
+-}
+-//# sourceMappingURL=approval-renderer.js.map
+\ No newline at end of file
+diff --git a/dist/features/question-channel.js b/dist/features/question-channel.js
+index 3d2811c..4927485 100644
+--- a/dist/features/question-channel.js
++++ b/dist/features/question-channel.js
+@@ -1,234 +1,4 @@
+-import { parseAnswer } from "./answer-parser.js";
+-import { buildKeyboard, formatQuestion } from "./question-renderer.js";
+-import { decodeButtonData } from "./button-utils.js";
+-// ── 错误语义（对齐 dsh-user-questions 的 UserQuestionError code 约定） ──
+-/** 问答中断错误码：上层（如 plan-mode）按 code 区分「用户未作答」与普通发送/网络错误 */
+-const ASK_ABORTED = 'ASK_ABORTED';
+-class QuestionChannelError extends Error {
+-    code;
+-    constructor(message, code) {
+-        super(message);
+-        this.code = code;
+-        this.name = 'QuestionChannelError';
+-    }
+-}
++// Retired internal entry: native questions now use Agent I/O openHITL().
+ export class QuestionChannel {
+-    pending = new Map();
+-    uq;
+-    origAsk;
+-    manager;
+-    sender;
+-    config;
+-    logger;
+-    constructor(manager, sender, config, logger) {
+-        this.manager = manager;
+-        this.sender = sender;
+-        this.config = config;
+-        this.logger = logger;
+-    }
+-    /**
+-     * 包装 userQuestions.ask：QQ 会话走 QQ 通道，其余委托原实现。
+-     * 幂等（已 patch 则跳过）；服务缺失或 ask 非函数时优雅禁用。
+-     */
+-    install(ctx) {
+-        const uq = ctx.get('userQuestions');
+-        if (!uq || uq.__qqQuestionPatched)
+-            return;
+-        if (typeof uq.ask !== 'function') {
+-            this.logger.warn('im-qqbot: userQuestions service lacks ask() — QQ question channel disabled');
+-            return;
+-        }
+-        const self = this;
+-        this.origAsk = uq.ask.bind(uq);
+-        uq.ask = async function qqRoutedAsk(request) {
+-            const sessionId = request?.agent?.id;
+-            const record = sessionId ? self.manager.findBySessionId(sessionId) : undefined;
+-            if (record)
+-                return self.askViaQQ(record, request);
+-            return self.origAsk(request);
+-        };
+-        Object.defineProperty(uq, '__qqQuestionPatched', { value: true, configurable: true, enumerable: false });
+-        this.uq = uq;
+-        this.logger.info('im-qqbot: QQ question channel installed');
+-    }
+-    uninstall() {
+-        if (this.uq && this.origAsk) {
+-            this.uq.ask = this.origAsk;
+-            delete this.uq.__qqQuestionPatched;
+-            this.uq = undefined;
+-            this.origAsk = undefined;
+-        }
+-        for (const [, entry] of this.pending) {
+-            this.clearTimer(entry);
+-            this.removeAbort(entry);
+-            entry.reject(new QuestionChannelError('QQ question channel was unloaded before the user answered', ASK_ABORTED));
+-        }
+-        this.pending.clear();
+-    }
+-    /** 会话回收时清理其待答问题，避免 pending 悬挂导致 Promise 与闭包泄漏 */
+-    cancelPending(sessionKey) {
+-        const entry = this.pending.get(sessionKey);
+-        if (!entry)
+-            return;
+-        this.pending.delete(sessionKey);
+-        this.clearTimer(entry);
+-        this.removeAbort(entry);
+-        entry.reject(new QuestionChannelError('ask_user_question was cancelled before the user answered', ASK_ABORTED));
+-    }
+-    /** 入站文本作答：该会话若有待答问题且本条消息有文本，解析为答案并推进 */
+-    tryAnswer(scope, peerId, text) {
+-        const record = this.manager.getSessionRecord(scope, peerId);
+-        if (!record)
+-            return false;
+-        const key = record.sessionKey;
+-        const entry = this.pending.get(key);
+-        if (!entry)
+-            return false;
+-        if (!text)
+-            return false; // 纯图片/表情等：继续等待，消息走常规流程
+-        const current = entry.request.questions[entry.index];
+-        if (!current)
+-            return false;
+-        const answer = parseAnswer(current, text);
+-        this.advance(entry, key, answer);
+-        return true;
+-    }
+-    /** 按钮点击作答：解码 button_data 选项下标，推进状态机 */
+-    handleInteraction(event) {
+-        const peerId = event.group_openid ?? event.user_openid;
+-        if (!peerId)
+-            return false;
+-        const scope = event.group_openid ? 'group' : 'c2c';
+-        const record = this.manager.getSessionRecord(scope, peerId);
+-        if (!record)
+-            return false;
+-        const entry = this.pending.get(record.sessionKey);
+-        if (!entry)
+-            return false;
+-        const data = event.data?.resolved?.button_data;
+-        if (!data)
+-            return false;
+-        const button = decodeButtonData(data);
+-        if (!button || button.t !== 'question')
+-            return false;
+-        const current = entry.request.questions[entry.index];
+-        if (!current)
+-            return false;
+-        // 校验按钮归属题：旧题按钮在新题推进后被点击（误点/延迟事件），
+-        // 其 q 不等于当前题 id，直接忽略，避免错位映射到当前题选项。
+-        if (button.q !== current.id)
+-            return false;
+-        const idx = button.i;
+-        const opts = current.options ?? [];
+-        if (idx < 0 || idx >= opts.length)
+-            return false;
+-        this.advance(entry, record.sessionKey, { id: current.id, selected: [opts[idx].label] });
+-        return true;
+-    }
+-    /** 走 QQ 通道：发送首题 + 挂起 Promise，等待逐题作答 */
+-    async askViaQQ(record, request) {
+-        const key = record.sessionKey;
+-        // 会话回收/取消可能在发送前发生：signal 已 abort 则直接失败，避免悬挂
+-        if (request.signal?.aborted) {
+-            throw new QuestionChannelError('ask_user_question was aborted before delivery', ASK_ABORTED);
+-        }
+-        // 同会话已有待答问题（理论上不会发生：回合阻塞在第一个问题上）→ 拒绝旧的
+-        const prev = this.pending.get(key);
+-        if (prev) {
+-            this.pending.delete(key);
+-            this.clearTimer(prev);
+-            this.removeAbort(prev);
+-            prev.reject(new QuestionChannelError('superseded by a new question', ASK_ABORTED));
+-        }
+-        const first = request.questions[0];
+-        if (!first)
+-            throw new Error('ask_user_question with empty questions');
+-        await this.sendQuestion(record, first);
+-        return new Promise((resolve, reject) => {
+-            const entry = { record, request, resolve, reject, index: 0, collected: [] };
+-            if (request.signal) {
+-                const onAbort = () => {
+-                    if (this.pending.get(key) !== entry)
+-                        return;
+-                    this.pending.delete(key);
+-                    this.clearTimer(entry);
+-                    reject(new QuestionChannelError('ask_user_question was aborted before the user answered', ASK_ABORTED));
+-                };
+-                entry.onAbort = onAbort;
+-                request.signal.addEventListener('abort', onAbort, { once: true });
+-            }
+-            entry.timer = setTimeout(() => this.onTimeout(key), this.config.askTimeoutMs);
+-            this.pending.set(key, entry);
+-            this.logger.info(`im-qqbot: question sent to QQ, waiting for answer key=${key}`);
+-        });
+-    }
+-    /** 推进状态机：收集答案 → 有下一题则发送，否则 resolve 全部答案 */
+-    advance(entry, key, answer) {
+-        entry.collected.push(answer);
+-        entry.index += 1;
+-        if (entry.index < entry.request.questions.length) {
+-            const next = entry.request.questions[entry.index];
+-            this.resetTimer(entry, key);
+-            void this.sendQuestion(entry.record, next).catch((err) => {
+-                this.pending.delete(key);
+-                this.clearTimer(entry);
+-                this.removeAbort(entry);
+-                entry.reject(err instanceof Error ? err : new Error(String(err)));
+-            });
+-            return;
+-        }
+-        this.pending.delete(key);
+-        this.clearTimer(entry);
+-        this.removeAbort(entry);
+-        this.logger.info(`im-qqbot: question answered via QQ key=${key}`);
+-        entry.resolve({ answers: entry.collected });
+-    }
+-    /** 发送单个问题：优先带按钮，按钮发送失败降级纯文本 */
+-    async sendQuestion(record, question) {
+-        const hint = record.scope === 'group' && this.config.requireMention === true;
+-        const keyboard = buildKeyboard(question);
+-        try {
+-            if (keyboard) {
+-                try {
+-                    await this.sender.sendMarkdown(record.replyTarget, formatQuestion(question, hint, true), { keyboard });
+-                    return;
+-                }
+-                catch (err) {
+-                    this.logger.warn(`im-qqbot: keyboard send failed, fallback to text: ${err instanceof Error ? err.message : String(err)}`);
+-                }
+-            }
+-            await this.sender.sendMarkdown(record.replyTarget, formatQuestion(question, hint, false));
+-        }
+-        catch (err) {
+-            const msg = err instanceof Error ? err.message : String(err);
+-            this.logger.error(`im-qqbot: question send failed key=${record.sessionKey}: ${msg}`);
+-            throw new Error(`failed to deliver question to QQ: ${msg}`);
+-        }
+-    }
+-    onTimeout(key) {
+-        const entry = this.pending.get(key);
+-        if (!entry)
+-            return;
+-        this.pending.delete(key);
+-        this.removeAbort(entry);
+-        entry.timer = undefined;
+-        void this.sender.sendMarkdown(entry.record.replyTarget, '⚠️ 提问已超时，未收到回答。').catch(() => { });
+-        entry.reject(new QuestionChannelError('ask_user_question timed out before the user answered', ASK_ABORTED));
+-    }
+-    resetTimer(entry, key) {
+-        if (entry.timer)
+-            clearTimeout(entry.timer);
+-        entry.timer = setTimeout(() => this.onTimeout(key), this.config.askTimeoutMs);
+-    }
+-    clearTimer(entry) {
+-        if (entry.timer)
+-            clearTimeout(entry.timer);
+-        entry.timer = undefined;
+-    }
+-    removeAbort(entry) {
+-        if (entry.onAbort && entry.request.signal) {
+-            entry.request.signal.removeEventListener('abort', entry.onAbort);
+-        }
+-    }
++    constructor() { throw new Error('Legacy QQ QuestionChannel is retired; use conversation.openHITL'); }
+ }
+-//# sourceMappingURL=question-channel.js.map
+\ No newline at end of file
+diff --git a/dist/features/question-renderer.js b/dist/features/question-renderer.js
+index dc2e41f..d41b48f 100644
+--- a/dist/features/question-renderer.js
++++ b/dist/features/question-renderer.js
+@@ -1,44 +1,4 @@
+-import { BUTTONS_PER_ROW, buttonLabel, encodeButtonData } from "./button-utils.js";
+-/**
+- * 为「单选、带选项」的问题构建内联键盘；不适用时返回 undefined。
+- *
+- * 多行多列布局：每行 BUTTONS_PER_ROW 个按钮，减少选项多时的刷屏。
+- *
+- * button_data 编码 `{"t":"question","q":<问题id>,"i":<选项下标>}`，由分发器解码。
+- * `t` 顶层判别字段供 interaction 统一路由；`q` 关联「当前正在问的题」：逐题
+- * 推进时旧题按钮在新题发出后被点击，其 q 不等于当前题 id，可被识别并忽略。
+- */
+-export function buildKeyboard(question) {
+-    const opts = question.options ?? [];
+-    if (opts.length === 0 || question.multiSelect)
+-        return undefined;
+-    const rows = [];
+-    for (let i = 0; i < opts.length; i += BUTTONS_PER_ROW) {
+-        rows.push({
+-            buttons: opts.slice(i, i + BUTTONS_PER_ROW).map((o, offset) => {
+-                const idx = i + offset;
+-                return {
+-                    id: `q-${question.id}-opt-${idx}`,
+-                    render_data: {
+-                        label: buttonLabel(o.label),
+-                        visited_label: '✓ 已选',
+-                        style: 1,
+-                    },
+-                    action: {
+-                        type: 1,
+-                        permission: { type: 2 },
+-                        click_limit: 1,
+-                        data: encodeButtonData({ t: 'question', q: question.id, i: idx }),
+-                    },
+-                    // 同一题的选项共享分组：点一个后其余变灰（单选互斥）
+-                    group_id: `q-${question.id}`,
+-                };
+-            }),
+-        });
+-    }
+-    return { content: { rows } };
+-}
+-/** 把单个问题渲染成 QQ 文本 */
++/** 把单个问题渲染成 QQ 文本（单选按钮由 HITL Bridge 签发、QQ Adapter 渲染为键盘） */
+ export function formatQuestion(question, requireMentionHint, withButtons) {
+     const lines = [];
+     if (question.header)
+@@ -47,6 +7,9 @@ export function formatQuestion(question, requireMentionHint, withButtons) {
+     const multi = question.multiSelect === true;
+     // 问题行：多选标记前置，用户第一眼就知道作答方式
+     lines.push(multi ? `${question.question}（可多选）` : question.question);
++    // 原生 intent 问题（如计划审阅）附带须审阅的内容
++    if (typeof question.detail === 'string' && question.detail.trim())
++        lines.push('', question.detail.trim(), '');
+     // 选项列表：保留完整 label + description（按钮 label 截断时 description 靠正文展示）
+     opts.forEach((o, i) => {
+         lines.push(`${i + 1}. ${o.label}${o.description ? ` · ${o.description}` : ''}`);
+diff --git a/dist/gateway/middleware-setup.js b/dist/gateway/middleware-setup.js
+index ca4b002..aa70259 100644
+--- a/dist/gateway/middleware-setup.js
++++ b/dist/gateway/middleware-setup.js
+@@ -1,26 +1,131 @@
+-import { errorHandler, messageFilter, accessPolicy, mentionGate, contentSanitizer, rateLimiter, slashCommand, concurrencyGuard, typingIndicator, quoteRef, historyBuffer, envelopeFormatter, } from '@tencent-connect/qqbot-nodejs';
++import { messageFilter, accessPolicy, mentionGate, contentSanitizer, rateLimiter, concurrencyGuard, typingIndicator, quoteRef, historyBuffer, envelopeFormatter, } from '@tencent-connect/qqbot-nodejs';
+ import { buildCommandList } from "../commands/index.js";
+-import { attachmentProcessor } from "../middleware/attachment.js";
+-import { questionAnswer } from "../middleware/question-answer.js";
++import { downloadMediaAttachments } from "../transport/attachment.js";
+ import { getHistoryStore, historyGroupKey } from "../features/history-store.js";
+-export function setupMiddlewares(bot, config, manager, logger) {
++/**
++ * A QQ command spec (SDK SlashCommand shape: name, scope, authorized, handler)
++ * as an Agent I/O command. The handler and its authorization run unchanged on
++ * the QQ middleware context, with the router's parsed command attached.
++ */
++export function qqCommand(cmd) {
++    const scopes = cmd.scope === 'c2c' ? ['direct'] : cmd.scope === 'group' ? ['group'] : undefined;
++    const qq = call => {
++        const ctx = call.context, command = { name: call.name, args: [...call.args], raw: call.raw };
++        ctx.state.command = command;
++        ctx.command = command;
++        return ctx;
++    };
++    return {
++        name: cmd.name, description: cmd.description, usage: cmd.usage, hidden: cmd.hidden, category: cmd.category, ...(scopes ? { scopes } : {}),
++        ...(cmd.authorized ? { authorize: call => cmd.authorized(qq(call)) } : {}),
++        execute: call => cmd.handler(qq(call)),
++    };
++}
++/**
++ * QQ protocol side of commands, at the former slashCommand position (before the
++ * merge guard, so /stop is never queued behind the running Turn): strip the
++ * server @ markers, require an @ in groups, then hand the standard candidate to
++ * the router. Anything but `pass` stops the chain: a command never becomes Agent
++ * input, and a re-delivered command is not executed again.
++ */
++export function commandGate(router) {
++    return async (ctx, next) => {
++        const msg = ctx.message;
++        const content = (msg.content ?? '').trim();
++        if (!content) return next();
++        const cleaned = content.replace(/<@!?[^>]+>\s*/g, '').trim();
++        if (msg.kind === 'group' && !(msg.rawEventType === 'GROUP_AT_MESSAGE_CREATE' || msg.mentions?.some(m => m.is_you))) return next();
++        const group = msg.kind === 'group';
++        const input = {
++            conversation: { type: group ? 'group' : 'direct', id: group ? (msg.groupOpenid ?? msg.senderId) : msg.senderId },
++            sender: { id: msg.senderId },
++            message: { ...(typeof msg.messageId === 'string' && msg.messageId ? { id: msg.messageId } : {}), text: cleaned },
++        };
++        const result = await router.dispatch(input, { context: ctx });
++        if (result.status === 'pass') return next();
++        if (result.status === 'failed') ctx.log?.error?.(`[command] /${result.command} failed`);
++        ctx.stop(`command:${result.status}${result.command ? ':' + result.command : ''}`);
++    };
++}
++/**
++ * Attachment downloads (current message and quoted message) tagged with the
++ * index of the attachment they belong to, so each attachment gets its own file.
++ * The upstream attachmentProcessor returns downloads by file name only, which
++ * gave two attachments of one name (or quoted ones without a name, or a failed
++ * one and a later one of the same name) the same file. One download per
++ * attachment, in order; a skipped or failed one has no entry and only that one
++ * is lost.
++ */
++export function attachmentDownloads(config, logger) {
++    // Upstream download logs contain filenames, local paths and raw errors.
++    const downloadLog = {
++        debug: () => logger.debug?.('QQ attachment download state changed'),
++        warn: () => logger.warn?.('QQ attachment download unavailable'),
++        error: () => logger.error?.('QQ attachment download failed'),
++    };
++    const each = async list => {
++        const out = [];
++        for (const [attachment, raw] of (list ?? []).entries()) {
++            try {
++                const [file] = await downloadMediaAttachments([raw], config.media, downloadLog);
++                if (file) out.push({ ...file, attachment });
++            }
++            catch (err) { logger.warn('im-qqbot: attachment download failed'); }
++        }
++        return out;
++    };
++    return async (ctx, next) => {
++        ctx.state.downloadedFiles = await each(ctx.message.attachments?.map(a => ({ ...a, filename: a.filename ?? '' })));
++        // Quoted attachments in the raw attachment shape (voice and URL-less ones are skipped by the download).
++        const quoted = ctx.state.quote?.attachments;
++        if (quoted?.length) ctx.state.downloadedQuoteFiles = await each(quoted.map(a => ({ content_type: a.contentType ?? '', filename: a.filename ?? '', size: 0, url: a.url })));
++        await next();
++    };
++}
++/**
++ * QQ protocol side of HITL text answers, at the former questionAnswer position
++ * (before the merge guard, so an answer is never queued behind the waiting
++ * Turn): the standard message goes to the Bridge, which answers the open
++ * question of this Conversation only for the expected person and claims the
++ * platform message once. Anything else continues as ordinary chat input.
++ */
++export function hitlAnswers(manager, replyIds) {
++    return async (ctx, next) => {
++        const hitl = manager.hitl, msg = ctx.message;
++        if (!hitl) return next();
++        const group = msg.kind === 'group';
++        const result = hitl.answer({
++            conversation: { type: group ? 'group' : 'direct', id: group ? (msg.groupOpenid ?? msg.senderId) : msg.senderId },
++            sender: { id: msg.senderId },
++            message: { ...(typeof msg.messageId === 'string' && msg.messageId ? { id: msg.messageId } : {}), text: (msg.content ?? '').replace(/<@!?[^>]+>\s*/g, '').trim() },
++        });
++        if (result.status === 'pass') return next();
++        // The answer never reaches bot.on('message'): keep its msgId as a passive-reply candidate.
++        if (result.status === 'answered') replyIds.cacheMsgId(ctx.replyTarget.scope, ctx.replyTarget.targetId, ctx.replyTarget.msgId);
++        ctx.stop(`hitl:${result.status}`);
++    };
++}
++export function setupMiddlewares(bot, config, manager, logger, conversation, replyIds, accessCommands = []) {
+     // 1. 错误兜底（最外层洋葱皮）
+-    bot.use(errorHandler());
++    // The SDK errorHandler directly sends raw exception text. Before an input
++    // has entered I/O there is no scoped reply grant: fail closed, never revive
++    // that sender. Admitted Session acquisition errors use conversation.reply.
++    bot.use(async (_ctx, next) => { try { await next(); } catch (error) { try { logger.error?.('QQ inbound pipeline failed; no direct fallback'); } catch {} throw error; } });
+     // 2. 消息过滤：bot 回声 + 消息去重
+     bot.use(messageFilter({ skipSelfEcho: false }));
+     // 3. 访问控制（白名单/开放/禁用）
+     bot.use(accessPolicy({
+         c2c: {
+             mode: config.access.c2cMode,
+-            allow: config.access.c2cAllow.length > 0 ? config.access.c2cAllow : ['*'],
++            allow: config.access.c2cAllow,
+         },
+         group: {
+             mode: config.access.groupMode,
+-            allow: config.access.groupAllow.length > 0 ? config.access.groupAllow : ['*'],
++            allow: config.access.groupAllow,
+         },
+         onBlock: (_mCtx, reason) => {
+             if (config.debug) {
+-                logger.debug(`Access blocked: ${reason}`);
++                logger.debug('Access blocked by configured policy');
+             }
+         },
+     }));
+@@ -41,22 +146,67 @@ export function setupMiddlewares(bot, config, manager, logger) {
+     bot.use(mentionGate({
+         requireMentionInGroup: config.requireMention,
+     }));
++    bot.use(async(mCtx,next)=>{
++        const msg=mCtx.message,scope=msg.kind==='group'?'group':'c2c';
++        manager.noteUserMessage?.(scope,scope==='group'?(msg.groupOpenid??msg.senderId):msg.senderId,msg.senderId,msg.messageId);
++        return next();
++    });
+     // 6. 内容清洗（去 @marker、表情标签、多余空白）
+     bot.use(contentSanitizer({
+         parseFaceTags: true,
+     }));
+     // 7. 三层限流（sender / group / global）
+     bot.use(rateLimiter());
+-    // 8. 斜杠命令（在 concurrencyGuard 之前，命令匹配后不排队直接响应）
+-    const slash = slashCommand({
+-        // 关闭 autoHelp：help 命令由 qqbot 注册为 /bot-help，
+-        // 避免 SDK 再自动注册一个无前缀的 /help 造成重复
+-        autoHelp: false,
+-        commands: buildCommandList({ manager, config }),
++    // 8. 斜杠命令（在 concurrencyGuard 之前，命令匹配后不排队直接响应；识别/解析/路由由 Unified Agent I/O 完成）
++    const commands = [...buildCommandList({ manager, config }), ...(manager.ctx?.get('qqRemoteOps')?.commands(manager) ?? [])];
++    const stop = commands.find(c => c.name === 'stop');
++    if (stop) {
++        const nativeStop = stop.handler;
++        stop.handler = cmdCtx => {
++            const msg = cmdCtx.message;
++            const scope = msg.kind === 'group' ? 'group' : 'c2c';
++            const record = manager.getSessionRecord(scope, scope === 'group' ? (msg.groupOpenid ?? msg.senderId) : msg.senderId);
++            // Unified Agent I/O output of this Session that has not reached QQ yet.
++            if (record) manager.cancelOutput?.(record);
++            try {
++                const policy = record && conversation.policy(record);
++                if (policy === null) throw new Error('Interaction lookup failed');
++                policy?.stopOutput();
++            } catch { logger.warn?.('Interaction unavailable during stop; continuing native cancellation'); }
++            return nativeStop(cmdCtx);
++        };
++    }
++    // Recognition, parsing, once-only claim and routing belong to the Unified
++    // Agent I/O command router; the QQ and Remote Ops commands keep executing and
++    // authorizing themselves. No SDK slashCommand and no automatic /help.
++    const router = conversation.openCommands({ prefixes: ['/'] });
++    for (const cmd of commands) router.register(qqCommand(cmd));
++    // Identity & Access management (Owner only through the router's access gate).
++    for (const spec of accessCommands) router.register(spec);
++    bot.use(commandGate(router));
++    // 8.5. 待答问题文本作答（HITL Bridge；在 concurrencyGuard 之前，答案消息不排队直接作答）
++    bot.use(hitlAnswers(manager, replyIds));
++    // Explicit correction only, after access/question admission but before merge.
++    // Ordinary messages and /stop retain their existing native paths.
++    bot.use(async (mCtx, next) => {
++        const msg = mCtx.message;
++        const correction = /^更正[：:]\s*(\S[\s\S]*)$/u.exec(msg.content ?? '');
++        if (msg.kind !== 'c2c' || !correction || msg.attachments?.length) return next();
++        const record = manager.getSessionRecord('c2c', msg.senderId);
++        const policy = record && conversation.policy(record);
++        if (!policy || record.agent.status !== 'running') return next();
++        if (manager.admitInteractionInput) {
++            const admitted = await manager.admitInteractionInput(mCtx);
++            if (admitted !== record) throw new Error('Interaction Session changed during admission');
++        }
++        record.replyTarget = { scope: 'c2c', targetId: msg.senderId, msgId: msg.messageId };
++        // The shared handoff re-checks the current Session and creates the native input.
++        const handed = conversation.submit(record, msg.content, { revise: true, input: {
++            platform: conversation.platform, adapter: conversation.adapter, accountId: conversation.accountId,
++            conversation: { type: 'direct', id: msg.senderId }, sender: { id: msg.senderId }, message: { id: msg.messageId, text: msg.content },
++        } });
++        if (handed.status !== 'accepted') throw new Error('Interaction Session changed during admission');
+     });
+-    bot.use(slash.middleware);
+-    // 8.5. 待答问题截获（在 concurrencyGuard 之前，答案消息不排队直接作答）
+-    bot.use(questionAnswer(manager));
+     // 9. 并发串行 + 消息合并（同 peer 排队，避免 session 冲突）
+     bot.use(concurrencyGuard({
+         strategy: 'merge',
+@@ -71,7 +221,7 @@ export function setupMiddlewares(bot, config, manager, logger) {
+         preferMsgElements: true,
+     }));
+     // 11.5. 附件下载（file 附件下载到本地，供 @提及 / 工具访问）
+-    bot.use(attachmentProcessor(config, logger));
++    bot.use(attachmentDownloads(config, logger));
+     // 12. 上下文组装（将 history + quote + sender 组成 envelope）
+     bot.use(envelopeFormatter({
+         historyLimit: config.historyLimit,
+@@ -79,4 +229,4 @@ export function setupMiddlewares(bot, config, manager, logger) {
+         includeSender: true,
+     }));
+ }
+-//# sourceMappingURL=middleware-setup.js.map
+\ No newline at end of file
++//# sourceMappingURL=middleware-setup.js.map
+diff --git a/dist/media/send-file-tool.js b/dist/media/send-file-tool.js
+index 553fd46..1f88852 100644
+--- a/dist/media/send-file-tool.js
++++ b/dist/media/send-file-tool.js
+@@ -1,13 +1,14 @@
+ /**
+- * 内置 qqbot_send_file 工具 — 将本地文件发送给 QQ 用户或群。
++ * 内置 qqbot_send_file 工具 — 将本地文件发送给当前 QQ 会话（用户或群）。
+  *
+- *   - 发送目标默认自动定位（exec.agent → SessionManager.findByAgent → replyTarget），
+- *     无需模型手动传 openid；显式 target 参数作为覆盖。
+- *   - 按扩展名分发到 SDK 的 sendImage / sendVideo / sendVoice / sendFile。
+- *   - 路径白名单：默认只允许访问 media 目录 + agent cwd，可开关 + 扩展白名单。
++ *   - 发送目标只能是调用工具的 Agent 所在的当前会话（exec.agent → SessionManager.findByAgent）；
++ *     显式 target 仅为兼容保留，且必须与当前会话一致，模型不能借它改发给其他 openid。
++ *   - 文件作为一条附件消息交给 Unified Agent I/O：同会话顺序、逻辑 ID 去重、取消、
++ *     每个分片前的会话/访问复核与诚实结果；QQ Adapter 负责上传和媒体消息。
++ *   - 路径白名单：默认只允许访问 media 目录 + agent cwd，可开关 + 扩展白名单；发送前再复核。
+  */
+-import { existsSync } from 'node:fs';
+-import { stat } from 'node:fs/promises';
++import { stat, realpath } from 'node:fs/promises';
++import { createHash } from 'node:crypto';
+ import { basename, isAbsolute, relative, resolve } from 'node:path';
+ import { MEDIA_ROOT } from "./media-cleaner.js";
+ /** 工具名（qqbot 前缀避免与其他通道的同名工具冲突） */
+@@ -19,6 +20,11 @@ const DESCRIPTION = 'Send a local file (image, video, voice, or generic file) to
+ const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp']);
+ const VIDEO_EXTS = new Set(['.mp4', '.mov', '.avi', '.mkv', '.webm']);
+ const VOICE_EXTS = new Set(['.mp3', '.wav', '.ogg', '.aac', '.silk', '.amr']);
++/** 按扩展名归类为 Unified Agent I/O 附件类型 */
++export function attachmentKind(filePath) {
++    const ext = filePath.slice(filePath.lastIndexOf('.')).toLowerCase();
++    return IMAGE_EXTS.has(ext) ? 'image' : VIDEO_EXTS.has(ext) ? 'video' : VOICE_EXTS.has(ext) ? 'voice' : 'file';
++}
+ /** 解析显式 target（"c2c:openid" / "group:openid"），非法返回 undefined */
+ function parseTarget(input) {
+     const idx = input.indexOf(':');
+@@ -36,20 +42,43 @@ function isWithinRoot(filePath, root) {
+     return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+ }
+ /** 路径白名单校验：restrictPaths 关闭时放行任意路径，否则限定 media + cwd + extraRoots */
+-function isPathAllowed(filePath, config, cwd) {
++async function isPathAllowed(filePath, config, cwd) {
+     if (!config.restrictPaths)
+         return true;
+     const roots = [MEDIA_ROOT, cwd, ...config.extraRoots];
+-    return roots.some((root) => isWithinRoot(filePath, root));
++    for (const root of roots) {
++        try { if (isWithinRoot(filePath, await realpath(root))) return true; }
++        catch (error) { if (error.code !== 'ENOENT') throw error; }
++    }
++    return false;
++}
++/**
++ * 可信本地文件：解析符号链接后的真实路径在白名单内，且是普通文件。
++ * expectReal 为发送前复核：资源路径必须仍是自身的真实路径（中途被换成指向别处的
++ * 符号链接、删除或替换为目录都会被拒绝）。返回 {path, size}，否则抛出带原因的错误。
++ */
++export async function verifyLocalFile(filePath, sendFile, cwd, { expectReal = false } = {}) {
++    if (typeof filePath !== 'string' || !filePath) throw Object.assign(new Error('empty path'), { reason: 'invalid-path' });
++    let real;
++    try { real = await realpath(resolve(filePath)); }
++    catch { throw Object.assign(new Error('file does not exist'), { reason: 'missing' }); }
++    if (expectReal && real !== filePath) throw Object.assign(new Error('resource changed since it was checked'), { reason: 'changed' });
++    if (!await isPathAllowed(real, sendFile, cwd)) throw Object.assign(new Error('path outside the allowed directories'), { reason: 'outside-roots', path: real });
++    const info = await stat(real);
++    if (!info.isFile()) throw Object.assign(new Error('not a regular file'), { reason: 'not-file', path: real });
++    return { path: real, size: info.size };
+ }
+ /** 注册 qqbot_send_file 工具（tools 服务缺失时优雅降级，不阻断插件启动） */
+-export function registerSendFileTool(ctx, bot, manager, config, logger) {
++export function registerSendFileTool(ctx, _bot, manager, config, logger) {
+     const tools = ctx.get('tools');
+     if (!tools?.register) {
+         logger.warn('im-qqbot: tools 服务不可用，qqbot_send_file 工具未注册');
+         return;
+     }
+     const cwd = config.cwd || process.cwd();
++    // A provably unsent file (refused, upload failed) may be tried again under a
++    // new logical id; an unknown or sent one keeps its id, so it is never resent.
++    const retries = new Map();
+     const definition = {
+         name: SEND_FILE_TOOL_NAME,
+         description: DESCRIPTION,
+@@ -62,7 +91,7 @@ export function registerSendFileTool(ctx, bot, manager, config, logger) {
+                 },
+                 target: {
+                     type: 'string',
+-                    description: 'Optional send target as "c2c:openid" or "group:openid". Omit to send to the current conversation.',
++                    description: 'Optional; only the current conversation ("c2c:openid" or "group:openid") is accepted. Omit it.',
+                 },
+             },
+             required: ['file_path'],
+@@ -91,60 +120,58 @@ export function registerSendFileTool(ctx, bot, manager, config, logger) {
+             if (typeof file_path !== 'string' || file_path.length === 0) {
+                 throw new Error('qqbot_send_file: `file_path` must be a non-empty string');
+             }
+-            // 1. 解析发送目标：显式 target > 当前会话（exec.agent → SessionRecord）
+-            let replyTarget;
++            // 1. 发送目标：只取调用者 Agent 的当前会话；模型给出的 target 不能扩大范围
++            const record = exec.agent !== undefined ? manager.findByAgent(exec.agent) : undefined;
++            if (record === undefined || typeof manager.submitOutput !== 'function') {
++                throw new Error('qqbot_send_file: 当前 Agent 没有 QQ 会话，无法发送');
++            }
+             if (target !== undefined && target !== '') {
+-                replyTarget = parseTarget(target);
+-                if (replyTarget === undefined) {
+-                    throw new Error(`qqbot_send_file: target 格式错误，需要 c2c:openid 或 group:openid，收到: ${target}`);
++                const named = parseTarget(target);
++                if (named === undefined) {
++                    throw new Error(`qqbot_send_file: target 格式错误，需要 c2c:openid 或 group:openid`);
++                }
++                if (named.scope !== record.scope || named.targetId !== record.peerId) {
++                    throw new Error('qqbot_send_file: target must be the current conversation; files are only sent there');
+                 }
+             }
+-            else if (exec.agent !== undefined) {
+-                replyTarget = manager.findByAgent(exec.agent)?.replyTarget;
+-            }
+-            if (replyTarget === undefined) {
+-                throw new Error('qqbot_send_file: 无法确定发送目标，请显式传 target 参数');
+-            }
+-            // 2. 校验文件 + 路径白名单
+-            const absPath = resolve(file_path);
+-            if (!isPathAllowed(absPath, config.sendFile, cwd)) {
+-                throw new Error(`qqbot_send_file: file_path 不在允许的目录内: ${absPath}`);
+-            }
+-            if (!existsSync(absPath)) {
+-                throw new Error(`qqbot_send_file: 文件不存在: ${absPath}`);
+-            }
+-            const info = await stat(absPath);
+-            if (!info.isFile()) {
+-                throw new Error(`qqbot_send_file: 路径不是普通文件: ${absPath}`);
+-            }
+-            // 3. 按扩展名分类发送
+-            const fileName = basename(absPath);
+-            const ext = absPath.slice(absPath.lastIndexOf('.')).toLowerCase();
+-            const source = { localPath: absPath };
+-            let result;
+-            if (IMAGE_EXTS.has(ext)) {
+-                result = await bot.sendImage(replyTarget, source);
++            // 2. 校验文件 + 路径白名单（真实路径；发送前 Adapter 再复核一次）
++            let file;
++            try { file = await verifyLocalFile(file_path, config.sendFile, cwd); }
++            catch (error) {
++                if (error.reason === 'outside-roots') throw new Error(`qqbot_send_file: file_path 不在允许的目录内: ${error.path}`);
++                if (error.reason === 'not-file') throw new Error(`qqbot_send_file: 路径不是普通文件: ${error.path}`);
++                throw new Error(`qqbot_send_file: 文件不存在: ${resolve(file_path)}`);
+             }
+-            else if (VIDEO_EXTS.has(ext)) {
+-                result = await bot.sendVideo(replyTarget, source);
++            const fileName = basename(file.path);
++            // 3. 一条附件消息交给 Unified Agent I/O。逻辑 ID 由会话、轮次与真实路径决定：
++            //    同一轮内对同一文件的重复调用（含结果未知后的重试）得到第一次的结果，不会再发。
++            const turn = manager.latestTurn?.(record);
++            const base = `qq:${record.sessionId}:${Number.isSafeInteger(turn) ? turn : '-'}:file:${createHash('sha256').update(file.path).digest('hex').slice(0, 16)}`;
++            const attempt = retries.get(base) ?? 0, id = attempt ? `${base}:${attempt}` : base;
++            const result = await manager.submitOutput(record, { attachments: [{ kind: attachmentKind(file.path), name: fileName, size: file.size, resource: { type: 'local', path: file.path } }] },
++                { id, turn, signal: exec.signal instanceof AbortSignal ? exec.signal : undefined, delivery: { kind: 'tool-or-error' } });
++            const part = result.parts?.find(p => p.attachment === 0);
++            if (result.status === 'not-sent') {
++                retries.delete(base); retries.set(base, attempt + 1);
++                while (retries.size > 256) retries.delete(retries.keys().next().value);
+             }
+-            else if (VOICE_EXTS.has(ext)) {
+-                result = await bot.sendVoice(replyTarget, source);
++            if (result.status === 'sent') {
++                logger.info(`im-qqbot: qqbot_send_file 发送 ${attachmentKind(file.path)} (${file.size} bytes)${result.duplicate ? ' (duplicate, not resent)' : ''}`);
++                return {
++                    fileName,
++                    fileSize: file.size,
++                    target: `${record.scope}:${record.peerId}`,
++                    fileUuid: part?.uploaded ?? '',
++                    ...(part?.receipt !== undefined ? { messageId: part.receipt } : {}),
++                };
+             }
+-            else {
+-                result = await bot.sendFile(replyTarget, source, { fileName });
++            if (result.status === 'unknown') {
++                throw new Error(`qqbot_send_file: 发送结果未知（${result.reason ?? 'unknown'}），文件可能已到达 QQ，不会自动重发`);
+             }
+-            logger.info(`im-qqbot: qqbot_send_file 发送 ${fileName} (${info.size} bytes) → ${replyTarget.scope}:${replyTarget.targetId}`);
+-            return {
+-                fileName,
+-                fileSize: info.size,
+-                target: `${replyTarget.scope}:${replyTarget.targetId}`,
+-                fileUuid: result.upload.file_uuid,
+-                ...(result.message?.id !== undefined ? { messageId: result.message.id } : {}),
+-            };
++            throw new Error(`qqbot_send_file: 未发送（${result.reason ?? result.status}）`);
+         },
+     };
+     tools.register(definition);
+     logger.info('im-qqbot: qqbot_send_file 工具已注册');
+ }
+-//# sourceMappingURL=send-file-tool.js.map
+\ No newline at end of file
++//# sourceMappingURL=send-file-tool.js.map
+diff --git a/dist/index.js b/dist/index.js
+index c4998d0..a47bcfd 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -4,10 +4,12 @@ import { getProfileDir, resolveEnv } from "./shared/index.js";
+ import { ensureCredentials, persistCredentialsToProfile, registerBoundCredentialRoutes } from "./setup/index.js";
+ // ── Cordis 插件元数据 ──
+ export const name = 'im-qqbot';
+-export const inject = ['agents'];
++export const gatewayLifecycleContractVersion = 1;
++// Harness 0.2 uses a service-name map/array, not upstream Cordis required/optional metadata.
++export const inject = ['agents', 'conversationManager', 'agentIO'];
+ export const Config = ConfigSchema;
+ // ── 插件主体 ──
+-export async function apply(ctx, config) {
++export async function apply(ctx, config, integration) {
+     const agents = ctx.agents;
+     const logger = ctx.logger ?? console;
+     let appId = resolveEnv(config.appId, 'QQBOT_APPID');
+@@ -42,13 +44,13 @@ export async function apply(ctx, config) {
+                 ...config,
+                 appId: credentials.appId,
+                 appSecret: credentials.appSecret,
+-            }, logger).catch((err) => {
+-                logger.error(`网关启动失败: ${err instanceof Error ? err.message : String(err)}`);
++            }, logger, integration).catch((err) => {
++                logger.error('QQ Gateway startup failed; private exception details omitted');
+             });
+         })
+             .catch((err) => {
+             // 全兜：unhandled rejection 会被宿主 fail-loud 判致命
+-            logger.error(`扫码绑定流程异常: ${err instanceof Error ? err.message : String(err)}`);
++            logger.error('QQ credential setup failed; private exception details omitted');
+         });
+         // apply 立即完成，插件 fiber 进入 ACTIVE，Host ready 不再被阻塞
+         return;
+@@ -56,6 +58,6 @@ export async function apply(ctx, config) {
+     // 已绑定：注册常驻路由（状态回显 + 手动编辑/更换凭据 + 配置编辑）
+     registerBoundCredentialRoutes(ctx, logger, appId, { ...config });
+     const resolvedConfig = { ...config, appId, appSecret };
+-    await bootstrapGateway(ctx, agents, resolvedConfig, logger);
++    await bootstrapGateway(ctx, agents, resolvedConfig, logger, integration);
+ }
+-//# sourceMappingURL=index.js.map
+\ No newline at end of file
++//# sourceMappingURL=index.js.map
+diff --git a/dist/gateway/bootstrap.js b/dist/gateway/bootstrap.js
+index 070f21e..87fed75 100644
+--- a/dist/gateway/bootstrap.js
++++ b/dist/gateway/bootstrap.js
+@@ -1,37 +1,379 @@
+-import { QQBot } from '@tencent-connect/qqbot-nodejs';
++import { QQBot, MediaFileType } from '@tencent-connect/qqbot-nodejs';
++import { createHmac, randomBytes, randomUUID } from 'node:crypto';
++import * as diagnosticFs from 'node:fs/promises';
++import { resolve as diagnosticPath } from 'node:path';
++import { homedir as diagnosticHome } from 'node:os';
+ import { SessionManager } from "../session/index.js";
+-import { handleInbound, createOutboundHandler } from "../transport/index.js";
++import { handleInbound, createOutboundHandler, chunkMarkdownText } from "../transport/index.js";
++import { QQ_OFFICIAL, QQ_SCOPES, accessAllows, createQQTextAdapter, hitlResponse } from "../transport/qq-text-adapter.js";
++import { deliverInbound } from "../transport/inbound.js";
+ import { ReplyLimiter } from "../transport/reply-limiter.js";
+-import { cacheMsgId, cacheEventId } from "../transport/msgid-cache.js";
++import { createReplyIdCache } from "../transport/msgid-cache.js";
+ import { resolveReplyTarget, sendResolvedMarkdown } from "../transport/reply-target.js";
+-import { QuestionChannel } from "../features/question-channel.js";
+-import { ApprovalChannel } from "../features/approval-channel.js";
+-import { decodeButtonData } from "../features/button-utils.js";
++import { buildApprovalText } from "../features/approval-renderer.js";
++import { formatQuestion } from "../features/question-renderer.js";
+ import { buildUserAgent } from "../shared/index.js";
+ import { setupMiddlewares } from "./middleware-setup.js";
+ import { startMediaCleanup } from "../media/media-cleaner.js";
+ import { ensureVisionInputModal, registerDescribeImageTool } from "../media/vision-tool.js";
+-import { registerSendFileTool } from "../media/send-file-tool.js";
++import { registerSendFileTool, verifyLocalFile } from "../media/send-file-tool.js";
++// Shared across duplicate module copies in the same Host process.
++const gatewayLeases = globalThis[Symbol.for('dsh.qqGateway.leases.v1')] ??= new Map();
++// The SDK logs dynamic peer keys and exception messages. Keep its protocol
++// observations, but never forward arbitrary strings to Host logs.
++export function privateSDKLogger(logger) {
++    const write=(level,text)=>{try{logger?.[level]?.(text);}catch{}};
++    return Object.freeze({debug(){},info(text){if(text==='[qqbot] gateway RESUMED')write('info','QQ transport resumed');},warn(){write('warn','QQ SDK warning');},error(){write('error','QQ SDK error; private details omitted');}});
++}
++// Opt-in bounded local diagnostics. HMAC keys live only in this Gateway instance;
++// neither source text, raw identifiers, errors nor credentials enter this file.
++export function createDeliveryRecorder(enabled, logger, directory, hub, context) {
++    if(!enabled)return null;
++    const home=process.env.DSH_HOME?.trim();
++    const dir=directory??(home?diagnosticPath(home,'qqbot','diagnostics'):diagnosticPath(diagnosticHome(),'.dsh-qqbot','diagnostics'));
++    const file=diagnosticPath(dir,'delivery.jsonl'),key=randomBytes(32),boot=randomUUID();
++    let pending=[],timer,chain=Promise.resolve(),closed=false,warned=false,writing=false;
++    const hash=value=>value===undefined?undefined:createHmac('sha256',key).update(String(value)).digest('hex').slice(0,24);
++    function flush(){
++        clearTimeout(timer);timer=undefined;if(writing)return chain.then(flush);if(!pending.length)return chain;
++        const batch=pending;pending=[];
++        writing=true;
++        chain=chain.then(async()=>{
++            await diagnosticFs.mkdir(dir,{recursive:true,mode:0o700});
++            const size=await diagnosticFs.stat(file).then(s=>s.size,e=>{if(e.code==='ENOENT')return 0;throw e;});
++            if(size>=1024*1024){
++                // Seven previous windows plus the active file. Old .1 files
++                // remain compatible; never rotate or retain message contents.
++                await diagnosticFs.rm(file+'.7',{force:true});
++                for(let i=6;i>=1;i--)await diagnosticFs.rename(file+'.'+i,file+'.'+(i+1)).catch(error=>{if(error.code!=='ENOENT')throw error;});
++                await diagnosticFs.rename(file,file+'.1');
++            }
++            await diagnosticFs.appendFile(file,batch.join(''),{mode:0o600});
++        }).catch(()=>{if(!warned){warned=true;logger?.warn?.('QQ delivery diagnostics unavailable; messaging continues without file diagnostics');}}).finally(()=>{writing=false;});
++        return chain;
++    }
++    const trace=(event,fields={})=>{
++        if(closed||pending.length>=512||!/^[-a-z]+$/.test(event))return;
++        const row={time:Date.now(),boot,event};
++        for(const k of ['turn','reply','bubble','seq','length','index','msgSeq','state','retry','httpStatus','bizCode','elapsedMs'])if(Number.isFinite(fields[k]))row[k]=fields[k];
++        for(const k of ['session','input','stream','receipt','association','textHash','attempt'])if(typeof fields[k]==='string'&&/^[a-f0-9]{24}$/.test(fields[k]))row[k]=fields[k];
++        for(const k of ['passive','associated','missingReceipt','dynamic'])if(typeof fields[k]==='boolean')row[k]=fields[k];
++        // Separates status receipts from natural-reply receipts; never text.
++        if(['assistant','status','tool-or-error'].includes(fields.kind))row.kind=fields.kind;
++        for(const [k,values] of [['decision',['revise','priority','supplement','append','dropped']],['phase',['text','tool','waiting-user']],['why',['judge','timeout','error','invalid','explicit','none','superseded']],['draft',['ready','late','failed','rejected','none']]])if(values.includes(fields[k]))row[k]=fields[k];
++        if(typeof fields.source==='string')row.source=['subagent-settled','schedule','web'].includes(fields.source)?fields.source:'other';
++        pending.push(JSON.stringify(row)+'\n');
++        if(!timer){timer=setTimeout(flush,100);timer.unref?.();}
++    };
++    const account=hub?.scope(context).hash(context?.accountId);
++    const unsubscribe=hub?.subscribe(row=>{
++        if(!closed&&pending.length<512&&row.account===account&&row.platform===context?.platform&&row.adapter===context?.adapter){
++            pending.push(JSON.stringify(row)+'\n');if(!timer){timer=setTimeout(flush,100);timer.unref?.();}
++        }
++    });
++    return {hash,trace,flush,async close(){closed=true;unsubscribe?.();await flush();}};
++}
++/**
++ * QQ side of the Agent I/O HITL Bridge: the QQ Markdown of approvals, questions
++ * and the timeout notice. The Bridge (dsh-agent-io) correlates native Approval
++ * and userQuestions requests with this account's current Sessions, issues their
++ * buttons, sends every prompt through sendMessage() and accepts only the
++ * expected person's answer; the QQ adapter renders the keyboard and turns button
++ * events and text messages into its standard responses. Off with `hitl.enabled:
++ * false`: requests then stay with the native Web/Desktop answerers.
++ */
++export function openQQHITL(conversation, config, logger) {
++    if (config.hitl?.enabled === false) return undefined;
++    return conversation.openHITL({
++        // The person whose message the Session answers: the C2C peer, in a group the sender.
++        responder: record => record.senderId || (record.scope === 'c2c' ? record.peerId : undefined),
++        render: {
++            approval: view => buildApprovalText(view, view.command),
++            question: (question, { actions, conversation: c }) => formatQuestion(question, c?.type === 'group' && config.requireMention === true, actions),
++            timeout: () => '⚠️ 提问已超时，未收到回答。',
++        },
++        questionTimeoutMs: config.askTimeoutMs,
++        logger,
++    });
++}
+ /**
+- * interaction 统一分发器：按 button_data 的顶层 `t` 判别字段，路由到对应
+- * channel（question / approval）。QQ 只有一个 interaction 入口，集中路由
+- * 避免多通道各自 try 导致误判。
++ * Cancellation controllers of native Turns, per Session. A controller leased by
++ * a submission still in the Unified Agent I/O is never evicted, so /stop always
++ * reaches queued output; idle ones are bounded per Session and overall (leased
++ * ones are bounded by the I/O queue limits). A completed Turn's idle controller
++ * is dropped at turn/end; an aborted one stays as a tombstone (within the
++ * bounds) so late output of that Turn remains cancelled. Output without a Turn
++ * shares one Session controller that /stop replaces after aborting it.
+  */
+-function dispatchInteraction(event, manager) {
+-    const raw = event.data?.resolved?.button_data;
+-    if (!raw)
+-        return false;
+-    const button = decodeButtonData(raw);
+-    if (!button)
+-        return false;
+-    if (button.t === 'question')
+-        return manager.questionChannel?.handleInteraction(event) ?? false;
+-    if (button.t === 'approval')
+-        return manager.approvalChannel?.handleInteraction(event) ?? false;
+-    return false;
++export function createTurnControls({ maxTurns = 8, maxSessions = 256 } = {}) {
++    const sessions = new Map();
++    const ANY = '*';
++    let closed = false;
++    const held = session => [...session.values()].some(c => c.refs > 0);
++    // `keep`: the controller just created, not yet leased by its caller; pruning
++    // it would detach it from /stop, release and close.
++    function prune(session, keep) {
++        for (const [turn, c] of session) {
++            if (session.size <= maxTurns) break;
++            if (c.refs === 0 && c !== keep) session.delete(turn);
++        }
++        for (const [id, s] of sessions) {
++            if (sessions.size <= maxSessions) break;
++            if (s !== session && !held(s)) sessions.delete(id);
++        }
++    }
++    function control(sessionId, turn) {
++        if (typeof sessionId !== 'string' || !sessionId) return undefined;
++        const key = Number.isSafeInteger(turn) ? turn : ANY;
++        let session = sessions.get(sessionId);
++        if (!session) { session = new Map(); sessions.set(sessionId, session); }
++        let c = session.get(key);
++        if (!c) { c = { controller: new AbortController(), refs: 0 }; session.set(key, c); prune(session, c); }
++        return c;
++    }
++    function abortAll(session) { for (const c of session.values()) c.controller.abort(); }
++    return {
++        start(sessionId, turn) { if (!closed && Number.isSafeInteger(turn)) control(sessionId, turn); },
++        end(sessionId, turn, aborted) {
++            if (closed || !Number.isSafeInteger(turn)) return;
++            if (aborted) { control(sessionId, turn)?.controller.abort(); return; }
++            const session = sessions.get(sessionId), c = session?.get(turn);
++            if (!c) return;
++            c.ended = true;
++            if (c.refs === 0 && !c.controller.signal.aborted) session.delete(turn);
++            if (!session.size) sessions.delete(sessionId);
++        },
++        /** → {signal, release()}; the signal is aborted once the Gateway closed. */
++        acquire(sessionId, turn) {
++            if (closed) return { signal: AbortSignal.abort(), release() { } };
++            const c = control(sessionId, turn);
++            if (!c) return { signal: undefined, release() { } };
++            c.refs++;
++            let released = false;
++            return {
++                signal: c.controller.signal,
++                release() {
++                    if (released) return;
++                    released = true; c.refs--;
++                    const session = sessions.get(sessionId), key = Number.isSafeInteger(turn) ? turn : ANY;
++                    if (session?.get(key) !== c) return;
++                    // A completed Turn's last lease: nothing can cancel it any more.
++                    if (c.refs === 0 && c.ended && !c.controller.signal.aborted) session.delete(key);
++                    prune(session);
++                    if (!session.size) sessions.delete(sessionId);
++                },
++            };
++        },
++        /** /stop: every leased and remembered controller of the Session. */
++        cancel(sessionId) {
++            const session = sessions.get(sessionId);
++            if (!session) return;
++            abortAll(session);
++            session.delete(ANY);
++        },
++        /** Session release (rotation, removal, disposal): abort and forget. */
++        release(sessionId) {
++            const session = sessions.get(sessionId);
++            if (!session) return;
++            abortAll(session); sessions.delete(sessionId);
++        },
++        latest(sessionId) {
++            let last;
++            for (const key of sessions.get(sessionId)?.keys() ?? []) if (Number.isSafeInteger(key) && (last === undefined || key > last)) last = key;
++            return last;
++        },
++        close() { closed = true; for (const session of sessions.values()) abortAll(session); sessions.clear(); },
++        size() { let n = 0; for (const s of sessions.values()) n += s.size; return { sessions: sessions.size, controllers: n }; },
++    };
+ }
+-export async function bootstrapGateway(ctx, agents, config, logger) {
++// Reusable transport wiring, separately testable without creating a QQ gateway.
++// Every QQ chat message (Interaction bubbles and hang-on lines, plain replies,
++// tool results, turn errors) is one logical message for the Unified Agent I/O,
++// which owns ordering, cancellation between parts, the route check before every
++// part, duplicate suppression and an honest result. There is no direct
++// sendMarkdown or SDK stream path for chat output here.
++export function createInteractionOutbound(ctx, manager, sender, config, logger, toolsRegistry, diagnostics, io, conversation) {
++    // The Agent's Interaction policy from the shared Conversation wiring (the
++    // same lookup the inbound handoff uses); null means the lookup failed.
++    const policyFor = record => { if (!record) return record; const policy = conversation.policy(record); if (policy === null) logger.warn?.('Interaction scope temporarily unavailable; withholding output'); return policy; };
++    // Native Host context projected into an admitted turn (DSH 0.3.0-rc.4 adds ptc-mode for the per-Agent
++    // cua_run_code environment and documents todo-reminder, latest-reminder and plugin-reference). Any other
++    // non-user source is background. Keep in sync with Character's interaction policy.
++    const HOST_CONTEXT_SOURCES = Object.freeze(['runtime-context', 'skill-catalog', 'time-context', 'agent-instructions', 'ptc-mode', 'todo-reminder', 'latest-reminder', 'plugin-reference']);
++    // Reply targets stay on the QQ side: Interaction only names the native input id.
++    const rememberTarget=(record,message)=>{
++        if(typeof message?.id!=='string'||!record.replyTarget)return;
++        const targets=record.interactionTargets??=new Map();targets.delete(message.id);targets.set(message.id,{...record.replyTarget});
++        while(targets.size>100)targets.delete(targets.keys().next().value);
++    };
++    // QQ side of an admitted Interaction input (the shared handoff calls the
++    // policy itself): resume output and remember the input's reply target.
++    manager.trackInteractionInput=(record,message)=>{record.interactionSuppressed=false;rememberTarget(record,message);};
++    // Native Turn lifecycle per Session. Output not yet handed to the platform is
++    // cancelled by /stop, by a Turn that ends aborted/interrupted (and stays
++    // cancelled for late output of that Turn), by Session release and by Gateway
++    // close, without Session rotation.
++    const turns=createTurnControls();
++    function observeTurn(sessionId,event){
++        if(event?.type==='turn/start')turns.start(sessionId,event.data?.turn);
++        else if(event?.type==='turn/end')turns.end(sessionId,event.data?.turn,['aborted','interrupted'].includes(event.data?.reason?.kind));
++    }
++    manager.cancelOutput=record=>turns.cancel(record?.sessionId);
++    manager.releaseOutput=record=>turns.release(record?.sessionId);
++    manager.latestTurn=record=>turns.latest(record?.sessionId);
++    ctx.effect?.(()=>()=>turns.close());
++    // Logical messages being handed over, by id: the QQ text adapter reads the
++    // reply target of the input a bubble answers and its diagnostic fields.
++    const deliveries=new Map();
++    async function submit(record,text,{id,input,turn,signal,delivery}){
++        if(!io){logger.error?.('im-qqbot: output withheld: Unified Agent I/O unavailable');return {id,status:'not-sent',reason:'adapter-unavailable',parts:[]};}
++        // The lease keeps this Turn's controller (and so /stop) reachable until the
++        // I/O has settled the message; capacity never evicts a held controller.
++        const lease=turns.acquire(record.sessionId,turn);
++        const signals=[lease.signal,signal].filter(s=>s instanceof AbortSignal);
++        const own=typeof input==='string'?record.interactionTargets?.get(input):undefined;
++        const mine=id!==undefined&&!deliveries.has(id);if(mine)deliveries.set(id,{target:own&&{...own},input:typeof input==='string'?input:undefined,delivery});
++        conversation.diagnostics?.emit('interaction','queued',{sessionId:record.sessionId,conversation:conversation.target(record)?.conversation,inputId:input,logicalId:id,turn,reply:delivery?.reply,bubble:delivery?.bubble,kind:delivery?.kind,status:'pending'});
++        try{return await io.sendMessage({...(id?{id}:{}),target:conversation.target(record),origin:{sessionId:record.sessionId,...(Number.isSafeInteger(turn)?{turn}:{})},message:typeof text==='string'?{text}:text,...(signals.length?{signal:signals.length>1?AbortSignal.any(signals):signals[0]}:{})});}
++        finally{lease.release();if(mine)deliveries.delete(id);}
++    }
++    manager.submitOutput=submit;
++    // Logical id of an Interaction message: the native Session and Turn, the
++    // policy instance, its reply and bubble numbers and the kind. A repeated
++    // submission of one bubble maps to the same id; two bubbles never do.
++    const epochs=new WeakMap();
++    function bubbleId(record,policy,meta){
++        if(!['assistant','status'].includes(meta?.kind)||!Number.isSafeInteger(meta.reply)||!Number.isSafeInteger(meta.bubble))return undefined;
++        let epoch=epochs.get(policy);if(!epoch){epoch=randomUUID().slice(0,8);epochs.set(policy,epoch);}
++        return `qq:${record.sessionId}:${Number.isSafeInteger(meta.turn)?meta.turn:'-'}:${epoch}:${meta.reply}.${meta.bubble}:${meta.kind}`;
++    }
++    // Static text of the original outbound router (replies without an Interaction
++    // policy, tool results, turn errors). With a policy it stays on the policy's
++    // ordered external channel; otherwise it goes to the Unified Agent I/O directly.
++    async function deliverText(record, text, tag, origin) {
++        try {
++            const policy = policyFor(record);
++            if(policy===null)return;
++            // Logical id from the trusted native event (Session id + durable seq +
++            // kind): a repeated event or settlement maps to the same id, two
++            // legitimate messages with equal text never do. No id is invented.
++            const id=Number.isSafeInteger(origin?.seq)&&['assistant','tool','turn-error'].includes(origin.kind)?`qq:${record.sessionId}:${origin.seq}:${origin.kind}`:undefined;
++            if(policy?.transport){await policy.external(text, { kind: 'tool-or-error', ...(id?{logicalId:id}:{}), ...(Number.isSafeInteger(origin?.turn)?{turn:origin.turn}:{}) });return;}
++            const result=await submit(record,text,{id,turn:origin?.turn,delivery:{kind:origin?.kind==='assistant'?'assistant':'tool-or-error'}});
++            if(result.duplicate)logger.debug?.(`im-qqbot: ${tag} duplicate suppressed`);
++            else if(result.status!=='sent')logger.warn?.(`im-qqbot: ${tag} ${result.status}${result.reason?` (${result.reason})`:''}`);
++        }
++        catch { logger.error?.(`im-qqbot: ${tag} delivery failed`); }
++    }
++    const legacyOutbound = createOutboundHandler(manager, { deliverText }, config, logger, toolsRegistry);
++    const outboundHandler = (session, event) => {
++        observeTurn(session.header.id, event);
++        const record = manager.findBySessionId(session.header.id);
++        if(record&&['turn/start','turn/end'].includes(event.type))conversation.diagnostics?.emit('conversation','state',{sessionId:session.header.id,conversation:conversation.target(record)?.conversation,turn:event.data?.turn,status:event.type==='turn/start'?'running':'idle'});
++        const policy = policyFor(record);
++        if(policy===null)return;
++        if (policy) {
++            const scope={session:diagnostics?.hash(session.header.id)};
++            const trace=(event,fields)=>{
++                diagnostics?.trace(event,{...scope,...fields,...(fields.attempt===undefined?{}:{attempt:diagnostics?.hash(fields.attempt)})});
++                conversation.diagnostics?.emit('interaction','state',{sessionId:session.header.id,conversation:conversation.target(record)?.conversation,...fields});
++            };
++            if(event.type==='user/message'){
++                const message=event.data?.message??event.data,source=message?.source;
++                // Native projections are context within the admitted turn, not
++                // another input channel. They never clear existing suppression.
++                // Other sources are background unless the policy recognizes them
++                // (a Worker settling for an admitted reply).
++                if(source?.kind&&source.kind!=='user'&&!HOST_CONTEXT_SOURCES.includes(source.kind)){
++                    if(policy.admitsSource?.(message))record.interactionSuppressed=false;
++                    else{record.interactionSuppressed=true;policy.stopOutput();trace('suppressed',{source:source.kind});}
++                }
++            }
++            if(record.interactionSuppressed)return;
++            if(['turn/start','turn/end','assistant/message'].includes(event.type))trace('host-event',{seq:event.seq,turn:event.data?.turn});
++            // The policy commits complete bubbles; each is one logical message.
++            // Only 'sent' resolves: anything else is reported with its delivery
++            // state, and the policy never resends an unconfirmed bubble.
++            policy.bind({ key: manager, requireIngress: true, trace, sendText: async (text,meta={}) => {
++                    const kind=['assistant','status','tool-or-error'].includes(meta.kind)?meta.kind:'assistant';
++                    if(meta.cancelled?.()===true)throw Object.assign(new Error('QQ output cancelled'),{delivery:'not-sent',reason:'cancelled'});
++                    const result=await submit(record,text,{id:typeof meta.logicalId==='string'?meta.logicalId:bubbleId(record,policy,meta),input:meta.input,turn:meta.turn,signal:meta.signal,
++                        delivery:{...scope,kind,...Object.fromEntries(['turn','reply','bubble'].filter(k=>Number.isSafeInteger(meta[k])).map(k=>[k,meta[k]]))}});
++                    if(result.status==='sent')return result;
++                    if(result.reason!=='cancelled')logger.warn?.(`im-qqbot: interaction ${kind} ${result.status}${result.reason?` (${result.reason})`:''}`);
++                    throw Object.assign(new Error('QQ output '+result.status),{delivery:result.status,reason:result.reason});
++                },
++                waitingForUser: () => manager.hitl?.waiting(record) === true });
++            policy.event(event);
++            if (['assistant/chunk', 'assistant/message'].includes(event.type)) return;
++        }
++        return legacyOutbound(session, event);
++    };
++    outboundHandler.delivery=id=>typeof id==='string'?deliveries.get(id):undefined;
++    return outboundHandler;
++}
++const MEDIA_TYPES = { image: 'IMAGE', video: 'VIDEO', voice: 'VOICE', file: 'FILE' };
++/**
++ * One trusted local attachment → QQ media message, in two stages so a failure
++ * is classified honestly: the resource is re-checked first (still its own real
++ * path, inside the allowed roots, a regular file), then uploaded without sending
++ * (the SDK retries uploads; an upload alone is invisible to the user), then the
++ * media message is sent. Passive-reply quota as for files before (no event_id).
++ */
++export async function sendMedia(bot, replyLimiter, config, target, attachment, replyIds) {
++    let file;
++    try { file = await verifyLocalFile(attachment?.resource?.path, config.sendFile, config.cwd || process.cwd(), { expectReal: true }); }
++    catch (error) { throw Object.assign(new Error('QQ media resource refused'), { qqStage: 'resource', reason: error?.reason }); }
++    const resolved = resolveReplyTarget(target, replyLimiter, false, replyIds);
++    const fileType = MediaFileType[MEDIA_TYPES[attachment.kind]];
++    if (typeof bot.uploadMedia !== 'function' || typeof bot.mediaApi?.sendMediaMessage !== 'function') {
++        // An SDK without the two public stages: one combined call, classified as a message request.
++        try { const r = await bot.sendMedia({ target: resolved, fileType, localPath: file.path, ...(attachment.kind === 'file' ? { fileName: attachment.name } : {}) }); return { id: r?.message?.id, uploaded: r?.upload?.file_uuid }; }
++        catch (error) { throw Object.assign(new Error('QQ media message failed'), { qqStage: 'message', cause: error }); }
++    }
++    let upload;
++    try { upload = await bot.uploadMedia({ target: resolved, fileType, localPath: file.path, srvSendMsg: false, ...(attachment.kind === 'file' ? { fileName: attachment.name } : {}) }); }
++    catch (error) { throw Object.assign(new Error('QQ media upload failed'), { qqStage: 'upload', cause: error }); }
++    try {
++        const message = await bot.mediaApi.sendMediaMessage(resolved.scope, resolved.targetId, upload.file_info, bot.creds, { msgId: resolved.msgId });
++        return { id: message?.id, uploaded: upload.file_uuid };
++    }
++    catch (error) { throw Object.assign(new Error('QQ media message failed'), { qqStage: 'message', cause: error }); }
++}
++export async function bootstrapGateway(ctx, agents, config, logger, options) {
++    if (gatewayLeases.has(config.appId)) throw new Error('Duplicate QQ Gateway for this application');
++    const lease = {};
++    gatewayLeases.set(config.appId, lease);
++    let shutdown;
++    ctx.effect(() => async () => { await shutdown?.(); if (gatewayLeases.get(config.appId) === lease) gatewayLeases.delete(config.appId); });
++    const io = ctx.get('agentIO');
++    if (!io) throw new Error('Install and configure dsh-agent-io before QQ');
++    if (typeof io.openConversation !== 'function') throw new Error('dsh-agent-io 0.1.0-test.4 or later (openConversation) is required before QQ');
++    // Optional Gate 2: roles come from the Host Identity & Access service, never
++    // from the platform admission list or message content. Read per use, so a
++    // reloaded service replaces the contract and old grants end with it.
++    const roles = config.identityAccess?.enabled === true;
++    if (roles && config.access?.groupMode !== 'disabled') throw new Error('Identity & Access supports direct Conversations only; disable group access');
++    const accessContract = () => { let service; try { service = ctx.get('identityAccess'); } catch { service = undefined; } if (!service) throw new Error('Identity & Access unavailable'); return service.conversation({ platform: QQ_OFFICIAL, adapter: 'qq-official-gateway', accountId: config.appId }); };
++    if (roles) accessContract();
+     const manager = new SessionManager(ctx, agents, config, logger);
++    ctx.effect(()=>()=>manager.disposeAll()); // also release the adapter if SDK setup fails
++    // One Conversation wiring for this application: the same Conversation
++    // reference, Manager route and current-Session check for the inbound handoff
++    // and the outbound text adapter. The access configuration admits both ways.
++    const conversation = io.openConversation({ platform: QQ_OFFICIAL, adapter: 'qq-official-gateway', accountId: config.appId, manager, scopes: QQ_SCOPES,
++        admits: (scope, peer) => accessAllows(config.access, scope, peer),
++        ...(roles ? { access: accessContract } : {}),
++        onInput: (record, message, policy, input) => { manager.admitInput?.(record, input); if (policy) manager.trackInteractionInput?.(record, message); } });
++    ctx.effect(() => conversation.close);
++    if (typeof conversation.openCommands !== 'function') throw new Error('dsh-agent-io 0.1.0-test.5 or later (commands and attachments) is required before QQ');
++    if (typeof conversation.openHITL !== 'function') throw new Error('dsh-agent-io 0.1.0-test.6 or later (HITL Bridge) is required before QQ');
++    if (typeof conversation.reply !== 'function') throw new Error('dsh-agent-io 0.1.0-test.8 or later (scoped input replies) is required before QQ');
++    // An older I/O would ignore the access option: never run roles without Gate 2.
++    if (roles && conversation.accessControlled !== true) throw new Error('dsh-agent-io 0.1.0-test.9 or later (Identity & Access gate) is required for identityAccess');
++    if (config.notifications?.enabled !== false && typeof conversation.openNotifications !== 'function') throw new Error('dsh-agent-io 0.1.0-test.7 or later (notifications) is required before QQ');
++    const deliveryRecorder=createDeliveryRecorder(config.deliveryDiagnostics,logger,undefined,io.diagnostics,{platform:QQ_OFFICIAL,adapter:'qq-official-gateway',accountId:config.appId});
++    ctx.effect(()=>()=>deliveryRecorder?.close());
+     // ── 初始化 QQ Bot SDK ──
+     const userAgent = buildUserAgent();
+     const bot = new QQBot({
+@@ -41,20 +383,24 @@ export async function bootstrapGateway(ctx, agents, config, logger) {
+         baseUrl: process.env.QQBOT_BASE_URL?.replace(/\/+$/, '') || 'https://api.bot.qq.com',
+         tokenBaseUrl: process.env.QQBOT_TOKEN_BASE_URL?.replace(/\/+$/, '') || 'https://api.bot.qq.com',
+         userAgent,
+-        logger,
++        logger: privateSDKLogger(logger),
+     });
+     logger.info(`QQBot SDK initialized (UA: ${userAgent})`);
+     // ── 中间件链 ──
+-    setupMiddlewares(bot, config, manager, logger);
+-    // ── 入站：经过中间件链后的消息交给 dsh agent ──
++    const replyIds = createReplyIdCache();
++    ctx.effect(() => () => replyIds.clear());
++    setupMiddlewares(bot, config, manager, logger, conversation, replyIds, roles ? accessContract().commands() : []);
++    // ── 入站：经过中间件链后的普通聊天消息 → Unified Agent I/O 入站通道（去重）→ 可信会话入口 → 共享交接 → dsh agent ──
++    const inbound = conversation.openInbound(standard => deliverInbound(standard, conversation, config, logger));
++    ctx.effect(() => inbound.close);
+     bot.on('message', async (mCtx) => {
+         const msg = mCtx.message;
+         // 记录最近 msgId，供无上下文的出站发送（文件发送显式 target、主动推送等）获取被动回复目标
+-        cacheMsgId(mCtx.replyTarget.scope, mCtx.replyTarget.targetId, mCtx.replyTarget.msgId);
++        replyIds.cacheMsgId(mCtx.replyTarget.scope, mCtx.replyTarget.targetId, mCtx.replyTarget.msgId);
+         if (config.debug) {
+-            logger.debug(`← message (post-middleware): ${JSON.stringify(msg, null, 2).slice(0, 500)}`);
++            logger.debug('Inbound QQ message accepted by middleware');
+         }
+-        await handleInbound(mCtx, manager, config, logger);
++        await handleInbound(mCtx, logger, inbound);
+     });
+     // ── 出站：dsh session/event → QQ 消息 ──
+     // 获取 tools 服务（工具结果结构化展示），可选
+@@ -65,49 +411,72 @@ export async function bootstrapGateway(ctx, agents, config, logger) {
+     catch {
+         toolsRegistry = undefined;
+     }
+-    // 发送适配器：将 QQBot 实例适配为 QQBotSender（openStream 参数形态不同）。
++    // 发送适配器：将 QQBot 实例适配为 QQBotSender（只保留静态 Markdown；聊天输出不再使用 SDK 流式消息）。
+     // sendMarkdown 统一做被动回复限额管控：同一 msgId 超限/过期时降级主动推送。
+     const replyLimiter = new ReplyLimiter({ limit: 4 });
++    const diagnostics=typeof deliveryRecorder==='undefined'?null:deliveryRecorder;
+     const sender = {
+-        sendMarkdown: (target, content, opts) => sendResolvedMarkdown(bot, resolveReplyTarget(target, replyLimiter, true), content, opts),
+-        openStream: (target) => bot.openStream({
+-            target: {
+-                scope: target.scope,
+-                targetId: target.targetId,
+-                msgId: target.msgId,
+-            },
+-        }),
++        sendMarkdown: async (target, content, opts) => {
++            const resolved=resolveReplyTarget(target, replyLimiter, true, replyIds),meta=opts?.delivery??{},fields={...meta,input:diagnostics?.hash(resolved.msgId??resolved.eventId),length:content.length,textHash:diagnostics?.hash(content),passive:!!(resolved.msgId||resolved.eventId)};
++            diagnostics?.trace('static-request',fields);
++            try{const result=await sendResolvedMarkdown(bot,resolved,content,opts);diagnostics?.trace('static-receipt',{...fields,receipt:diagnostics?.hash(result?.id),missingReceipt:!result?.id});return result;}
++            catch(error){diagnostics?.trace('static-failure',{...fields,httpStatus:error?.httpStatus,bizCode:error?.bizCode});throw error;}
++        },
+     };
+-    const outboundHandler = createOutboundHandler(manager, sender, config, logger, toolsRegistry);
++    // Optional Agent policy. No Character, Remote Ops or policy package dependency.
++    const outboundHandler = createInteractionOutbound(ctx, manager, sender, config, logger, toolsRegistry,deliveryRecorder, io, conversation);
++    // Unified Agent I/O text adapter for this application, behind the shared
++    // route check: the only QQ chat output path. It reuses the sender above for
++    // reply targets, passive-reply quota and diagnostics; an Interaction bubble
++    // answers the reply target of its own input.
++    const releaseTextAdapter = conversation.registerAdapter(createQQTextAdapter({
++        limit: config.textChunkLimit ?? 4500,
++        split: text => chunkMarkdownText(text, config.textChunkLimit ?? 4500),
++        replyTarget: (_record, messageId) => outboundHandler.delivery(messageId)?.target,
++        send: (target, text, info) => sender.sendMarkdown(target, text, { delivery: { ...outboundHandler.delivery(info.messageId)?.delivery, session: diagnostics?.hash(info.sessionId), index: info.index }, ...(info.keyboard ? { keyboard: info.keyboard } : {}) }),
++        sendMedia: (target, attachment) => sendMedia(bot, replyLimiter, config, target, attachment, replyIds),
++    }));
++    ctx.effect(() => releaseTextAdapter);
+     ctx
+         .on('session/event', outboundHandler);
+-    // ── 问答通道（ask_user_question → QQ 文本 + 按钮） ──
+-    const questionChannel = new QuestionChannel(manager, sender, config, logger);
+-    manager.questionChannel = questionChannel;
+-    questionChannel.install(ctx);
+-    // ── 审批通道（approval/request → QQ 两按钮审批） ──
+-    const approvalChannel = new ApprovalChannel(manager, sender, logger);
+-    manager.approvalChannel = approvalChannel;
+-    approvalChannel.install(ctx);
+-    // ── 按钮点击回调（interaction）：统一分发到问答/审批通道 ──
++    // ── HITL：原生审批与 ask_user_question 经 Agent I/O HITL Bridge（QQ 文本 + 按钮） ──
++    // Closed with the Conversation wiring (Gateway unload); Session release cancels its requests.
++    manager.hitl = openQQHITL(conversation, config, logger);
++    ctx.provide('qqGateway', Object.freeze({ bot, manager, sender }));
++    // ── 主动通知：稳定目标经 Agent I/O 发送（不要求当前 Session，由通知方逐片授权） ──
++    // Handed only to the notification authorities attached below (Remote Ops, and
++    // Character Identity through its Remote Ops wrapper); off with notifications.enabled: false.
++    const notifications = config.notifications?.enabled === false ? undefined : conversation.openNotifications();
++    if (notifications) ctx.effect(() => () => notifications.close());
++    // Remote Ops is an optional extension. Core messaging and approval own no ops dependency.
++    const runtime = { platform: QQ_OFFICIAL, adapter: 'qq-official-gateway', accountId: config.appId, diagnostics: conversation.diagnostics, bot, manager, sender, config, ...(notifications ? { notifications } : {}) };
++    // Optional Host lifecycle hook; ordinary QQ has no Character/Remote Ops prerequisite.
++    const integration = options?.qqGatewayLifecycle;
++    if (integration && (integration.contractVersion !== 1 || typeof integration.attach !== 'function')) throw Error('Unsupported QQ Gateway lifecycle contract');
++    const attached = integration?.attach(runtime);
++    if (attached?.close) ctx.effect(() => attached.close);
++    const releaseRemoteOps = ctx.get('qqRemoteOps')?.attach({ ...runtime, ...(attached?.notifyEvent ? { notifyEvent: attached.notifyEvent } : {}) });
++    if (typeof releaseRemoteOps === 'function') ctx.effect(() => releaseRemoteOps);
++    // ── 按钮点击回调（interaction）：HITL 按钮交给 Bridge 校验与结算 ──
+     bot.on('interaction', async (_iCtx, event) => {
+         // scope/targetId 推导对齐消息事件（inbound.ts）：按 scene 判定类型，群用 group_openid，私聊用 user_openid
+         const scope = event.scene === 'group' ? 'group' : 'c2c';
+         const targetId = scope === 'group' ? (event.group_openid ?? event.user_openid) : event.user_openid;
+         // 记录互动事件 id，作为后续被动回复候选（event_id）
+-        cacheEventId(scope, targetId, event.id);
+-        const matched = dispatchInteraction(event, manager);
++        replyIds.cacheEventId(scope, targetId, event.id);
++        const response = hitlResponse(event);
++        const matched = !!response && manager.hitl?.respond(response).status === 'accepted';
+         await bot.acknowledgeInteraction(event.id, matched ? 0 : 3).catch(() => { });
+     });
+     bot.on('error', (err) => {
+-        logger.error(`bot error: ${err instanceof Error ? err.message : String(err)}`);
++        logger.error('QQ SDK error; private exception details omitted');
+     });
+     // 掉线可观测：willReconnect=false 表示不会再重连（随后 bot.start() 的 Promise 会失败）。
+     // disconnected 事件为 SDK 1.0.5+ 新增：旧版 handlers 表缺该键，bot.on 会抛
+     // TypeError（profiles 增量安装可能残留旧版 SDK）——降级为跳过监听而非崩溃
+     try {
+         bot.on('disconnected', (event) => {
+-            const detail = `code=${event.code}${event.reason ? ` reason=${event.reason}` : ''}`;
++            const detail = `code=${Number.isFinite(event.code) ? event.code : 'unknown'}`;
+             if (event.willReconnect) {
+                 logger.warn(`Bot disconnected (${detail}), reconnecting...`);
+             }
+@@ -117,10 +486,10 @@ export async function bootstrapGateway(ctx, agents, config, logger) {
+         });
+     }
+     catch (err) {
+-        logger.warn(`qqbot-nodejs SDK 不支持 disconnected 事件（请升级 @tencent-connect/qqbot-nodejs 至 1.0.5+）: ${err instanceof Error ? err.message : String(err)}`);
++        logger.warn('qqbot-nodejs SDK disconnected events unavailable; version 1.0.5+ is required');
+     }
+     bot.on('ready', () => {
+-        console.log(`[im-qqbot] Bot ready! appId=${config.appId}`);
++        logger.info('Bot ready');
+     });
+     // ── 富媒体过期清理 ──
+     if (config.media.enabled) {
+@@ -130,27 +499,22 @@ export async function bootstrapGateway(ctx, agents, config, logger) {
+     ensureVisionInputModal(config.vision, logger);
+     registerDescribeImageTool(ctx, config.vision, logger);
+     // ── 附件发送工具注册（qqbot_send_file） ──
+-    // 包装 bot：让文件发送也走 msgId 兜底 + 被动回复限额管控。
+-    // 注意：SDK 文件发送暂不支持 event_id，故 allowEvent=false，跳过 event 候选。
+-    const mediaSender = {
+-        sendImage: (target, source) => bot.sendImage(resolveReplyTarget(target, replyLimiter, false), source),
+-        sendVideo: (target, source) => bot.sendVideo(resolveReplyTarget(target, replyLimiter, false), source),
+-        sendVoice: (target, source) => bot.sendVoice(resolveReplyTarget(target, replyLimiter, false), source),
+-        sendFile: (target, source, opts) => bot.sendFile(resolveReplyTarget(target, replyLimiter, false), source, opts),
+-    };
+-    registerSendFileTool(ctx, mediaSender, manager, config, logger);
++    // 文件作为附件消息交给 Unified Agent I/O，经上面的 QQ Adapter（sendMedia）上传发送；
++    // 不再有直接调用 bot.sendImage/sendFile 的路径。
++    registerSendFileTool(ctx, null, manager, config, logger);
+     // ── 生命周期 ──
+     ctx
+         .effect(() => {
+-        logger.info(`Starting bot (appId=${config.appId})`);
++        logger.info('Starting QQ bot');
+         bot.start().catch((err) => {
+-            logger.error(`Bot start failed: ${err instanceof Error ? err.message : String(err)}`);
++            logger.error('QQ Bot start failed; private exception details omitted');
+         });
+-        return async () => {
++        let stopping;
++        shutdown = () => stopping ??= (async () => {
+             logger.info('Shutting down');
+-            await manager.disposeAll();
+-            bot.stop();
+-        };
++            try { await manager.disposeAll(); } finally { bot.stop(); }
++        })();
++        return shutdown;
+     }, 'im-qqbot.lifecycle');
+ }
+-//# sourceMappingURL=bootstrap.js.map
+\ No newline at end of file
++//# sourceMappingURL=bootstrap.js.map
+diff --git a/dist/session/session-manager.js b/dist/session/session-manager.js
+index 5eae070..3a4790a 100644
+--- a/dist/session/session-manager.js
++++ b/dist/session/session-manager.js
+@@ -1,536 +1,19 @@
+-/**
+- * SessionManager — 管理 QQ peer → dsh Agent 的映射和生命周期
+- *
+- * sessionKey 格式: `qqbot:${appId}:${kind}:${peerId}`
+- *   - c2c:   peerId = senderId (用户 openid)
+- *   - group: peerId = groupOpenid
+- *
+- * SessionId 由 sessionKey 确定性派生（SHA-256），
+- * 保证同一个用户/群的消息始终路由到同一个会话，
+- * 重启后可根据 key 恢复 session。
+- *
+- * 支持 agent-presets 系统：通过 setup hook 在 create/resume 时
+- * 挂载 preset（工具集、prompt sections 等），实现场景化配置。
+- */
+-import { createHash, randomUUID } from 'node:crypto';
+-import { SessionId } from '@deepseek-ai/dsh-session';
+-import { ModelResolver } from "../model/model-resolver.js";
+-import { IdleEvictor } from "./idle-evictor.js";
+-/** ManualCompactionError 各 code 的友好提示 */
+-const COMPACTION_ERROR_HINTS = {
+-    busy: '压缩服务忙，请稍后重试',
+-    cancelled: '压缩已取消',
+-    changed: '历史在压缩过程中发生变化，请重试',
+-    commit: '压缩提交失败',
+-    persistence: '压缩完成但保存失败',
+-};
+ export class SessionManager {
+-    sessions = new Map();
+-    evictor;
+-    modelResolver;
+-    ctx;
+-    agents;
+-    config;
+-    logger;
+-    /** 由 bootstrap 注入的问答通道（ask_user_question → QQ），会话回收时清理其待答问题 */
+-    questionChannel;
+-    /** 由 bootstrap 注入的审批通道（approval/request → QQ），会话回收时清理其待批审批 */
+-    approvalChannel;
+-    constructor(ctx, agents, config, logger) {
+-        this.ctx = ctx;
+-        this.agents = agents;
+-        this.config = config;
+-        this.logger = logger;
+-        this.modelResolver = new ModelResolver(ctx, config, logger);
+-        this.evictor = new IdleEvictor(this.sessions, config.sessionIdleTimeout, (key, record) => {
+-            this.logger.info(`evicting idle session: key=${key}`);
+-            this.sessions.delete(key);
+-            record.agent.cancel({ kind: 'user' });
+-            void record.handle.dispose().catch(() => { });
+-            // 回收会话时统一清理其待答问题/待批审批，避免 pending 悬挂泄漏
+-            this.questionChannel?.cancelPending(key);
+-            this.approvalChannel?.cancelPending(key);
+-        });
+-        this.registerScopePromptInjection();
+-    }
+-    /**
+-     * 通过 system-prompt/assemble waterfall 注入群聊/私聊额外 system prompt。
+-     *
+-     * 该事件在每次 turn 构建 request 时触发；此处按会话 scope（群聊/私聊）
+-     * 追加对应的额外 prompt section。会话尚未建立（首次 assemble）或未配置
+-     * 额外 prompt 时原样返回，不做改动。
+-     */
+-    registerScopePromptInjection() {
+-        const assemble = async (_assembly, context, next) => {
+-            const assembled = await next();
+-            if (!context.agent)
+-                return assembled;
+-            const record = this.findByAgent(context.agent);
+-            if (!record)
+-                return assembled;
+-            const prompt = record.scope === 'group' ? this.config.groupPrompt : this.config.directPrompt;
+-            if (!prompt)
+-                return assembled;
+-            return {
+-                ...assembled,
+-                sections: [...(assembled.sections ?? []), { name: 'qqbot:scope-prompt', order: 90, text: prompt }],
+-            };
+-        };
+-        this.ctx.on('system-prompt/assemble', assemble);
+-    }
+-    /**
+-     * 动态获取 sessions 服务（fork 能力，可选）
+-     */
+-    getSessionsService() {
+-        try {
+-            return this.ctx.get('sessions');
+-        }
+-        catch {
+-            return undefined;
+-        }
+-    }
+-    /**
+-     * 动态获取 agentPresets 服务（可选，未注入时返回 undefined）
+-     */
+-    getPresetsService() {
+-        try {
+-            return this.ctx.get('agentPresets');
+-        }
+-        catch {
+-            return undefined;
+-        }
+-    }
+-    /**
+-     * 从 session 持久化 header 读 session 当初的 preset（started 锁定语义）。
+-     * 读不到（服务缺失 / session 不存在 / 未记录 agentPreset）返回 undefined。
+-     */
+-    async resolvePersistedPreset(sessionId) {
+-        let persistence;
+-        try {
+-            persistence = this.ctx.get('sessionPersistence');
+-        }
+-        catch {
+-            return undefined;
+-        }
+-        if (!persistence)
+-            return undefined;
+-        try {
+-            const { meta } = await persistence.load(sessionId);
+-            return meta?.agentPreset;
+-        }
+-        catch {
+-            return undefined;
+-        }
+-    }
+-    // ── 模型相关（委托给 ModelResolver） ──
+-    getEffectiveModel(scope, peerId) {
+-        return this.modelResolver.getEffectiveRoute(this.sessionKey(scope, peerId));
+-    }
+-    /**
+-     * 获取指定 peer 的生效 preset（per-peer 覆盖 > config.preset）
+-     */
+-    getEffectivePreset(scope, peerId) {
+-        return this.getEffectivePresetByKey(this.sessionKey(scope, peerId));
+-    }
+-    /** 按 sessionKey 解析生效 preset */
+-    getEffectivePresetByKey(key) {
+-        return this.modelResolver.getPreset(key) ?? this.config.preset;
+-    }
+-    /**
+-     * 列出所有可用 preset（/preset 命令用）
+-     */
+-    async listPresets() {
+-        const presets = this.getPresetsService();
+-        if (!presets)
+-            return [];
+-        try {
+-            const list = await presets.list();
+-            return list.map((p) => ({ id: p.id, name: p.name, description: p.description }));
+-        }
+-        catch (err) {
+-            this.logger.warn(`list presets failed: ${err instanceof Error ? err.message : String(err)}`);
+-            return [];
+-        }
+-    }
+-    /**
+-     * 切换模型（fork + 重建会话，保留历史）
+-     */
+-    async setModelOverride(scope, peerId, route) {
+-        const key = this.sessionKey(scope, peerId);
+-        this.modelResolver.setOverride(key, route);
+-        const record = this.sessions.get(key);
+-        if (!record) {
+-            this.logger.info(`model pref saved (no active session): key=${key} → ${route.provider}/${route.model}`);
+-            return;
+-        }
+-        await this.rebuildSession(record, { route });
+-        this.logger.info(`model switched via fork: key=${key} → ${route.provider}/${route.model}`);
+-    }
+-    /**
+-     * 切换指定 peer 的 agent preset（per-peer 覆盖）
+-     *
+-     * 已开始的会话保持锁定（blank-session contract）：只持久化为新会话默认，
+-     * 不 fork/rebuild 当前会话，避免历史工具调用与新 preset 工具集冲突。
+-     */
+-    async setPresetOverride(scope, peerId, presetId) {
+-        const key = this.sessionKey(scope, peerId);
+-        // 1. 校验 preset 存在 + 可加载（broken 拒绝）
+-        const presets = this.getPresetsService();
+-        if (!presets)
+-            return { ok: false, reason: 'unavailable' };
+-        let resolved;
+-        try {
+-            resolved = await presets.resolve(presetId);
+-        }
+-        catch (err) {
+-            return { ok: false, reason: 'unknown-preset', message: err instanceof Error ? err.message : String(err) };
+-        }
+-        if (resolved.broken !== undefined) {
+-            return { ok: false, reason: 'broken', message: resolved.broken };
+-        }
+-        // 2. 持久化 per-peer 覆盖（新会话生效）
+-        this.modelResolver.setPreset(key, presetId);
+-        const hasActive = this.sessions.has(key);
+-        this.logger.info(`preset pref saved: key=${key} → ${presetId}${hasActive ? ' (active session locked, next session applies)' : ''}`);
+-        return { ok: true, presetId };
+-    }
+-    /**
+-     * 清除 per-peer preset 覆盖，回到 config.preset / 默认（新会话生效）
+-     */
+-    async clearPresetOverride(scope, peerId) {
+-        const key = this.sessionKey(scope, peerId);
+-        this.modelResolver.clearPreset(key);
+-        this.logger.info(`preset pref cleared: key=${key} (next session applies)`);
+-        return { ok: true };
+-    }
+-    /**
+-     * fork + 重建会话（保留历史，换 model）
+-     *
+-     * options.route 缺省时沿用当前生效值。preset 沿用当前生效 preset（getEffectivePresetByKey）。
+-     * fork 不可用或失败时降级为 dispose（下次消息重建）。
+-     */
+-    async rebuildSession(record, options) {
+-        const key = record.sessionKey;
+-        const sessionsService = this.getSessionsService();
+-        if (!sessionsService) {
+-            this.logger.warn(`fork unavailable, fallback to dispose: key=${key}`);
+-            this.sessions.delete(key);
+-            record.agent.cancel({ kind: 'user' });
+-            await record.handle.dispose().catch(() => { });
+-            return;
+-        }
+-        let seed;
+-        try {
+-            seed = sessionsService.fork(record.agent.session).events;
+-        }
+-        catch (err) {
+-            this.logger.warn(`fork failed, fallback to dispose: key=${key} err=${err instanceof Error ? err.message : String(err)}`);
+-            this.sessions.delete(key);
+-            record.agent.cancel({ kind: 'user' });
+-            await record.handle.dispose().catch(() => { });
+-            return;
+-        }
+-        const childId = SessionId(randomUUID());
+-        const effectiveRoute = options.route ?? this.modelResolver.getEffectiveRoute(key);
+-        const composed = await this.composePreset(this.getEffectivePresetByKey(key));
+-        const created = await this.agents.create({
+-            sessionId: childId,
+-            seed,
+-            meta: {
+-                cwd: this.config.cwd || process.cwd(),
+-                parentSession: record.sessionId,
+-                seedLength: seed.length,
+-                ...(composed.agentPreset ? { agentPreset: composed.agentPreset } : {}),
+-            },
+-            ...(effectiveRoute ? { agentOptions: effectiveRoute } : {}),
+-            ...(composed.setup ? { setup: composed.setup } : {}),
+-        });
+-        this.modelResolver.setSessionId(key, childId);
+-        const oldHandle = record.handle;
+-        record.sessionId = childId;
+-        record.agent = created.agent;
+-        record.handle = created;
+-        record.agentPreset = composed.agentPreset;
+-        record.lastActivity = Date.now();
+-        void oldHandle.dispose().catch(() => { });
+-        this.logger.info(`session rebuilt via fork: key=${key} preset=${composed.agentPreset ?? 'none'} sessionId=${childId}`);
+-    }
+-    clearModelOverride(scope, peerId) {
+-        const key = this.sessionKey(scope, peerId);
+-        this.modelResolver.clearOverride(key);
+-        this.modelResolver.clearSessionId(key);
+-    }
+-    async listAvailableModels() {
+-        return this.modelResolver.listModels();
+-    }
+-    listProviders() {
+-        return this.modelResolver.listProviders();
+-    }
+-    // ── 会话状态 / 统计 ──
+-    getSessionRecord(scope, peerId) {
+-        return this.sessions.get(this.sessionKey(scope, peerId));
+-    }
+-    getStatus(scope, peerId) {
+-        const record = this.getSessionRecord(scope, peerId);
+-        const route = this.getEffectiveModel(scope, peerId);
+-        return {
+-            active: !!record,
+-            sessionId: record?.sessionId,
+-            provider: route?.provider,
+-            model: route?.model,
+-            preset: record?.agentPreset,
+-            lastActivity: record?.lastActivity,
+-            messageCount: this.countMessages(record),
+-        };
+-    }
+-    getTokenUsage(scope, peerId) {
+-        const record = this.getSessionRecord(scope, peerId);
+-        const stats = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+-        const events = record?.agent.session.events;
+-        if (!events)
+-            return stats;
+-        for (const event of events) {
+-            if (event.type !== 'assistant/message' || !event.usage)
+-                continue;
+-            stats.input += event.usage.input ?? 0;
+-            stats.output += event.usage.output ?? 0;
+-            stats.cacheRead += event.usage.cacheRead ?? 0;
+-            stats.cacheWrite += event.usage.cacheWrite ?? 0;
+-        }
+-        return stats;
+-    }
+-    exportMarkdown(scope, peerId) {
+-        const record = this.getSessionRecord(scope, peerId);
+-        if (!record)
+-            return '';
+-        const events = record.agent.session.events;
+-        if (!events || events.length === 0)
+-            return '';
+-        const lines = [`# QQ 会话导出\n`, `> session: ${record.sessionId}\n`];
+-        for (const event of events) {
+-            if (event.type === 'user/message') {
+-                const text = extractMessageText(event.message);
+-                if (text)
+-                    lines.push(`## 用户\n\n${text}\n`);
+-            }
+-            else if (event.type === 'assistant/message') {
+-                const text = extractMessageText(event.message);
+-                if (text)
+-                    lines.push(`## 助手\n\n${text}\n`);
+-            }
+-        }
+-        return lines.join('\n');
+-    }
+-    countMessages(record) {
+-        const events = record?.agent.session.events;
+-        if (!events)
+-            return 0;
+-        let count = 0;
+-        for (const event of events) {
+-            if (event.type === 'user/message' || event.type === 'assistant/message') {
+-                count += 1;
+-            }
+-        }
+-        return count;
+-    }
+-    // ── Session 生命周期管理 ──
+-    sessionKey(scope, peerId) {
+-        return `qqbot:${this.config.appId}:${scope}:${peerId}`;
+-    }
+-    deriveSessionId(sessionKey) {
+-        const hash = createHash('sha256').update(sessionKey).digest('hex');
+-        return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20, 32)}`;
+-    }
+-    currentSessionId(sessionKey) {
+-        return this.modelResolver.getSessionId(sessionKey) ?? this.deriveSessionId(sessionKey);
+-    }
+-    async composePreset(presetId) {
+-        const presets = this.getPresetsService();
+-        if (!presets)
+-            return {};
+-        try {
+-            const resolved = await presets.resolve(presetId);
+-            const resolvedId = resolved.id;
+-            return {
+-                agentPreset: resolvedId,
+-                setup: async (agentCtx) => {
+-                    await presets.mount(agentCtx, resolvedId);
+-                },
+-            };
+-        }
+-        catch (err) {
+-            this.logger.warn(`im-qqbot: preset ${presetId ?? '(default)'} unavailable: ${err instanceof Error ? err.message : String(err)} — using host composition`);
+-            return {};
+-        }
+-    }
+-    /** 获取或恢复或创建会话（get → resume → create） */
+-    async getOrCreate(scope, peerId, senderId, replyTarget) {
+-        const key = this.sessionKey(scope, peerId);
+-        const existing = this.sessions.get(key);
+-        if (existing) {
+-            existing.replyTarget = replyTarget;
+-            existing.lastActivity = Date.now();
+-            return existing;
+-        }
+-        const route = this.modelResolver.getEffectiveRoute(key);
+-        const sessionId = SessionId(this.currentSessionId(key));
+-        this.logger.info(`getOrCreate: key=${key} route=${route ? `${route.provider}/${route.model}` : 'host-default'} sessionId=${sessionId}`);
+-        let agent;
+-        let handle;
+-        let agentPreset;
+-        const live = this.agents.get(sessionId);
+-        if (live) {
+-            agent = live;
+-            this.logger.info(`reusing live agent: key=${key}`);
+-        }
+-        else {
+-            // preset 只解析一次：resume/create 共用同一组合，避免重复 resolve/mount 目录。
+-            // 优先 session 当初的 preset（started 锁定语义），无则用当前 effective preset。
+-            const presetId = (await this.resolvePersistedPreset(sessionId)) ?? this.getEffectivePresetByKey(key);
+-            const composed = await this.composePreset(presetId);
+-            agentPreset = composed.agentPreset;
+-            try {
+-                const resumeRoute = this.modelResolver.getResumeRoute(key);
+-                const resumed = await this.agents.resume({
+-                    resumeSessionId: sessionId,
+-                    ...(resumeRoute ? { agentOptions: resumeRoute } : {}),
+-                    ...(composed.setup ? { setup: composed.setup } : {}),
+-                });
+-                agent = resumed.agent;
+-                handle = resumed;
+-                this.logger.info(`resumed session: key=${key} preset=${agentPreset ?? 'none'} route=${resumeRoute ? `${resumeRoute.provider}/${resumeRoute.model}` : 'session-own'}`);
+-            }
+-            catch {
+-                const created = await this.agents.create({
+-                    sessionId,
+-                    meta: {
+-                        cwd: this.config.cwd || process.cwd(),
+-                        ...(agentPreset ? { agentPreset } : {}),
+-                    },
+-                    ...(route ? { agentOptions: route } : {}),
+-                    ...(composed.setup ? { setup: composed.setup } : {}),
+-                });
+-                agent = created.agent;
+-                handle = created;
+-                this.logger.info(`created new session: key=${key} preset=${agentPreset ?? 'none'}`);
+-            }
+-        }
+-        const record = {
+-            sessionKey: key,
+-            sessionId,
+-            agent,
+-            handle: handle ?? { agent, dispose: async () => { } },
+-            replyTarget,
+-            scope,
+-            peerId,
+-            senderId,
+-            lastActivity: Date.now(),
+-            agentPreset,
+-        };
+-        this.sessions.set(key, record);
+-        return record;
+-    }
+-    findBySessionId(sessionId) {
+-        for (const record of this.sessions.values()) {
+-            if (record.sessionId === sessionId)
+-                return record;
+-        }
+-        return undefined;
+-    }
+-    findByAgent(agent) {
+-        for (const record of this.sessions.values()) {
+-            if (record.agent === agent)
+-                return record;
+-        }
+-        return undefined;
+-    }
+-    async remove(scope, peerId) {
+-        const key = this.sessionKey(scope, peerId);
+-        const record = this.sessions.get(key);
+-        this.modelResolver.setSessionId(key, randomUUID());
+-        if (!record)
+-            return;
+-        this.sessions.delete(key);
+-        record.agent.cancel({ kind: 'user' });
+-        await record.handle.dispose().catch(() => { });
+-        this.logger.info(`session removed: key=${key}`);
+-    }
+-    /**
+-     * 原地压缩当前会话历史（保留 sessionId，用摘要替换旧历史）。
+-     *
+-     * 需通过 agentPresets.serviceFor(agent, 'compaction') 解析；未挂载时优雅降级。
+-     * 这是「压缩上下文」的语义，区别于 remove() 的「换新会话」。
+-     */
+-    async compact(scope, peerId) {
+-        const key = this.sessionKey(scope, peerId);
+-        const record = this.sessions.get(key);
+-        if (!record)
+-            return { ok: false, reason: 'no-session' };
+-        if (record.agent.status !== 'idle')
+-            return { ok: false, reason: 'busy' };
+-        let compaction;
+-        try {
+-            const presets = this.getPresetsService();
+-            compaction = (presets?.serviceFor(record.agent, 'compaction') ?? this.ctx.get('compaction'));
+-        }
+-        catch {
+-            compaction = undefined;
+-        }
+-        if (!compaction)
+-            return { ok: false, reason: 'unavailable' };
+-        const route = this.modelResolver.getEffectiveRoute(key);
+-        const agentCtx = {
+-            session: record.agent.session,
+-            options: { provider: route?.provider, model: route?.model },
+-            runMaintenance: record.agent.runMaintenance.bind(record.agent),
+-        };
+-        try {
+-            const result = await compaction.compactNow(agentCtx, new AbortController().signal);
+-            if (result === null)
+-                return { ok: true, shadowed: 0, tokens: 0 };
+-            return { ok: true, shadowed: result.shadowedSeqs.length, tokens: result.shadowedTokenCount };
+-        }
+-        catch (err) {
+-            const code = err?.code;
+-            // summary = 摘要没有更小 = 历史不足以压缩，属正常结果而非失败
+-            if (code === 'summary') {
+-                return { ok: true, shadowed: 0, tokens: 0 };
+-            }
+-            // 其他 ManualCompactionError 预期失败，给友好文案（debug 记录，不 warn 刷屏）
+-            if (code !== undefined && code in COMPACTION_ERROR_HINTS) {
+-                this.logger.debug(`compact declined: key=${key} code=${code}`);
+-                return { ok: false, reason: 'failed', message: COMPACTION_ERROR_HINTS[code] };
+-            }
+-            const message = err instanceof Error ? err.message : String(err);
+-            this.logger.warn(`compact failed: key=${key} err=${message}`);
+-            return { ok: false, reason: 'failed', message };
+-        }
+-    }
+-    async disposeAll() {
+-        this.evictor.dispose();
+-        const records = [...this.sessions.values()];
+-        this.sessions.clear();
+-        for (const record of records) {
+-            record.agent.cancel({ kind: 'user' });
+-        }
+-        await Promise.allSettled(records.map((r) => r.handle.dispose()));
+-        this.logger.info(`all sessions disposed (count=${records.length})`);
+-    }
+-    get size() {
+-        return this.sessions.size;
+-    }
++ constructor(ctx,agents,config,logger){
++  const service=ctx.get('conversationManager');if(!service)throw Error('Install and configure dsh-conversation-manager before QQ');
++  const namespace='qqbot:'+config.appId;
++  const manager=service.openAdapter(namespace,{...config,context:ctx,adapter:{
++   key:(scope,peer)=>namespace+':'+scope+':'+peer,
++   lifecycleScope:scope=>scope==='c2c',
++   acceptActivity:(scope,peer,sender,id)=>scope==='c2c'&&peer===sender&&typeof id==='string'&&id.length>0,
++   isUserInput:target=>typeof target?.msgId==='string'&&target.msgId.length>0,
++   inputId:target=>target?.msgId,
++   waitingForUser:record=>manager.hitl?.waiting(record)===true,
++   cancelPending(record){manager.hitl?.cancel(record);},
++   prompt:record=>record.scope==='group'?config.groupPrompt:config.directPrompt,
++   diagnostics(event,record){ctx.get('agentIO')?.diagnostics?.scope({platform:'qq-official',adapter:'qq-official-gateway',accountId:config.appId,conversation:record.peerId?{type:record.scope==='c2c'?'direct':'group',id:record.peerId}:undefined}).emit('conversation',event,{sessionId:record.sessionId,status:record.status});},
++   release(record){if(record.typingKeepAlive){clearInterval(record.typingKeepAlive);record.typingKeepAlive=undefined;}manager.releaseOutput?.(record);try{ctx.get('agentIO')?.diagnostics?.scope({platform:'qq-official',adapter:'qq-official-gateway',accountId:config.appId,conversation:{type:record.scope==='c2c'?'direct':'group',id:record.peerId}}).emit('conversation','close',{sessionId:record.sessionId,status:'closed'});}catch{}},
++  }});
++  return manager;
++ }
+ }
+-/** 从消息对象中提取纯文本（用于导出/统计） */
+-function extractMessageText(message) {
+-    const blocks = message?.content;
+-    if (!blocks || !Array.isArray(blocks))
+-        return '';
+-    const parts = [];
+-    for (const block of blocks) {
+-        if (block.type === 'text' && block.text) {
+-            parts.push(block.text);
+-        }
+-    }
+-    return parts.join('\n').trim();
+-}
+-//# sourceMappingURL=session-manager.js.map
+\ No newline at end of file
+diff --git a/dist/model/prefs-store.js b/dist/model/prefs-store.js
+index a470376..47fef0d 100644
+--- a/dist/model/prefs-store.js
++++ b/dist/model/prefs-store.js
+@@ -1,118 +1,2 @@
+-/**
+- * PrefsStore — per-peer 会话偏好持久化（模型 + preset）
+- *
+- * 隔离文件 I/O 操作，便于单元测试时 mock。
+- * 存储路径：~/.dsh-qqbot/model-prefs.json
+- */
+-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+-import { resolve, dirname } from 'node:path';
+-import { homedir } from 'node:os';
+-export class PrefsStore {
+-    /** per-peer 模型偏好（内存态） */
+-    overrides = new Map();
+-    /** per-peer 最新 sessionId（fork 后更新，内存态） */
+-    sessionIds = new Map();
+-    /** per-peer preset 偏好（内存态） */
+-    presets = new Map();
+-    /** 隔离偏好文件路径 */
+-    prefsPath;
+-    debugLog;
+-    constructor(debugLog) {
+-        this.prefsPath = resolve(homedir(), '.dsh-qqbot', 'model-prefs.json');
+-        this.debugLog = debugLog;
+-        this.load();
+-    }
+-    // ── Override 操作 ──
+-    getOverride(sessionKey) {
+-        return this.overrides.get(sessionKey);
+-    }
+-    setOverride(sessionKey, route) {
+-        this.overrides.set(sessionKey, route);
+-        this.write();
+-    }
+-    clearOverride(sessionKey) {
+-        const deleted = this.overrides.delete(sessionKey);
+-        if (deleted)
+-            this.write();
+-        return deleted;
+-    }
+-    hasOverride(sessionKey) {
+-        return this.overrides.has(sessionKey);
+-    }
+-    // ── SessionId 操作 ──
+-    getSessionId(sessionKey) {
+-        return this.sessionIds.get(sessionKey);
+-    }
+-    setSessionId(sessionKey, sessionId) {
+-        this.sessionIds.set(sessionKey, sessionId);
+-        this.write();
+-    }
+-    clearSessionId(sessionKey) {
+-        const deleted = this.sessionIds.delete(sessionKey);
+-        if (deleted)
+-            this.write();
+-        return deleted;
+-    }
+-    // ── Preset 操作 ──
+-    getPreset(sessionKey) {
+-        return this.presets.get(sessionKey);
+-    }
+-    setPreset(sessionKey, presetId) {
+-        this.presets.set(sessionKey, presetId);
+-        this.write();
+-    }
+-    clearPreset(sessionKey) {
+-        const deleted = this.presets.delete(sessionKey);
+-        if (deleted)
+-            this.write();
+-        return deleted;
+-    }
+-    // ── 私有方法 ──
+-    load() {
+-        try {
+-            if (!existsSync(this.prefsPath))
+-                return;
+-            const content = readFileSync(this.prefsPath, 'utf8');
+-            const data = JSON.parse(content);
+-            if (data.overrides && typeof data.overrides === 'object') {
+-                for (const [key, route] of Object.entries(data.overrides)) {
+-                    if (route.provider && route.model) {
+-                        this.overrides.set(key, { provider: route.provider, model: route.model });
+-                    }
+-                }
+-            }
+-            if (data.sessionIds && typeof data.sessionIds === 'object') {
+-                for (const [key, sessionId] of Object.entries(data.sessionIds)) {
+-                    if (typeof sessionId === 'string' && sessionId) {
+-                        this.sessionIds.set(key, sessionId);
+-                    }
+-                }
+-            }
+-            if (data.presets && typeof data.presets === 'object') {
+-                for (const [key, presetId] of Object.entries(data.presets)) {
+-                    if (typeof presetId === 'string' && presetId) {
+-                        this.presets.set(key, presetId);
+-                    }
+-                }
+-            }
+-        }
+-        catch (err) {
+-            this.debugLog?.(`loadPrefs failed: ${err instanceof Error ? err.message : String(err)}`);
+-        }
+-    }
+-    write() {
+-        try {
+-            mkdirSync(dirname(this.prefsPath), { recursive: true });
+-            const data = {
+-                overrides: Object.fromEntries(this.overrides.entries()),
+-                sessionIds: Object.fromEntries(this.sessionIds.entries()),
+-                presets: Object.fromEntries(this.presets.entries()),
+-            };
+-            writeFileSync(this.prefsPath, JSON.stringify(data, null, 2), 'utf8');
+-        }
+-        catch (err) {
+-            this.debugLog?.(`writePrefs failed: ${err instanceof Error ? err.message : String(err)}`);
+-        }
+-    }
+-}
+-//# sourceMappingURL=prefs-store.js.map
+\ No newline at end of file
++// Preferences are owned by Conversation Manager; no second QQ route store.
++export {PrefsStore} from 'dsh-conversation-manager/preferences';
+diff --git a/dist/transport/reply-limiter.js b/dist/transport/reply-limiter.js
+index bf09220..45e8ed1 100644
+--- a/dist/transport/reply-limiter.js
++++ b/dist/transport/reply-limiter.js
+@@ -19,10 +19,10 @@ export class ReplyLimiter {
+         const now = Date.now();
+         const tracked = this.messages.get(messageId);
+         if (!tracked) {
+-            return { allowed: true, remaining: this.limit };
++            return this.messages.size >= this.maxTracked ? { allowed: false, remaining: 0, fallbackReason: 'capacity' } : { allowed: true, remaining: this.limit };
+         }
+         if (now - tracked.firstSeenAt > this.ttlMs) {
+-            this.messages.delete(messageId);
++            // Keep the expired tombstone; a later lookup must not resurrect it.
+             return { allowed: false, remaining: 0, fallbackReason: 'expired' };
+         }
+         const remaining = Math.max(0, this.limit - tracked.count);
+@@ -40,9 +40,7 @@ export class ReplyLimiter {
+             return;
+         }
+         if (this.messages.size >= this.maxTracked) {
+-            const firstKey = this.messages.keys().next().value;
+-            if (firstKey !== undefined)
+-                this.messages.delete(firstKey);
++            return; // Fail closed at capacity instead of evicting spent leases.
+         }
+         this.messages.set(messageId, { count: 1, firstSeenAt: now });
+     }
+diff --git a/dist/transport/reply-target.js b/dist/transport/reply-target.js
+index 36a81a2..d23378b 100644
+--- a/dist/transport/reply-target.js
++++ b/dist/transport/reply-target.js
+@@ -15,14 +15,17 @@ import { getCachedReplyIds } from "./msgid-cache.js";
+  *   （bot.send 的 extra），传 true；文件发送 SDK 暂不支持 event_id，传 false
+  *   跳过 event 候选，降级为 msg 候选或主动推送。
+  */
+-export function resolveReplyTarget(target, limiter, allowEvent) {
++export function resolveReplyTarget(target, limiter, allowEvent, cache = {getCachedReplyIds}) {
+     const candidates = [];
+     if (target.msgId)
+         candidates.push({ kind: 'msg', id: target.msgId });
+-    for (const c of getCachedReplyIds(target.scope, target.targetId)) {
++    for (const c of cache.getCachedReplyIds(target.scope, target.targetId)) {
+         candidates.push(c);
+     }
++    const seen = new Set();
+     for (const c of candidates) {
++        if (seen.has(c.id)) continue;
++        seen.add(c.id);
+         if (c.kind === 'event' && !allowEvent)
+             continue;
+         if (limiter.checkLimit(c.id).allowed) {
+@@ -52,4 +55,4 @@ export function sendResolvedMarkdown(bot, target, content, opts) {
+     }
+     return bot.sendMarkdown(target, content, opts);
+ }
+-//# sourceMappingURL=reply-target.js.map
+\ No newline at end of file
++//# sourceMappingURL=reply-target.js.map
+diff --git a/dist/transport/inbound.js b/dist/transport/inbound.js
+index 1006265..87ac57c 100644
+--- a/dist/transport/inbound.js
++++ b/dist/transport/inbound.js
+@@ -1,61 +1,167 @@
+-import { createUserMessage } from '@deepseek-ai/dsh-llm';
+-import { classifyContentType, isVoiceContentType, } from "./attachment.js";
++import { classifyContentType, } from "./attachment.js";
+ import { clearGroupHistory } from "../features/history-store.js";
++import { QQ_SCOPES } from "./qq-text-adapter.js";
++// ── 基础 Media：QQ 附件 → Unified Agent I/O 附件描述 ──
++const short = value => typeof value === 'string' && value.length > 0 && value.length <= 256 ? value : undefined;
++const ref = value => typeof value === 'string' && value.length > 0 && value.length <= 4096 && !/[\u0000-\u001f]/.test(value) ? value : undefined;
++/**
++ * 一个 QQ 附件的描述：类型、名称、大小，语音的 ASR 文本（模型可见内容的来源），
++ * 以及可信资源引用——附件中间件下载到 media 目录的本地文件，否则是 QQ 事件给出的
++ * 平台 URL。资源引用只来自 QQ 事件与本 Adapter 的下载，不来自模型。
++ */
++function qqAttachment({ contentType, filename, size, url, asr }, downloaded) {
++    const kind = classifyContentType(contentType);
++    const local = kind === 'voice' ? undefined : ref(downloaded?.localPath);
++    const remote = ref(url);
++    return {
++        kind,
++        ...(short(filename) ? { name: filename } : {}),
++        ...(short(contentType) ? { contentType } : {}),
++        ...(Number.isSafeInteger(size) && size >= 0 ? { size } : {}),
++        ...(typeof asr === 'string' && asr.trim() ? { transcript: asr.trim() } : {}),
++        ...(local ? { resource: { type: 'local', path: local } } : remote ? { resource: { type: 'remote', url: remote } } : {}),
++    };
++}
++// 下载结果按所属附件的序号关联（attachmentDownloads 标注），不按文件名：同名或无名的
++// 附件各自对应自己的文件；没有序号的下载结果不关联。
++function byIndex(downloads) {
++    const map = new Map();
++    for (const d of downloads ?? []) if (Number.isSafeInteger(d?.attachment) && !map.has(d.attachment)) map.set(d.attachment, d);
++    return map;
++}
++function qqAttachments(attachments, downloads) {
++    const found = byIndex(downloads);
++    return (attachments ?? []).slice(0, 20).map((a, i) => qqAttachment({ contentType: a.content_type, filename: a.filename, size: a.size, url: a.url, asr: a.asr_refer_text }, found.get(i)));
++}
++/** 引用消息：被引用原文与其附件（与当前消息附件分开，带各自的下载结果）。 */
++function qqQuote(quote, downloads) {
++    if (!quote) return undefined;
++    const text = quote.text || quote.entry?.content;
++    const found = byIndex(downloads);
++    const attachments = (quote.attachments ?? []).slice(0, 20).map((a, i) => qqAttachment({ contentType: a.contentType, filename: a.filename, url: a.url, asr: a.asrText }, found.get(i)));
++    if (!text && !attachments.length) return undefined;
++    return { ...(typeof text === 'string' && text ? { text } : {}), ...(attachments.length ? { attachments } : {}) };
++}
+ // ── 主处理函数 ──
+ /**
+- * 处理 QQ 入站消息（已经过 SDK 中间件链）
++ * QQ Official Adapter 侧标准化：已过 SDK 中间件链（访问控制、@ 门控、命令、
++ * 问答截获、合并、引用、附件）的普通聊天消息 → Unified Agent I/O 标准入站消息。
++ * 平台、Adapter 与账号由入站通道固定，不取自消息；platformData 只交回本
++ * Adapter 的会话入口，不会自动成为模型可见内容。
++ */
++export function normalizeQQMessage(ctx) {
++    const msg = ctx.message;
++    const group = msg.kind === 'group';
++    const attachments = qqAttachments(msg.attachments, ctx.state?.downloadedFiles);
++    const quote = qqQuote(ctx.state?.quote, ctx.state?.downloadedQuoteFiles);
++    return {
++        conversation: { type: group ? 'group' : 'direct', id: group ? (msg.groupOpenid ?? msg.senderId) : msg.senderId },
++        message: { ...(typeof msg.messageId === 'string' && msg.messageId ? { id: msg.messageId } : {}), text: msg.content ?? '', ...(attachments.length ? { attachments } : {}), ...(quote ? { quote } : {}) },
++        sender: { id: msg.senderId, ...(typeof msg.senderName === 'string' && msg.senderName ? { displayName: msg.senderName } : {}) },
++        ...(msg.timestamp === undefined ? {} : { timestamp: msg.timestamp }),
++        platformData: { context: ctx },
++    };
++}
++/**
++ * 处理 QQ 入站消息（已经过 SDK 中间件链）：标准化后交给 Unified Agent I/O 的
++ * 入站通道，由它去重并交给 deliverInbound。不再直接创建 Agent 输入。
++ */
++export async function handleInbound(ctx, logger, channel) {
++    if (!channel) {
++        logger.error('im-qqbot: inbound withheld: Unified Agent I/O unavailable');
++        return;
++    }
++    const standard = normalizeQQMessage(ctx), hold = {};
++    standard.platformData.hold = hold;
++    const result = await channel.receive(standard);
++    if (result.status === 'duplicate') {
++        logger.debug?.('im-qqbot: duplicate inbound message suppressed');
++        return;
++    }
++    if (result.status !== 'accepted') {
++        logger.warn?.(`im-qqbot: inbound ${result.status}${result.reason ? ` (${result.reason})` : ''}`);
++        return;
++    }
++    // 阻塞等待本轮 turn 收敛，避免后续消息在 turn 运行期间被 followup 打断
++    if (hold.idle) {
++        try {
++            await hold.idle;
++        }
++        catch (err) {
++            logger.warn('QQ Agent idle wait failed');
++        }
++    }
++}
++/**
++ * QQ 的可信会话入口（Unified Agent I/O 入站通道的 deliver）。平台无关的交接
++ * （访问配置复核 → Conversation Manager getOrCreate（含 Character Identity 等
++ * 包装）→ isCurrentSession → 原生 UserMessage → Interaction intervene 或
++ * followup）由共享的 Conversation 接线完成；这里只保留 QQ 协议：C2C 发送者、
++ * 回复目标、模型可见正文组装、兜底提示、群历史、typing 与等待本轮结束。
++ * 返回交接结果：accepted＝已创建 Agent 输入；rejected＝准入拒绝；
++ * not-delivered＝未创建输入。
+  */
+-export async function handleInbound(ctx, manager, config, logger) {
++export async function deliverInbound(standard, conversation, config, logger) {
++    const ctx = standard.platformData?.context, hold = standard.platformData?.hold ?? {};
+     const msg = ctx.message;
+     const mwState = ctx.state;
+     const { bot } = ctx;
+-    const scope = msg.kind === 'group' ? 'group' : 'c2c';
+-    const peerId = scope === 'group' ? (msg.groupOpenid ?? msg.senderId) : msg.senderId;
++    const scope = QQ_SCOPES[standard.conversation.type];
++    const peerId = standard.conversation.id;
++    // A QQ C2C Conversation is its own sender. The shared entry re-checks the
++    // access configuration and never opens a disabled group scope.
++    if (scope === 'c2c' && standard.sender.id !== peerId)
++        return { status: 'rejected', reason: 'unauthorized' };
+     const replyTarget = {
+         scope,
+         targetId: peerId,
+-        msgId: msg.messageId,
++        msgId: standard.message.id,
+     };
+-    // ── 组装 agentBody（下载结果经 mwState.downloadedFiles 提供） ──
+-    const agentBody = assembleAgentBody(msg, mwState, scope, logger);
+-    if (!agentBody)
+-        return;
+-    logger.info(`Processing: scope=${scope} peerId=${peerId} body="${agentBody.slice(0, 200)}"`);
+-    // ── 获取或创建会话 ──
+-    let record;
+-    try {
+-        record = await manager.getOrCreate(scope, peerId, msg.senderId, replyTarget);
+-    }
+-    catch (err) {
+-        logger.error(`ERROR creating session: ${err instanceof Error ? err.message : String(err)}`);
++    // ── 组装 agentBody（下载结果经 mwState.downloadedFiles 提供），准入之后才组装 ──
++    const agentBody = () => {
++        const body = assembleAgentBody(standard.message, msg, mwState, scope);
++        if (body)
++            logger.info(`Processing: scope=${scope} length=${body.length}`);
++        return body;
++    };
++    const result = await conversation.handoff(standard, { replyTarget, content: agentBody });
++    if (result.reason === 'session-unavailable') {
++        const err = result.error;
++        logger.error('QQ Session acquisition failed; input was not handed over');
+         // 兜底回复：会话创建失败时告知用户，避免静默无响应
+         try {
+-            await bot.sendMarkdown(replyTarget, '⚠️ 处理消息时出现异常，请稍后重试。');
++            await conversation.reply(standard, '⚠️ 处理消息时出现异常，请稍后重试。');
+         }
+         catch (sendErr) {
+-            logger.error(`fallback reply failed: ${sendErr instanceof Error ? sendErr.message : String(sendErr)}`);
++            logger.error('QQ error reply was not confirmed; no direct send fallback');
+         }
+-        return;
+     }
+-    // ── 构建 UserMessage → followup ──
+-    const content = [{ type: 'text', text: agentBody }];
+-    const message = createUserMessage({
+-        content,
+-        source: { kind: 'user' },
+-    });
+-    record.agent.followup(message);
+-    logger.info(`→ followup sent: key=${scope}:${peerId}`);
++    if (result.status !== 'accepted')
++        return { status: result.status, reason: result.reason };
++    const { record } = result;
++    // With Interaction, input that arrives mid-run reached the Agent now: the
++    // policy chooses native steer/followup/cancel, and its single send queue
++    // keeps QQ output serial, so the concurrency guard need not wait for idle.
++    logger.info(result.mode === 'intervene' ? `→ interaction input: scope=${scope}` : `→ followup sent: scope=${scope}`);
+     // 群消息回复后清空历史缓存（避免下次 @ 时重复组包）
+     if (scope === 'group') {
+-        clearGroupHistory(config.appId, msg.groupOpenid ?? msg.senderId);
+-    }
+-    // 阻塞等待本轮 turn 收敛，避免后续消息在 turn 运行期间被 followup 打断
+-    try {
+-        await record.agent.whenIdle();
++        clearGroupHistory(config.appId, peerId);
+     }
+-    catch (err) {
+-        logger.warn(`whenIdle rejected: ${err instanceof Error ? err.message : String(err)}`);
++    if(result.interactive){
++        record.typingTarget={...replyTarget};
++        // The typing middleware stops refreshing when this chain returns; keep one
++        // refresh per Session alive until the Agent is idle again.
++        if(scope==='c2c'&&!record.typingKeepAlive&&typeof bot?.sendTyping==='function'){
++            const timer=setInterval(()=>{bot.sendTyping(record.typingTarget??replyTarget,60).catch(()=>{});},50_000);
++            timer.unref?.();
++            record.typingKeepAlive=timer;
++            record.agent.whenIdle().catch(()=>{}).finally(()=>{clearInterval(timer);if(record.typingKeepAlive===timer)record.typingKeepAlive=undefined;});
++        }
++        return { status: 'accepted' };
+     }
++    // handleInbound waits for this after the handoff (SDK concurrency guard held).
++    hold.idle = record.agent.whenIdle();
++    return { status: 'accepted' };
+ }
+ // ══════════════════════════════════════════════════════════════
+ // Body Assembly（5 层组装）
+@@ -63,15 +169,16 @@ export async function handleInbound(ctx, manager, config, logger) {
+ /**
+  * 组装 agentBody — AI 实际看到的完整上下文
+  */
+-function assembleAgentBody(msg, state, scope, logger) {
++function assembleAgentBody(message, msg, state, scope) {
+     const isGroup = scope === 'group';
+     const wasMentioned = state.mention?.wasMentioned ?? false;
+-    const userContent = buildUserContent(msg, state, logger);
+-    if (isEmptyMessage(userContent, msg.attachments, isGroup, wasMentioned))
++    const attachments = message.attachments ?? [];
++    const userContent = buildUserContent(message.text, attachments);
++    if (isEmptyMessage(userContent, attachments, isGroup, wasMentioned))
+         return null;
+-    const quotePart = buildQuotePart(state.quote);
++    const quotePart = buildQuotePart(message.quote);
+     const userMessage = buildUserMessage(userContent, quotePart, msg.senderId, msg.senderName, isGroup, wasMentioned);
+-    const dynamicCtx = buildDynamicCtx(msg, state);
++    const dynamicCtx = buildDynamicCtx(attachments, message.quote);
+     const base = dynamicCtx ? `${dynamicCtx}${userMessage}` : userMessage;
+     const agentBody = buildAgentBody(base, state.history, isGroup, wasMentioned);
+     return agentBody;
+@@ -92,21 +199,17 @@ function isEmptyMessage(userContent, attachments, isGroup, wasMentioned) {
+ /**
+  * Layer 1: 用户文本内容 + 语音转录 + 附件类型标签（媒体路径由 buildDynamicCtx 提供）
+  */
+-function buildUserContent(msg, state, logger) {
++function buildUserContent(content, attachments) {
+     const parts = [];
+-    const text = (msg.content ?? '').trim();
++    const text = (content ?? '').trim();
+     if (text) {
+         parts.push(text);
+     }
+-    const voiceTexts = extractVoiceTexts(msg.attachments, state.processedAttachments, logger);
+-    if (voiceTexts.length > 0) {
+-        for (const vt of voiceTexts) {
+-            const durationTag = vt.duration ? ` (${vt.duration}s)` : '';
+-            parts.push(`[Voice message${durationTag}] ${vt.text}`);
+-        }
++    for (const voice of attachments.filter(a => a.kind === 'voice' && a.transcript)) {
++        parts.push(`[Voice message] ${voice.transcript}`);
+     }
+     // 附件类型标签（媒体路径由 buildDynamicCtx 提供，这里只提示「带了什么」）
+-    const attachmentTags = buildAttachmentTags(msg.attachments);
++    const attachmentTags = buildAttachmentTags(attachments);
+     if (attachmentTags) {
+         parts.push(attachmentTags);
+     }
+@@ -116,9 +219,9 @@ function buildUserContent(msg, state, logger) {
+  * Layer 2: 引用消息块
+  */
+ function buildQuotePart(quote) {
+-    if (!quote?.text && !quote?.entry?.content)
++    if (!quote?.text)
+         return '';
+-    const quoteText = quote.text || quote.entry?.content || 'Original content unavailable';
++    const quoteText = quote.text;
+     return `[Quoted message begins]\n${quoteText}\n[Quoted message ends]\n[Current message]\n`;
+ }
+ /**
+@@ -136,48 +239,44 @@ function buildUserMessage(userContent, quotePart, senderId, senderName, isGroup,
+ /**
+  * Layer 4: 媒体元数据上下文（图片/视频/文件本地路径 + 语音 ASR + 引用附件）
+  */
+-function buildDynamicCtx(msg, state) {
++const localOf = a => a.resource?.type === 'local' ? a.resource.path : undefined;
++const urlOf = a => a.resource?.type === 'remote' ? a.resource.url : undefined;
++function buildDynamicCtx(attachments, quote) {
+     const lines = [];
+-    if (msg.attachments && msg.attachments.length > 0) {
+-        const downloadedByFilename = new Map((state.downloadedFiles ?? []).map(d => [d.filename, d]));
++    if (attachments.length > 0) {
+         const voices = [];
+         // 一次遍历归类 + 生成媒体行
+-        for (const att of msg.attachments) {
+-            const kind = classifyContentType(att.content_type);
+-            if (kind === 'voice') {
++        for (const att of attachments) {
++            if (att.kind === 'voice') {
+                 voices.push(att);
+                 continue;
+             }
+-            const d = downloadedByFilename.get(att.filename);
+-            lines.push(`- ${renderMediaLine(kind, att.filename, d?.localPath, att.url, att.size)}`);
++            lines.push(`- ${renderMediaLine(att.kind, att.name, localOf(att), urlOf(att), att.size)}`);
+         }
+         // 语音：有 ASR 文本才带文本，否则只带链接（纯文本模型无法消费音频）
+         if (voices.length > 0) {
+-            const asrTexts = voices.map(a => a.asr_refer_text).filter(Boolean);
++            const asrTexts = voices.map(a => a.transcript).filter(Boolean);
+             if (asrTexts.length > 0) {
+                 lines.push(`- ASR: ${asrTexts.join(' | ')}`);
+             }
+             else {
+-                const urls = voices.map(a => a.url).filter(Boolean);
++                const urls = voices.map(urlOf).filter(Boolean);
+                 if (urls.length > 0)
+                     lines.push(`- Voice: ${urls.join(', ')}`);
+             }
+         }
+     }
+     // 引用消息的附件（独立于当前消息媒体，不受上一步为空影响）
+-    const quoteAttachments = state.quote?.attachments;
++    const quoteAttachments = quote?.attachments;
+     if (quoteAttachments && quoteAttachments.length > 0) {
+-        const downloadedQuote = new Map((state.downloadedQuoteFiles ?? []).map(d => [d.filename, d]));
+         lines.push('[Reference attachments]');
+         for (const qa of quoteAttachments) {
+-            const kind = classifyContentType(qa.contentType);
+-            const d = downloadedQuote.get(qa.filename ?? '');
+-            if (kind === 'voice') {
+-                if (qa.asrText)
+-                    lines.push(`  - Voice: ${qa.asrText}`);
++            if (qa.kind === 'voice') {
++                if (qa.transcript)
++                    lines.push(`  - Voice: ${qa.transcript}`);
+                 continue;
+             }
+-            lines.push(`  - ${renderMediaLine(kind, qa.filename, d?.localPath, qa.url, undefined)}`);
++            lines.push(`  - ${renderMediaLine(qa.kind, qa.name, localOf(qa), urlOf(qa), undefined)}`);
+         }
+     }
+     return lines.length > 0 ? lines.join('\n') + '\n\n' : '';
+@@ -222,31 +321,6 @@ function buildAgentBody(base, history, isGroup, wasMentioned) {
+         base,
+     ].join('\n');
+ }
+-function extractVoiceTexts(attachments, processed, _logger) {
+-    const results = [];
+-    if (processed) {
+-        for (const pa of processed) {
+-            if (pa.type === 'voice' && pa.voiceText) {
+-                results.push({
+-                    text: pa.voiceText,
+-                    duration: pa.duration,
+-                    source: pa.voiceSource ?? 'stt',
+-                });
+-            }
+-        }
+-    }
+-    if (results.length === 0 && attachments) {
+-        for (const att of attachments) {
+-            if (isVoiceContentType(att.content_type) && att.asr_refer_text) {
+-                results.push({
+-                    text: att.asr_refer_text.trim(),
+-                    source: 'asr',
+-                });
+-            }
+-        }
+-    }
+-    return results;
+-}
+ /**
+  * 附件类型标签（Layer 1 用户消息主体里的轻量提示）。
+  * 只标注「带了什么类型的附件」，去重；媒体本地路径在 buildDynamicCtx 提供。
+@@ -262,7 +336,7 @@ function buildAttachmentTags(attachments) {
+     const seen = new Set();
+     const tags = [];
+     for (const att of attachments) {
+-        const kind = classifyContentType(att.content_type);
++        const kind = att.kind;
+         if (kind === 'voice' || seen.has(kind))
+             continue;
+         seen.add(kind);
+@@ -285,4 +359,4 @@ const SENDER_SHORT_ID_LEN = 8;
+ function shortSenderId(senderId) {
+     return senderId.slice(0, SENDER_SHORT_ID_LEN);
+ }
+-//# sourceMappingURL=inbound.js.map
+\ No newline at end of file
++//# sourceMappingURL=inbound.js.map
+diff --git a/dist/config.js b/dist/config.js
+index cc39029..279234b 100644
+--- a/dist/config.js
++++ b/dist/config.js
+@@ -20,11 +20,25 @@ export const ConfigSchema = Schema.object({
+     groupPrompt: Schema.string().description('群聊额外system prompt'),
+     directPrompt: Schema.string().description('私聊额外system prompt'),
+     textChunkLimit: Schema.number().default(4500).description('单条消息最大字符数'),
+-    streaming: Schema.boolean().default(true).description('是否启用流式输出（群聊始终不启用）'),
++    streaming: Schema.boolean().default(true).description('已停用，仅为兼容旧配置保留：QQ 普通聊天统一经 Unified Agent I/O 静态发送，不再使用 SDK 流式消息'),
+     sessionIdleTimeout: Schema.number().default(30 * 60 * 1000).description('会话闲置超时(ms)'),
++    sessionLifecycle: Schema.object({
++        enabled: Schema.boolean().default(false),
++        freshOnHostRestart: Schema.boolean().default(true),
++        inactivityMs: Schema.number().min(1).default(12 * 60 * 60 * 1000),
++    }).default({ enabled: false, freshOnHostRestart: true, inactivityMs: 12 * 60 * 60 * 1000 }).description('可选私聊主 Session 轮换；不等同于 Agent 空闲回收'),
+     maxQueue: Schema.number().default(20).description('并发队列最大长度'),
+     processingTimeoutMs: Schema.number().default(30 * 60 * 1000).description('处理超时(ms)，超时中断当前 LLM 调用'),
+     askTimeoutMs: Schema.number().default(5 * 60 * 1000).description('待答问题超时(ms)，超时自动拒绝并提示'),
++    notifications: Schema.object({
++        enabled: Schema.boolean().default(true),
++    }).default({ enabled: true }).description('主动通知（提醒、长任务、运维结果）经 Agent I/O 发往稳定目标；关闭后不发送，持久 Outbox 中的通知保持待发'),
++    identityAccess: Schema.object({
++        enabled: Schema.boolean().default(false),
++    }).default({ enabled: false }).description('可选 Identity & Access（Gate 2）：已准入私聊按 Owner/Contact/Guest 角色选择 Preset 并逐项授权；需先装配 dsh-identity-access，开启时禁止群聊'),
++    hitl: Schema.object({
++        enabled: Schema.boolean().default(true),
++    }).default({ enabled: true }).description('原生审批与 ask_user_question 经 Agent I/O HITL Bridge 在 QQ 展示和作答；关闭后由原生 Web/Desktop 处理'),
+     historyLimit: Schema.number().default(10).description('群历史缓冲条数'),
+     access: AccessControlSchema.default({
+         c2cMode: 'open',
+@@ -34,6 +48,7 @@ export const ConfigSchema = Schema.object({
+     }).description('访问控制'),
+     showToolResults: Schema.boolean().default(false).description('是否展示工具调用成功结果（错误始终展示）'),
+     debug: Schema.boolean().default(false),
++    deliveryDiagnostics: Schema.boolean().default(false).description('本机限量投递关联日志；不保存正文、原始标识或凭据'),
+     media: Schema.object({
+         enabled: Schema.boolean().default(true).description('是否启用富媒体理解（图片/视频下载 + 工具分析）'),
+         maxMB: Schema.number().default(200).description('富媒体下载大小上限(MB)'),
+@@ -68,4 +83,4 @@ export const ConfigSchema = Schema.object({
+         extraRoots: [],
+     }).description('附件发送工具配置'),
+ });
+-//# sourceMappingURL=config.js.map
+\ No newline at end of file
++//# sourceMappingURL=config.js.map
+diff --git a/dist/transport/outbound.js b/dist/transport/outbound.js
+index f50e4b2..d6fd0f7 100644
+--- a/dist/transport/outbound.js
++++ b/dist/transport/outbound.js
+@@ -1,5 +1,3 @@
+-import { chunkMarkdownText } from "./chunker.js";
+-import { OutboundBuffer } from "./outbound-buffer.js";
+ import { formatToolResult } from "./tool-presenter.js";
+ import { parseEvent, extractTurnError, } from "./events.js";
+ /** 不展示给用户的轮次错误码（底层传输/网络错误，对用户无意义，且常被重试兜住） */
+@@ -8,7 +6,6 @@ const SILENT_TURN_ERROR_CODES = new Set(['STREAM_CLOSED']);
+  * 出站路由器：持有会话级状态，按事件类型分发到处理器
+  */
+ class OutboundRouter {
+-    buffers = new Map();
+     toolCalls = new Map();
+     manager;
+     bot;
+@@ -30,47 +27,37 @@ class OutboundRouter {
+         const record = this.manager.findBySessionId(session.header.id);
+         if (record === undefined)
+             return;
++        // Trusted identity of the native event behind each logical message: its
++        // durable Session sequence and Turn. A repeated event keeps the same seq.
++        const origin = { seq: raw.seq, turn: raw.data?.turn };
+         switch (event.type) {
+             case 'assistant/chunk':
+-                this.onChunk(session.header.id, record, event);
++                // Not a settlement: the reply is sent only from its settled
++                // assistant/message (current Hosts publish deltas on
++                // agent/assistant-stream instead, and an abandoned attempt
++                // settles none). Accumulated deltas may be partial, repeated
++                // across retries or joined differently from the final blocks.
+                 break;
+             case 'assistant/message':
+-                this.onMessage(session.header.id, record, event);
++                // A partial settled because the Turn was cancelled (/stop, removal)
++                // is not delivered: cancellation stops output that has not started.
++                if (raw.data?.interrupted === true)
++                    break;
++                this.onMessage(record, event, origin);
+                 break;
+             case 'tool/call':
+                 this.onToolCall(event);
+                 break;
+             case 'tool/result':
+-                this.onToolResult(record, event);
++                this.onToolResult(record, event, origin);
+                 break;
+             case 'turn/end':
+-                this.onTurnEnd(session.header.id, record, event);
++                this.onTurnEnd(session.header.id, record, event, origin);
+                 break;
+         }
+     }
+-    /** 流式文本增量：累积到会话 buffer */
+-    onChunk(sessionId, record, event) {
+-        let buffer = this.buffers.get(sessionId);
+-        if (buffer === undefined) {
+-            buffer = new OutboundBuffer(record, this.bot, this.config.textChunkLimit, this.logger, this.shouldStream(record));
+-            this.buffers.set(sessionId, buffer);
+-        }
+-        buffer.append(event.text);
+-    }
+-    /** 是否启用流式：配置开启 + c2c + 有 msgId（群聊不支持流式） */
+-    shouldStream(record) {
+-        return this.config.streaming
+-            && record.replyTarget.scope === 'c2c'
+-            && !!record.replyTarget.msgId;
+-    }
+-    /** 完整 assistant 消息：有流式 buffer 则 flush，否则直接发送文本块 */
+-    onMessage(sessionId, record, event) {
+-        const buffer = this.buffers.get(sessionId);
+-        if (buffer !== undefined && buffer.text.trim()) {
+-            void buffer.flush();
+-            this.buffers.delete(sessionId);
+-            return;
+-        }
++    /** 完整 assistant 消息：以结算正文为准，整条交给 Unified Agent I/O */
++    onMessage(record, event, origin) {
+         const textParts = [];
+         for (const block of event.content) {
+             if (block.type === 'text' && block.text)
+@@ -79,15 +66,14 @@ class OutboundRouter {
+         const fullText = textParts.join('\n');
+         if (!fullText.trim())
+             return;
+-        void this.send(record, fullText, 'sendMarkdown');
+-        this.buffers.delete(sessionId);
++        void this.send(record, fullText, 'sendMarkdown', { ...origin, kind: 'assistant' });
+     }
+     /** 工具调用：仅记录，不发送（避免刷屏，等待结果） */
+     onToolCall(event) {
+         this.toolCalls.set(event.callId, { name: event.name, args: event.arguments });
+     }
+     /** 工具结果：错误始终发送，成功结果按开关 */
+-    onToolResult(record, event) {
++    onToolResult(record, event, origin) {
+         const call = this.toolCalls.get(event.callId);
+         this.toolCalls.delete(event.callId);
+         if (call === undefined)
+@@ -97,37 +83,19 @@ class OutboundRouter {
+         const text = formatToolResult(call.name, call.args, event.raw, this.toolsRegistry, record.agent);
+         if (!text)
+             return;
+-        void this.send(record, text, 'sendToolResult');
++        void this.send(record, text, 'sendToolResult', { ...origin, kind: 'tool' });
+     }
+-    /** 轮次结束：清理 buffer，异常结束时告知用户 */
+-    onTurnEnd(sessionId, record, event) {
+-        const buffer = this.buffers.get(sessionId);
+-        if (buffer !== undefined) {
+-            if (buffer.text.trim()) {
+-                void buffer.flush();
+-            }
+-            else {
+-                buffer.cancel();
+-            }
+-            this.buffers.delete(sessionId);
+-        }
++    /** 轮次结束：异常结束时告知用户（未结算的增量不补发） */
++    onTurnEnd(sessionId, record, event, origin) {
+         const failure = extractTurnError(event.reason);
+         if (failure !== undefined && !SILENT_TURN_ERROR_CODES.has(failure.code)) {
+-            void this.send(record, `⚠️ 本轮异常结束\n\`${failure.code}\`: ${failure.message}`, 'sendTurnEndError');
++            void this.send(record, `⚠️ 本轮异常结束\n\`${failure.code}\`: ${failure.message}`, 'sendTurnEndError', { ...origin, kind: 'turn-error' });
+         }
+-        this.logger.debug(`im-qqbot: turn/end sessionId=${sessionId}`);
++        this.logger.debug('im-qqbot: turn/end');
+     }
+-    /** 统一发送：切分 + 逐 chunk 发送 + 错误记录 */
+-    async send(record, text, tag) {
+-        const chunks = chunkMarkdownText(text, this.config.textChunkLimit);
+-        for (const chunk of chunks) {
+-            try {
+-                await this.bot.sendMarkdown(record.replyTarget, chunk);
+-            }
+-            catch (err) {
+-                this.logger.error(`im-qqbot: ${tag} failed: ${err instanceof Error ? err.message : String(err)}`);
+-            }
+-        }
++    /** 统一发送：整条逻辑消息连同原生事件身份（seq/turn/kind）交给 gateway 注入的 deliverText（Unified Agent I/O）；分片、限额与错误分类在 QQ 文本 Adapter */
++    send(record, text, tag, origin) {
++        return this.bot.deliverText(record, text, tag, origin);
+     }
+ }
+ /**
+@@ -140,4 +108,4 @@ export function createOutboundHandler(manager, bot, config, logger, toolsRegistr
+     const router = new OutboundRouter(manager, bot, config, logger, toolsRegistry);
+     return (session, event) => router.route(session, event);
+ }
+-//# sourceMappingURL=outbound.js.map
+\ No newline at end of file
++//# sourceMappingURL=outbound.js.map
+diff --git a/dist/transport/msgid-cache.js b/dist/transport/msgid-cache.js
+index 8a37124..95e3ac3 100644
+--- a/dist/transport/msgid-cache.js
++++ b/dist/transport/msgid-cache.js
+@@ -3,9 +3,12 @@ const TTL_GROUP = 5 * 60 * 1000; // 群消息被动回复窗口 5 分钟
+ const TTL_C2C = 30 * 60 * 1000; // 私聊 30 分钟
+ const MAX_TARGETS = 200;
+ const EVENT_PREFIX = 'INTERACTION_CREATE:';
++// Each active Gateway owns its cache. The legacy exports below are retained
++// only for callers outside bootstrap; active accounts never share that store.
++export function createReplyIdCache() {
+ const cache = new Map();
+ function cacheKey(scope, targetId) {
+-    return `${scope}:${targetId}`;
++    return JSON.stringify([scope, targetId]);
+ }
+ function push(scope, targetId, target) {
+     if (!scope || !targetId || !target.id)
+@@ -28,19 +31,19 @@ function push(scope, targetId, target) {
+     }
+ }
+ /** 记录普通消息 msgId */
+-export function cacheMsgId(scope, targetId, msgId) {
++function cacheMsgId(scope, targetId, msgId) {
+     if (!msgId)
+         return;
+     push(scope, targetId, { kind: 'msg', id: msgId });
+ }
+ /** 记录互动事件 eventId（内部拼 INTERACTION_CREATE 前缀） */
+-export function cacheEventId(scope, targetId, eventId) {
++function cacheEventId(scope, targetId, eventId) {
+     if (!eventId)
+         return;
+     push(scope, targetId, { kind: 'event', id: `${EVENT_PREFIX}${eventId}` });
+ }
+ /** 获取所有未过期的被动回复目标（按时间倒序，最新在前） */
+-export function getCachedReplyIds(scope, targetId) {
++function getCachedReplyIds(scope, targetId) {
+     const list = cache.get(cacheKey(scope, targetId));
+     if (!list || list.length === 0)
+         return [];
+@@ -54,4 +57,7 @@ export function getCachedReplyIds(scope, targetId) {
+     }
+     return result;
+ }
+-//# sourceMappingURL=msgid-cache.js.map
+\ No newline at end of file
++return Object.freeze({cacheMsgId, cacheEventId, getCachedReplyIds, clear: () => cache.clear()});
++}
++export const {cacheMsgId, cacheEventId, getCachedReplyIds} = createReplyIdCache();
++//# sourceMappingURL=msgid-cache.js.map
+diff --git a/dist/transport/outbound-buffer.js b/dist/transport/outbound-buffer.js
+index f69cedb..23ca7be 100644
+--- a/dist/transport/outbound-buffer.js
++++ b/dist/transport/outbound-buffer.js
+@@ -1,63 +1,46 @@
+-import { chunkMarkdownText } from "./chunker.js";
+-import { StreamingWriter } from "./streaming-writer.js";
+-/** 流式输出节流间隔(ms)：连续 chunk 累积后停顿该间隔才推送 */
+-const STREAM_THROTTLE_MS = 200;
+ export class OutboundBuffer {
+     buffer = '';
+     flushing = false;
+-    writer;
+     record;
+     bot;
+     limit;
+     logger;
+-    constructor(record, bot, limit, logger, streamingEnabled) {
++    // QQ chat output has no SDK stream path: the accumulated reply is one logical
++    // message for the Unified Agent I/O, which has no stream or edit operation.
++    constructor(record, bot, limit, logger) {
+         this.record = record;
+         this.bot = bot;
+         this.limit = limit;
+         this.logger = logger;
+-        this.writer = streamingEnabled
+-            ? new StreamingWriter({ bot, target: record.replyTarget, logger, throttleMs: STREAM_THROTTLE_MS })
+-            : null;
+     }
+     /** 追加文本增量 */
+     append(text) {
+         this.buffer += text;
+-        this.writer?.append(text);
+     }
+     /** 获取当前累积文本 */
+     get text() {
+         return this.buffer;
+     }
+-    /** 发送所有累积文本：流式优先，降级静态 */
+-    async flush() {
++    /** 发送所有累积文本：整条交给 Unified Agent I/O */
++    async flush(origin) {
+         if (this.flushing || !this.buffer.trim())
+             return;
+         this.flushing = true;
+         try {
+-            if (this.writer) {
+-                await this.writer.finish();
+-                // 流式成功（未降级）→ 直接返回
+-                if (!this.writer.shouldFallback)
+-                    return;
+-            }
+-            // 降级：静态发送（writer 不存在 or 流式失败）
+-            const chunks = chunkMarkdownText(this.buffer, this.limit);
+-            for (const chunk of chunks) {
+-                await this.bot.sendMarkdown(this.record.replyTarget, chunk);
+-            }
++            // origin：触发本次输出的原生事件，与静态回复共用同一逻辑消息 ID
++            await this.bot.deliverText(this.record, this.buffer, 'flush', { ...origin, kind: 'assistant' });
+         }
+         catch (err) {
+-            this.logger.error(`im-qqbot: flush failed: ${err instanceof Error ? err.message : String(err)}`);
++            this.logger.error('im-qqbot: flush failed');
+         }
+         finally {
+             this.buffer = '';
+             this.flushing = false;
+         }
+     }
+-    /** 取消（异常/丢弃），中止流式并清空缓冲 */
++    /** 取消（异常/丢弃），清空缓冲 */
+     cancel() {
+-        this.writer?.abort();
+         this.buffer = '';
+     }
+ }
+-//# sourceMappingURL=outbound-buffer.js.map
+\ No newline at end of file
++//# sourceMappingURL=outbound-buffer.js.map
+diff --git a/dist/transport/qq-text-adapter.js b/dist/transport/qq-text-adapter.js
+new file mode 100644
+index 0000000..7e5fa86
+--- /dev/null
++++ b/dist/transport/qq-text-adapter.js
+@@ -0,0 +1,163 @@
++/**
++ * QQ Official text and basic media adapter for the Unified Agent I/O (dsh-agent-io).
++ *
++ * Owns only QQ protocol: the reply target of the trusted Conversation Manager
++ * record, passive-reply quota and diagnostics (reused from the gateway sender),
++ * platform chunking, media upload/send of trusted local resources, the keyboard
++ * of HITL Bridge actions and the decoding of its button events, and QQ API
++ * error classification. The route itself (access,
++ * current Session of exactly this Conversation) is the shared Conversation
++ * wiring's; ordering, cancellation and duplicate suppression belong to the I/O
++ * core. No SDK import: the gateway injects the send and split functions.
++ */
++export const QQ_OFFICIAL = 'qq-official';
++/** Conversation type → existing Manager scope (keeps `qqbot:<appId>:<scope>:<peer>` keys). */
++export const QQ_SCOPES = Object.freeze({ direct: 'c2c', group: 'group' });
++// The markdown chunker keeps code fences and tables whole and may exceed the
++// limit on one long line; cut those at the limit without splitting a surrogate pair.
++function hardLimit(parts, limit) {
++    const out = [];
++    for (let part of parts) {
++        while (part.length > limit) {
++            let end = limit;
++            if (/[\uD800-\uDBFF]/u.test(part[end - 1])) end--;
++            out.push(part.slice(0, end));
++            part = part.slice(end);
++        }
++        if (part) out.push(part);
++    }
++    return out;
++}
++/**
++ * QQ ApiError (SDK 1.0.5): httpStatus 0 is a timeout or network failure after
++ * the request may have been written; 5xx and malformed 2xx bodies may follow a
++ * processed message. Only a 4xx other than 408 proves the platform refused it.
++ */
++export function classifyQQError(error) {
++    const status = error?.name === 'ApiError' && Number.isInteger(error.httpStatus) ? error.httpStatus : undefined;
++    if (status === undefined) return { outcome: 'unknown', reason: 'adapter-error' };
++    if (status === 0) return { outcome: 'unknown', reason: 'timeout-or-network' };
++    if (status === 408) return { outcome: 'unknown', reason: 'timeout' };
++    if (status === 429) return { outcome: 'not-sent', reason: 'rate-limited' };
++    if (status >= 400 && status < 500) return { outcome: 'not-sent', reason: 'platform-rejected' };
++    if (status >= 500) return { outcome: 'unknown', reason: 'platform-unavailable' };
++    return { outcome: 'unknown', reason: 'invalid-response' };
++}
++/**
++ * Media parts fail at a known stage. `resource`: the trusted file no longer
++ * passes the send-time check (nothing was read or uploaded). `upload`: the QQ
++ * upload step (its own retries included) failed, and an upload alone never
++ * shows anything to the user, so the part is provably not sent. Only a failure
++ * of the media message request itself is classified like a text part.
++ */
++export function classifyQQPartError(error) {
++    if (error?.qqStage === 'resource') return { outcome: 'not-sent', reason: 'invalid-resource', stage: 'before-platform' };
++    if (error?.qqStage === 'upload') return { outcome: 'not-sent', reason: 'upload-failed', stage: 'platform' };
++    return classifyQQError(error?.qqStage === 'message' ? error.cause : error);
++}
++/** Attachment kinds QQ can send as media messages, all from a trusted local file. */
++export const QQ_MEDIA_KINDS = Object.freeze(['image', 'video', 'voice', 'file']);
++/**
++ * The gateway's access configuration at send time (same rules as the SDK
++ * accessPolicy for C2C sender / group openid). A peer the configuration no
++ * longer admits is never written to, whatever an older record says.
++ */
++export function accessAllows(access, scope, peerId) {
++    const policy = scope === 'group' ? { mode: access?.groupMode, allow: access?.groupAllow } : { mode: access?.c2cMode, allow: access?.c2cAllow };
++    const mode = policy.mode ?? 'open';
++    if (mode === 'open') return true;
++    if (mode !== 'allowlist' || !Array.isArray(policy.allow)) return false;
++    return policy.allow.some(value => value === '*' || value === peerId);
++}
++// ── HITL actions ↔ QQ keyboard ──
++// QQ shows at most five rows; two buttons per row keeps labels readable.
++const BUTTONS_PER_ROW = 2, MAX_ACTION_BUTTONS = 10, BUTTON_LABEL_MAX = 10;
++const buttonLabel = text => { const s = String(text ?? '').trim(); return s.length > BUTTON_LABEL_MAX ? s.slice(0, BUTTON_LABEL_MAX - 1) + '…' : s; };
++/**
++ * The QQ keyboard of one Bridge-issued action set: one single-choice group; the
++ * button data names only the request ref and the option value (never a target,
++ * an id or a permission). The operator is checked by the Bridge when the click
++ * arrives, so every member may press (permission type 2) but only the expected
++ * person's click counts.
++ */
++export function actionKeyboard(actions) {
++    const rows = [];
++    for (let i = 0; i < actions.options.length; i += BUTTONS_PER_ROW) {
++        rows.push({ buttons: actions.options.slice(i, i + BUTTONS_PER_ROW).map((o, k) => ({
++                id: `hitl-${i + k}`,
++                render_data: { label: buttonLabel(o.label), visited_label: buttonLabel(o.doneLabel ?? o.label), style: o.style === 'primary' ? 1 : 0 },
++                action: { type: 1, permission: { type: 2 }, click_limit: 1, data: JSON.stringify({ t: 'hitl', r: actions.ref, v: o.value }) },
++                group_id: `hitl-${actions.ref.slice(0, 8)}`,
++            })) });
++    }
++    return { content: { rows } };
++}
++/**
++ * A QQ button event → the Bridge's standard response, or undefined when it is
++ * not a well-formed HITL button. The Conversation and the operator come from the
++ * event's own fields (group: the clicking member), never from the button data.
++ */
++export function hitlResponse(event) {
++    let data;
++    try { data = JSON.parse(event?.data?.resolved?.button_data ?? ''); } catch { return undefined; }
++    if (data?.t !== 'hitl' || typeof data.r !== 'string' || typeof data.v !== 'string') return undefined;
++    const group = typeof event.group_openid === 'string' && event.group_openid.length > 0;
++    const conversationId = group ? event.group_openid : event.user_openid, operator = group ? event.group_member_openid : event.user_openid;
++    if (typeof conversationId !== 'string' || !conversationId || typeof operator !== 'string' || !operator) return undefined;
++    return { conversation: { type: group ? 'group' : 'direct', id: conversationId }, sender: { id: operator }, ref: data.r, value: data.v };
++}
++/**
++ * Protocol parts for `conversation.registerAdapter()`.
++ * @param send         (replyTarget, text, {index, sessionId, messageId, keyboard?}) → SDK result; resolves the
++ *                     passive/active target through the gateway sender (quota, diagnostics).
++ * @param split        text → markdown-aware chunks.
++ * @param limit        hard per-message character limit.
++ * @param replyTarget  optional (record, messageId) → the reply target of the input a
++ *                     logical message answers (Interaction bubbles); used only while
++ *                     it names this record's Conversation, otherwise the record's latest.
++ * @param sendMedia    optional (replyTarget, attachment, info) → {id?, uploaded?}: uploads
++ *                     and sends one trusted local attachment; without it, attachments are
++ *                     refused before any part is sent.
++ */
++export function createQQTextAdapter({ send, split, limit = 4500, replyTarget, sendMedia }) {
++    const targetFor = (record, messageId) => {
++        let own;
++        try { own = typeof replyTarget === 'function' ? replyTarget(record, messageId) : undefined; } catch { own = undefined; }
++        return own && own.scope === record.scope && own.targetId === record.peerId ? own : record.replyTarget;
++    };
++    return {
++        // After the shared route check, before every part: the record's reply
++        // target must still point at exactly this Conversation.
++        check(record) {
++            const reply = record.replyTarget;
++            if (!reply || reply.scope !== record.scope || reply.targetId !== record.peerId) return { ok: false, reason: 'invalid-target' };
++            return { ok: true };
++        },
++        split: text => hardLimit(split(text), limit),
++        async send(route, text, info) {
++            // A notification goes to its stable Conversation (no input to reply to):
++            // the gateway sender reuses a cached passive reply id within quota, or
++            // pushes proactively, exactly as the former direct notification send did.
++            if (route.notification || route.inputReply) {
++                const result = await send({ scope: route.target.scope, targetId: route.target.id, ...(route.inputReply ? { msgId: route.inputId } : {}) }, text, { index: info.index, messageId: info.messageId, notification: !!route.notification });
++                return { receipt: typeof result?.id === 'string' ? result.id : undefined };
++            }
++            const record = route.record;
++            const result = await send({ ...targetFor(record, info.messageId) }, text, { index: info.index, sessionId: record.sessionId, messageId: info.messageId, ...(info.actions ? { keyboard: actionKeyboard(info.actions) } : {}) });
++            return { receipt: typeof result?.id === 'string' ? result.id : undefined };
++        },
++        // HITL actions as a keyboard under the last text part.
++        acceptsActions: actions => Array.isArray(actions?.options) && actions.options.length > 0 && actions.options.length <= MAX_ACTION_BUTTONS,
++        // Only trusted local resources: a remote URL would let a caller make QQ
++        // fetch an arbitrary address on its behalf.
++        ...(typeof sendMedia === 'function' ? {
++            accepts: attachment => QQ_MEDIA_KINDS.includes(attachment?.kind) && attachment.resource?.type === 'local',
++            async sendAttachment(route, attachment, info) {
++                const record = route.record;
++                const result = await sendMedia({ ...targetFor(record, info.messageId) }, attachment, { index: info.index, sessionId: record.sessionId, messageId: info.messageId });
++                return { receipt: typeof result?.id === 'string' ? result.id : undefined, uploaded: typeof result?.uploaded === 'string' && result.uploaded ? result.uploaded : undefined };
++            },
++        } : {}),
++        classify: classifyQQPartError,
++    };
++}

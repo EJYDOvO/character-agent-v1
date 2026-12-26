@@ -1,0 +1,28 @@
+{
+  "package": "@tencent-connect/dsh-qqbot",
+  "version": "0.5.2",
+  "source": "https://registry.npmjs.org/@tencent-connect/dsh-qqbot/-/dsh-qqbot-0.5.2.tgz",
+  "files": {
+    "dist/features/approval-channel.js": "c7ff9430a3d6d81b359ce020fee7414757fb7c9142337fcd6a8c79280927f035",
+    "dist/features/approval-renderer.js": "80936460b92c58a1261b4109287a6b9801dcecfab72292127a73612085c16513",
+    "dist/features/question-channel.js": "8f15e35561028cd7c72659abf3914f625a6c2200e11ef8bab7d8814c3670f8f4",
+    "dist/features/question-renderer.js": "d976493c515debc8d5c42e2bc8b85774d6b4d933072bc0e68247972ec8a2a77b",
+    "dist/gateway/middleware-setup.js": "0a6603cb3e84ad9a56aecbaa38149b8653eaf08c6107d292c6d594651a4f9658",
+    "dist/media/send-file-tool.js": "8dd8ecf0ab0d14bf68a1191efebe90c3ec89110465a2938e1fe92261123eb45e",
+    "dist/index.js": "dc03a2712e87b10d7a83662b26284652fd59d7784ca2a10a21eb680d61aafa13",
+    "dist/gateway/bootstrap.js": "0874656c4f2a2111e578316720c7a96a6ccfa6e7b75b99c178fc6378d9c4a7f3",
+    "dist/session/session-manager.js": "592415a3417ce9b2654953b35f3bc47add4fceb9ee375dd92768e5a25427222c",
+    "dist/model/prefs-store.js": "47787266032527ba228947f01f894f8916bf5f0272c33fba5eae2cdc84518b8e",
+    "dist/transport/reply-limiter.js": "aefe4b5b84d48d624662cc8b198dd83ee54e60316e61bf0d353a2e971998cf04",
+    "dist/transport/reply-target.js": "3c7bad103415f857177afd3444801cf4c25b4c6a2fcbd3d7be314d8dce3b5da4",
+    "dist/transport/inbound.js": "5e7da8b6a8441d4d166bcb1129d61a7afd85d52f187b33f89edf27d354f080fe",
+    "dist/config.js": "a52f0010155d57fda33c84c5345c6de49eeb3a6db7961b212555aff896a804c0",
+    "dist/session/idle-evictor.js": "a20dda7f1e2f06b7d1797f752fcb0774606021862da1757d0c11189b351b8385",
+    "dist/transport/outbound.js": "b7be7e7d127a6c92abcf28e8bd5a70b4e69e28f819617cd5c333fe6c687d7963",
+    "dist/transport/msgid-cache.js": "b5d58910a6fe8b273e5b348690bc14971f1c0a9ad6b90c44f0a9ba752d06f742",
+    "dist/transport/outbound-buffer.js": "e2fc87dd048df2d82f945341f3d59d1ac86238e88d6f0365abb365026dcc8d5a"
+  },
+  "added": [
+    "dist/transport/qq-text-adapter.js"
+  ]
+}
