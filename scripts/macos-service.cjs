@@ -3,7 +3,7 @@
 // runs. The Host is the official DSH runtime recorded in the Home; this script
 // runs under that runtime's own Node (ELECTRON_RUN_AS_NODE), not a system Node.
 //
-//   node scripts/macos-service.cjs install   --home <HOME> --qqtk <QQTK> [--label <id>]
+//   node scripts/macos-service.cjs install   --home <HOME> [--qqtk <QQTK>] [--label <id>]
 //   node scripts/macos-service.cjs status    --home <HOME> [--label <id>]
 //   node scripts/macos-service.cjs stop|start|restart [--label <id>]
 //   node scripts/macos-service.cjs uninstall [--label <id>]
@@ -40,7 +40,7 @@ function hostsUsing(home){
 
 function install(){
  assert.equal(process.platform,'darwin','macOS only');
- const {home,m}=readHome(flag('home')),qqtk=fs.realpathSync(path.resolve(flag('qqtk')||process.env.DSH_QQTK_PROJECT||path.join(project,'../harness-qq-toolkit')));
+ const {home,m}=readHome(flag('home')),qqtk=fs.realpathSync(require('./toolkit-path.cjs')(flag('qqtk')));
  assert(fs.existsSync(path.join(qqtk,'scripts/portable.cjs')),'--qqtk must be the QQTK clone');
  if(m.characterManager)assert(fs.existsSync(path.join(qqtk,'maintenance/macos-supervisor.mjs')),'Update QQTK for managed profiles');
  assert(fs.existsSync(path.join(home,'.env')),'Create '+path.join(home,'.env')+' with the credential variables first');

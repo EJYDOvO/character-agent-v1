@@ -1,6 +1,6 @@
 // Isolated rc.2 lifecycle fixture: code copies only, no production preferences/data.
 const fs=require('node:fs'),path=require('node:path'),{randomUUID,createHash}=require('node:crypto'),{pathToFileURL}=require('node:url');
-const project=path.resolve(__dirname,'..'),install=require('./installation.cjs').install,toolkit=path.resolve(process.env.DSH_QQTK_PROJECT||path.join(project,'../harness-qq-toolkit'));
+const project=path.resolve(__dirname,'..'),install=require('./installation.cjs').install,toolkit=require('./toolkit-path.cjs')();
 for(const [name,version]of [['dsh-qqbot','0.5.2'],['qqbot-nodejs','1.0.5']])if(JSON.parse(fs.readFileSync(toolkit+'/node_modules/@tencent-connect/'+name+'/package.json')).version!==version)throw Error('Revalidate installed QQ package version');
 for(const args of [[],['--sdk']])require('node:child_process').execFileSync(process.execPath,[toolkit+'/maintenance/build-qqbot-patch.cjs',...args,'--check'],{stdio:'pipe',windowsHide:true});
 const provenance={...require('./audit-evidence.cjs')(),qqPatches:Object.fromEntries(['dsh-qqbot@0.5.2.patch','qqbot-nodejs@1.0.5.patch'].map(file=>[file,createHash('sha256').update(fs.readFileSync(toolkit+'/maintenance/patches/'+file)).digest('hex')]))};

@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 jobs:
-  test:
+  character:
     strategy:
       fail-fast: false
       matrix:
@@ -32,3 +32,22 @@ jobs:
           echo "Node: $(node --version)" >> "$GITHUB_STEP_SUMMARY"
           echo "OS: $RUNNER_OS. Test counts are in the unmodified test output above." >> "$GITHUB_STEP_SUMMARY"
           echo "Native Host gates: NOT RUN here (no DSH Host on hosted runners). See the Native Host gates workflow; absence is not a pass." >> "$GITHUB_STEP_SUMMARY"
+  qqtk:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: qqtk
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - run: npm ci
+      - run: npm test
+      # Audits the SDK against the Character sources of the same commit.
+      - run: npm run test:audit
+      - run: npm run test:patch

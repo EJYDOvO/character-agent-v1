@@ -1,6 +1,6 @@
 // Real rc.3 Host, copied distribution code and synthetic QQ transport only.
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),{pathToFileURL}=require('node:url');
-const project=path.resolve(__dirname,'..'),install=require('./installation.cjs').install,toolkit=path.resolve(process.env.DSH_QQTK_PROJECT||project+'/../harness-qq-toolkit');
+const project=path.resolve(__dirname,'..'),install=require('./installation.cjs').install,toolkit=require('./toolkit-path.cjs')();
 const run=args=>cp.execFileSync(process.execPath,args,{stdio:'pipe',windowsHide:true});
 run([project+'/scripts/stage-interaction.cjs']);const transport=JSON.parse(fs.readFileSync(project+'/test-data/interaction-run.json'));
 run([project+'/scripts/stage-inspector.cjs','--extras']);const probe=JSON.parse(fs.readFileSync(project+'/test-data/inspector-run.json'));

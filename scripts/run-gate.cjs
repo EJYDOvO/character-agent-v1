@@ -16,8 +16,8 @@ const readJson=file=>JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,'
 function requireInstall(){
  if(!process.env.DSH_INSTALL_ROOT)throw Error('Set DSH_INSTALL_ROOT explicitly');
  process.env.DSH_CHARACTER_HOST_ROOT||=process.env.DSH_INSTALL_ROOT;
- // Staging and the SDK resolvers read the QQTK clone; default to the sibling folder.
- process.env.DSH_QQTK_PROJECT||=path.resolve(project,'../harness-qq-toolkit');
+ // Staging and the SDK resolvers read QQTK; default to the copy in this repository.
+ process.env.DSH_QQTK_PROJECT=require('./toolkit-path.cjs')();
 }
 // Staging runs with the caller's environment, before any Host variable is set.
 function stage(script,args=[]){

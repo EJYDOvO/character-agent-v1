@@ -8,7 +8,7 @@
 // --phase2/--phase3 <home>: prepare the next role and move the link with
 // plain fs (the watchdog switch itself is tested in QQTK).
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),{pathToFileURL}=require('node:url');
-const project=path.resolve(__dirname,'..'),toolkit=path.resolve(process.env.DSH_QQTK_PROJECT||project+'/../harness-qq-toolkit');
+const project=path.resolve(__dirname,'..'),toolkit=require('./toolkit-path.cjs')();
 const yaml=require('js-yaml'),dialect=require('./deployment-plan.cjs').entryYaml(yaml),{parseCardYaml}=require('./card-yaml.cjs');
 const local=p=>pathToFileURL(path.join(project,p)).href,manager=p=>import(local('packages/character-manager/'+p));
 const OWNER_KEY='qqbot:mock-app:c2c:mock-owner',VISITOR_KEY='qqbot:mock-app:c2c:mock-visitor';
