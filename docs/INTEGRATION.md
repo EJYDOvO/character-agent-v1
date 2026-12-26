@@ -1,8 +1,26 @@
 # 安装、迁移与恢复
 
-完整的新安装、私有配置、离线数据备份与回滚步骤统一在 [安装与恢复](../qqtk/docs/RESTORE.md)。验收状态见 [进度与路线图](STATUS.md)。
+新安装用统一入口，步骤见 [README](../README.md#干净设备开始)。私有配置、离线数据备份与回滚的细节在 [安装与恢复](../qqtk/docs/RESTORE.md)。验收状态见 [进度与路线图](STATUS.md)。
 
-Character 入口：
+## 统一入口
+
+`scripts/dsh-character.cjs` 只决定顺序并解释结果，实际工作仍由 `portable.cjs`、`verify-host.cjs` 和 `macos-service.cjs` 完成。
+
+- **配置**：默认写到 `<安装目录>-config/portable.config.json`。需要多角色、roles、语义检索路径等选项时，先按 `examples/portable.config.example.json` 写好文件，再用 `--config` 指定。已有配置文件时不再询问。
+- **非交互安装**：用 `--character-id`、`--card`、`--model-url` 等选项给出全部答案。缺少的会一次列出。
+- **诊断**：`doctor --json` 输出 `{id, status, message, fix}` 数组，`status` 为 `ok`、`warn` 或 `fail`。有 `fail` 时退出码为 1。不带 `--home` 时只检查环境和宿主。
+- **中断**：`prepare` 出错时，`setup` 会清空它刚生成的内容，修正后可直接重试。进程被强杀留下的半成品会被识别并拒绝使用。
+- **后台服务**：同一个 `--label` 只能属于一个安装目录。一台 Mac 上装多个实例时用不同的 `--label`。
+
+macOS 上用真实签名宿主验证整条流程（QQ 关闭，模型地址不可达，`launchctl` 用替身，不注册登录项）：
+
+```sh
+DSH_CHARACTER_HOST_ROOT=<DeepSeek Harness.app> node scripts/run-setup.mjs
+```
+
+## 手动步骤
+
+统一入口依次执行的就是这些命令：
 
 ```sh
 npm run setup

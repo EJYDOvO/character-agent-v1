@@ -24,7 +24,25 @@
 
 ## 干净设备开始
 
-先安装合法取得的官方 DSH 0.3.0-rc.5 和 Node 24.22.3，再 Clone 本仓库，执行 `npm run setup` 安装根目录与 `qqtk/` 的锁定依赖。完整操作见 [安装、私有配置、数据迁移与回滚](docs/INTEGRATION.md)。构建不依赖已有 desktop Profile；依赖通过根目录与 `qqtk/` 的锁文件固定，官方 Creator 从显式指定的发行包只读获取。
+1. 从官方渠道安装 DSH 桌面版 0.3.0-rc.5 和 Node 24.22.3，再克隆本仓库。
+2. 在仓库根目录运行下面的命令，按提示回答。安装目录放在仓库之外：
+
+   ```sh
+   node scripts/dsh-character.cjs setup --home <安装目录>
+   ```
+
+3. 按提示把密钥填进 `<安装目录>/.env`，再运行一次同样的命令，就会启动。
+
+角色会写进安装结果。没有角色卡时，`setup` 先复制一份模板给你填写。同一条命令可以重复运行，已有的配置和数据不会被覆盖。
+
+| 命令 | 用途 |
+|---|---|
+| `doctor` | 检查环境和安装，逐项说明原因和下一步。只读，不显示密钥内容 |
+| `start` / `stop` / `status` | 启动、停止、查看状态。macOS 在后台运行并在登录时自动启动，Windows 在前台运行 |
+
+这些命令都用 `--home <安装目录>` 指定实例。全部选项见 `node scripts/dsh-character.cjs help`。数据迁移、备份、多角色和手动步骤见 [安装、迁移与恢复](docs/INTEGRATION.md)。
+
+开发时用 `npm run setup` 安装根目录与 `qqtk/` 的锁定依赖。构建不依赖已有 desktop Profile，官方 Creator 从选定的发行包只读获取。
 
 `npm run test:all` 运行全部源码回归，不连接真实 QQ。`npm test`、`npm run test:audit` 只测 Character，`npm run test:qqtk` 只测 QQTK，`npm run test:joint` 联合审计两者，`npm run test:qqtk-export` 把已提交的 `qqtk/` 单独导出后安装并测试。原生宿主测试另需 DSH；不能把 Node 测试或 QQ API accepted 当作手机验收。
 
