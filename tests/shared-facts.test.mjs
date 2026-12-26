@@ -106,3 +106,26 @@ test('the Owner has to say it: phrases that share, and phrases that do not', () 
   assert.throws(() => shareEvidence({...input('所有角色都记住：我对花生过敏'), origin: 'inference'}, memory, {supported: true}, 2000), /Owner/);
   assert.throws(() => shareEvidence(input('所有角色都记住：我对花生过敏'), memory, {supported: true}, 700000), /Owner/);
 });
+
+test('fifty marked memories: nothing private crosses to another character, and what was withdrawn or forgotten is never recalled', async t => {
+  const w = world(t), a = w.character('ayla'), kinds = ['semantic', 'episodic', 'procedural'], topics = ['花生', '猫咪', '咖啡', '爬山', '钢琴', '搬家', '牙医', '护照', '围棋', '露营'];
+  const mark = i => `MARK${String(i).padStart(2, '0')}END`, all = Array.from({length: 50}, (_, i) => i);
+  // Ten plain facts that get shared, thirty private ones of every kind, ten about the relationship itself.
+  const rows = all.slice(0, 40).map(i => a.tell(`${mark(i)} 关于${topics[i % 10]}的第 ${i} 件事`, {kind: i < 10 ? 'semantic' : kinds[i % 3]}));
+  for (const i of all.slice(40)) {
+    for (const when of ['上次', '这次']) a.store.enqueue(a.c, a.say(`${mark(i)} 我们${when}一起聊${topics[i % 10]}很开心`));
+    const input = a.store.consolidationInput(a.c), evidence = input.events.filter(e => e.text.includes(mark(i))).map(e => ({id: e.id, quote: e.text}));
+    assert.equal(a.store.applyConsolidation(a.c, input, {memories: [{purpose: 'relationship', kind: 'episodic', statement: `${mark(i)} 我们常一起聊${topics[i % 10]}。`, evidence}]}).saved, 1, mark(i));
+  }
+  const facts = rows.slice(0, 10).map(row => a.share(row)); a.close();
+  // Everything a character can be told or ask for, plus the pages and the files behind it.
+  const seenBy = async x => { let text = ''; for (const query of ['', ...topics, ...all.map(mark)]) { x.say(query || '你好'); text += x.store.context(x.c) + JSON.stringify([await x.store.recallAsync(x.c, query), x.store.recall(x.c, query)]); } return text + JSON.stringify([x.store.browse(x.c, {}), x.store.inspectorStats(x.c)]); };
+  const found = text => all.filter(i => text.includes(mark(i))), ten = all.slice(0, 10);
+  const answered = async x => { const list = []; for (const i of all) if ((await x.store.recallAsync(x.c, mark(i))).some(r => r.statement.includes(mark(i)))) list.push(i); return list; };
+  let b = w.character('boris'); assert.deepEqual(await answered(b), ten, 'exactly what was shared');
+  assert.deepEqual(found(raw(w.file)), ten, 'the common file holds the shared ones only');
+  for (const i of [0, 1, 2, 3, 4]) b.store.unshare(b.c, facts[i].id); b.close();
+  let back = w.character('ayla'); for (const i of [5, 6, 7]) back.store.forget(back.c, rows[i].id, back.store.get(back.c, rows[i].id).revision); back.close();
+  b = w.character('clara'); assert.deepEqual(found(await seenBy({...b, say: text => b.say(text.replace(/MARK\d\dEND/, '那件事'))})), [8, 9], 'a character that never heard of them'); assert.deepEqual(found(raw(w.file)), [8, 9]); b.close();
+  back = w.character('ayla'); assert.deepEqual(await answered(back), all.filter(i => ![5, 6, 7].includes(i)), 'its own memories stay, except the forgotten ones');
+});
