@@ -48,7 +48,7 @@ node scripts/portable.cjs backup --home <STOPPED_PORTABLE_HOME> --out <NEW_PRIVA
 node scripts/portable.cjs restore --home <NEW_PREPARED_HOME> --backup <PRIVATE_BACKUP>
 ```
 
-Character 在上述命令追加 --qqtk。Home 与备份目录都不能位于源码仓库内，检查按真实目录进行，链接、大小写或路径别名不能绕过。备份独立保存 sessions、storages（含原生 Schedule）、qqbot、remote-ops、Character 数据（Memory、coordination、Outbox、binding、路由）及 .env/.credentials.yaml；包含敏感信息，不上传 Git。逐文件 SHA-256，拒绝符号链接与越界路径。恢复先完整验证，不覆盖不同内容的目标文件，不还原旧 Profile。
+Character 在上述命令追加 --qqtk。Home 与备份目录都不能位于源码仓库内，检查按真实目录进行，链接、大小写或路径别名不能绕过。通过 Character 的 `scripts/portable.cjs` 备份时，无论默认、`--qqtk` 还是 `DSH_QQTK_PROJECT`，都会同时拒绝 Character 与所选 QQTK 两个源码目录；直接运行外部 QQTK 只能识别它自己的源码目录，须自行避开 Character 仓库。备份独立保存 sessions、storages（含原生 Schedule）、qqbot、remote-ops、Character 数据（Memory、coordination、Outbox、binding、路由）及 .env/.credentials.yaml；包含敏感信息，不上传 Git。逐文件 SHA-256，拒绝符号链接与越界路径。恢复先完整验证，不覆盖不同内容的目标文件，不还原旧 Profile。
 
 应用账号、Owner、Character ID、projectId 和数据布局必须一致；不重算 principal/namespace/Conversation/Session/通知 ID。新设备上模型和 Preset ID 应保持一致。unknown/partial/sending 记录按原实现安全恢复，禁止清空账本或主动重试来“修复”缺失通知。
 
