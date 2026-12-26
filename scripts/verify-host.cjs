@@ -1,8 +1,11 @@
 // Verify that DSH_CHARACTER_HOST_ROOT is exactly the pinned official test Host
 // before any native gate runs. Read-only: hashes files, never starts the Host.
 // A missing, different or unsigned Host is a failure, never a skipped pass.
-const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),cp=require('node:child_process'),{hostLayout}=require('./host-runtime.cjs');
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),cp=require('node:child_process'),{hostLayout,resourcesConflict}=require('./host-runtime.cjs');
 const PIN=path.join(__dirname,'..','docs','evidence','native-host-pin.json');
+// Every Host version whose files were reviewed; comparisons between two Hosts use it.
+const REVIEWED=path.join(__dirname,'..','docs','evidence','reviewed-hosts.json');
+const HASHES=['executableSha256','appAsarSha256','appAsarUnpackedTreeSha256'];
 
 function fileHash(file){const hash=crypto.createHash('sha256'),fd=fs.openSync(file,'r'),buf=Buffer.alloc(1<<20);
  try{let n;while((n=fs.readSync(fd,buf,0,buf.length,null))>0)hash.update(buf.subarray(0,n));}finally{fs.closeSync(fd);}return hash.digest('hex');}
@@ -15,7 +18,7 @@ function treeHash(dir){const hash=crypto.createHash('sha256');
  return hash.digest('hex');}
 function readVersion(root){
  const prev=process.env.DSH_CHARACTER_HOST_ROOT;process.env.DSH_CHARACTER_HOST_ROOT=root;
- try{delete require.cache[require.resolve('./host-archive.cjs')];const a=require('./host-archive.cjs').openArchive();try{return JSON.parse(a.read('dsh/package.json')).version;}finally{a.close();}}
+ try{delete require.cache[require.resolve('./host-archive.cjs')];const a=require('./host-archive.cjs').openArchive(root);try{return JSON.parse(a.read('dsh/package.json')).version;}finally{a.close();}}
  finally{if(prev===undefined)delete process.env.DSH_CHARACTER_HOST_ROOT;else process.env.DSH_CHARACTER_HOST_ROOT=prev;delete require.cache[require.resolve('./host-archive.cjs')];}
 }
 function authenticode(exe){
@@ -49,20 +52,20 @@ function pinFor(pin,platform){
  if(platform==='win32')return pin;
  const own=pin.platforms?.[platform];return own?{...pin,pending:undefined,...own,platforms:undefined}:null;
 }
-function verifyHost(root,basePin=JSON.parse(fs.readFileSync(PIN,'utf8')),{signature,platform=process.platform}={}){
+function verifyHost(root,basePin=JSON.parse(fs.readFileSync(PIN,'utf8')),{signature,platform=process.platform,env=process.env}={}){
  const checks=[];let kind=platform==='darwin'?'darwin':'win32';
  const fail=reason=>({ok:false,reason,checks,pin:{version:basePin.version,platform:kind}});
  if(!root)return fail('DSH_CHARACTER_HOST_ROOT is not set');
  if(!path.isAbsolute(root))return fail('DSH_CHARACTER_HOST_ROOT must be absolute');
  // A macOS app bundle is checked against the darwin pin with codesign; any
  // other Host folder against the Windows pin with Authenticode.
+ const conflict=resourcesConflict(root,{env,platform});if(conflict)return fail(conflict);
  const layout=hostLayout(root,{platform,env:{}});root=layout.root;kind=layout.bundle?'darwin':'win32';
  const pin=pinFor(basePin,kind);if(!pin)return fail('No pinned Host for platform '+kind);
  signature??=SIGNATURE[kind]??(()=>({status:'unsupported-platform',signer:null}));
  // A platform whose Host files were never hashed on that platform is pending:
  // refused with its own reason, never compared against a placeholder.
- const hashes=['executableSha256','appAsarSha256','appAsarUnpackedTreeSha256'];
- if(hashes.some(k=>!/^[0-9a-f]{64}$/.test(pin[k]??'')))return fail('No reviewed '+kind+' pin for Host '+pin.version+(pin.pending?': '+pin.pending:''));
+ if(HASHES.some(k=>!/^[0-9a-f]{64}$/.test(pin[k]??'')))return fail('No reviewed '+kind+' pin for Host '+pin.version+(pin.pending?': '+pin.pending:''));
  const exe=path.join(root,pin.executable),asar=layout.asar,unpacked=layout.unpacked;
  for(const f of [exe,asar,unpacked])if(!fs.existsSync(f))return fail('Missing Host file: '+path.relative(root,f));
  let version;try{version=readVersion(root);}catch(e){return fail('Unreadable Host archive: '+e.message);}
@@ -73,7 +76,18 @@ function verifyHost(root,basePin=JSON.parse(fs.readFileSync(PIN,'utf8')),{signat
  if(sig.status!=='Valid'||!String(sig.signer).includes(pin.signerIncludes)||(pin.teamIdentifier&&sig.teamIdentifier!==pin.teamIdentifier))return fail('Host executable signature is not the pinned publisher');
  return {ok:true,checks,pin:{version:pin.version,platform:kind}};
 }
-module.exports={verifyHost,fileHash,treeHash,parseCodesign,pinFor,PIN,SIGNATURE};
+// A Host of any reviewed version: the current publisher identity with the hashes
+// recorded for the version its own archive reports.
+function verifyReviewedHost(root,{basePin=JSON.parse(fs.readFileSync(PIN,'utf8')),reviewed=JSON.parse(fs.readFileSync(REVIEWED,'utf8')).hosts,...options}={}){
+ const platform=options.platform??process.platform,layout=hostLayout(root,{platform,env:{}}),kind=layout.bundle?'darwin':'win32';
+ let version;try{version=readVersion(layout.root);}catch(e){return {ok:false,reason:'Unreadable Host archive: '+e.message,checks:[]};}
+ const entry=reviewed.find(h=>h.version===version&&h.platform===kind);
+ if(!entry)return {ok:false,reason:'Host '+version+' ('+kind+') has no reviewed hashes in reviewed-hosts.json',checks:[]};
+ const hashes=Object.fromEntries(HASHES.map(k=>[k,entry[k]]));
+ const pin=kind==='win32'?{...basePin,version,pending:undefined,...hashes}:{...basePin,version,platforms:{[kind]:{...basePin.platforms?.[kind],...hashes}}};
+ return verifyHost(root,pin,options);
+}
+module.exports={verifyHost,verifyReviewedHost,REVIEWED,fileHash,treeHash,parseCodesign,pinFor,PIN,SIGNATURE};
 if(require.main===module){
  const root=process.env.DSH_CHARACTER_HOST_ROOT||process.env.DSH_INSTALL_ROOT,write=process.argv.includes('--write-pin');
  if(write){// Maintainer step for a NEW reviewed Host; never run in CI.
@@ -82,6 +96,9 @@ if(require.main===module){
   if(version!==pin.version&&pin.platforms&&process.platform!=='win32')throw Error('Pin version '+pin.version+' differs from this Host '+version+'; update the Windows pin first');
   if(process.platform==='win32'){Object.assign(pin,{version},hashes);delete pin.pending;}
   else{pin.platforms??={};pin.platforms[process.platform]={...pin.platforms[process.platform],executable:layout.executable,...hashes};}
-  fs.writeFileSync(PIN,JSON.stringify(pin,null,2)+'\n');console.log(JSON.stringify(pin,null,2));process.exit(0);}
+  fs.writeFileSync(PIN,JSON.stringify(pin,null,2)+'\n');
+  const list=JSON.parse(fs.readFileSync(REVIEWED,'utf8')),platform=layout.bundle?'darwin':'win32';
+  list.hosts=[...list.hosts.filter(h=>h.version!==version||h.platform!==platform),{version,platform,...hashes}];fs.writeFileSync(REVIEWED,JSON.stringify(list,null,2)+'\n');
+  console.log(JSON.stringify(pin,null,2));process.exit(0);}
  const result=verifyHost(root);console.log(JSON.stringify(result,null,2));process.exit(result.ok?0:1);
 }

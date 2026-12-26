@@ -86,7 +86,9 @@ test('hostLayout: a macOS app bundle or its Contents uses Contents/MacOS and Con
    assert.equal(l.cli,path.join(h.res,'app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js'));}
   const flat=hostLayout(h.res,{platform:'darwin',env:{}});assert.equal(flat.bundle,false);assert.equal(flat.exe,path.join(h.res,'DeepSeek Harness.exe'));
   assert.equal(hostLayout(h.app,{platform:'win32',env:{}}).bundle,false,'Windows never reads an app bundle');
-  assert.equal(hostLayout(h.app,{platform:'darwin',env:{DSH_RESOURCES_DIR:'/elsewhere'}}).asar,path.resolve('/elsewhere/app.asar'));
+  // The override belongs to the Host the environment selects, never to an explicitly named one.
+  assert.equal(hostLayout(h.app,{platform:'darwin',env:{DSH_RESOURCES_DIR:'/elsewhere'}}).asar,path.join(h.res,'app.asar'));
+  assert.equal(hostLayout(undefined,{platform:'darwin',env:{DSH_CHARACTER_HOST_ROOT:h.app,DSH_RESOURCES_DIR:'/elsewhere'}}).asar,path.resolve('/elsewhere/app.asar'));
  }finally{h.cleanup();}
 });
 
@@ -107,4 +109,35 @@ test('codesign output is parsed for the leaf Authority and Team ID only',()=>{
  const text='Executable=/x\nIdentifier=com.deepseek.dsh\nAuthority=Developer ID Application: Example Co (ABC123)\nAuthority=Developer ID Certification Authority\nAuthority=Apple Root CA\nTeamIdentifier=ABC123\n';
  assert.deepEqual(parseCodesign(text),{status:'Valid',signer:'Developer ID Application: Example Co (ABC123)',teamIdentifier:'ABC123'});
  assert.equal(parseCodesign('code object is not signed at all').status,'Invalid');
+});
+
+test('a resources override that names other files is refused, and two explicit Hosts never read as one',()=>{
+ const {resourcesConflict}=require('../scripts/host-runtime.cjs'),a=fakeMacHost(),b=fakeMacHost('0.3.0-rc.4'),old=process.env.DSH_RESOURCES_DIR,oldRoot=process.env.DSH_CHARACTER_HOST_ROOT;
+ process.env.DSH_CHARACTER_HOST_ROOT=a.app;const {openArchive}=require('../scripts/host-archive.cjs');
+ if(oldRoot===undefined)delete process.env.DSH_CHARACTER_HOST_ROOT;else process.env.DSH_CHARACTER_HOST_ROOT=oldRoot;
+ const version=root=>{const x=openArchive(root);try{return JSON.parse(x.read('dsh/package.json')).version;}finally{x.close();}};
+ try{
+  const env={DSH_RESOURCES_DIR:b.res};
+  assert.match(verifyHost(a.app,a.pin,{platform:'darwin',signature:macSigned,env}).reason,/DSH_RESOURCES_DIR/);
+  assert.equal(verifyHost(a.app,a.pin,{platform:'darwin',signature:macSigned,env:{DSH_RESOURCES_DIR:a.res}}).ok,true,'its own folder is no conflict');
+  assert.equal(resourcesConflict(a.app,{env:{},platform:'darwin'}),undefined);
+  process.env.DSH_RESOURCES_DIR=b.res;
+  if(process.platform==='darwin')assert.deepEqual([version(a.app),version(b.app)],['0.2.3-alpha.2','0.3.0-rc.4']);
+ }finally{if(old===undefined)delete process.env.DSH_RESOURCES_DIR;else process.env.DSH_RESOURCES_DIR=old;a.cleanup();b.cleanup();}
+});
+test('a comparison accepts only reviewed versions with their own hashes and the pinned publisher',{skip:process.platform!=='darwin'&&'reads an app bundle through the platform layout'},()=>{
+ const {verifyReviewedHost}=require('../scripts/verify-host.cjs'),h=fakeMacHost();try{
+  const {executableSha256,appAsarSha256,appAsarUnpackedTreeSha256}=h.pin.platforms.darwin,entry={version:h.pin.version,platform:'darwin',executableSha256,appAsarSha256,appAsarUnpackedTreeSha256};
+  const run=(reviewed,signature=macSigned)=>verifyReviewedHost(h.app,{basePin:{...h.pin,version:'9.9.9'},reviewed,signature,env:{}});
+  assert.equal(run([entry]).ok,true,run([entry]).reason);
+  assert.match(run([]).reason,/no reviewed hashes/);
+  assert.match(run([{...entry,appAsarSha256:'0'.repeat(64)}]).reason,/appAsarSha256 differs/);
+  assert.match(run([entry],()=>({status:'Valid',signer:'Developer ID Application: Someone Else (OTHER)',teamIdentifier:'OTHER'})).reason,/signature/);
+ }finally{h.cleanup();}
+});
+test('every hashed platform of the current pin is also a reviewed Host',()=>{
+ const pin=JSON.parse(fs.readFileSync(new URL('../docs/evidence/native-host-pin.json',import.meta.url))),{hosts}=JSON.parse(fs.readFileSync(new URL('../docs/evidence/reviewed-hosts.json',import.meta.url)));
+ for(const [platform,own] of [['win32',pin],['darwin',pin.platforms.darwin]]){if(!own.appAsarSha256)continue;
+  assert.equal(hosts.find(h=>h.version===pin.version&&h.platform===platform)?.appAsarSha256,own.appAsarSha256,platform);}
+ assert.equal(new Set(hosts.map(h=>h.platform+h.version)).size,hosts.length);
 });

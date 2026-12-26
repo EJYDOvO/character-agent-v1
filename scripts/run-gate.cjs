@@ -7,7 +7,7 @@
 // Home; only the Host's own process tree is stopped. Exit 0 only after every
 // phase reported ok. Synthetic model/QQ transport; never production data.
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),{pathToFileURL}=require('node:url'),{randomUUID}=require('node:crypto');
-const {hostLayout}=require('./host-runtime.cjs');
+const {hostLayout,resourcesConflict}=require('./host-runtime.cjs');
 const project=path.resolve(__dirname,'..'),scripts=__dirname;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const print=value=>console.log(JSON.stringify(value,null,2));
@@ -16,6 +16,7 @@ const readJson=file=>JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,'
 function requireInstall(){
  if(!process.env.DSH_INSTALL_ROOT)throw Error('Set DSH_INSTALL_ROOT explicitly');
  process.env.DSH_CHARACTER_HOST_ROOT||=process.env.DSH_INSTALL_ROOT;
+ const conflict=resourcesConflict(process.env.DSH_CHARACTER_HOST_ROOT);if(conflict)throw Error(conflict);
  // Staging and the SDK resolvers read QQTK; default to the copy in this repository.
  process.env.DSH_QQTK_PROJECT=require('./toolkit-path.cjs')();
 }

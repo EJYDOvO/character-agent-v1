@@ -1,0 +1,40 @@
+{
+  "purpose": "Official DSH Hosts whose files were reviewed, by version and platform. Publisher identity is in native-host-pin.json; verify-host --write-pin adds entries.",
+  "hosts": [
+    {
+      "version": "0.2.2-rc.1",
+      "platform": "win32",
+      "executableSha256": "bad50d18a3cf42621ac03aeaf1dc527ee20384ca4c0b7eee64512954ddb9a76e",
+      "appAsarSha256": "5fa8a6b21bceb8f3e99e30efa2270efd0cc773a11e42aa0488f804a64b34e637",
+      "appAsarUnpackedTreeSha256": "ee9869e8b11d65d0d7d4682130103fc3cc6079476036827c80cf38d3e883e057"
+    },
+    {
+      "version": "0.2.3-alpha.2",
+      "platform": "win32",
+      "executableSha256": "6037110dadec3a6954e36da0b67be158324d3ec546b44b64ef374d075b92ac8b",
+      "appAsarSha256": "dbd860998178fb23fe5802704fa1cf919f5b6957e4b3cc2c1b778efdb61297ab",
+      "appAsarUnpackedTreeSha256": "6eb9b988b09c347694f8ea931e7746258bf0f6ff32937464e3a1855aeb1425ea"
+    },
+    {
+      "version": "0.2.3-alpha.2",
+      "platform": "darwin",
+      "executableSha256": "d421eadb5a7a84aae2b5a14caf5f82d39ed6e2cb1ef35c1122624bf2b9aa7ffe",
+      "appAsarSha256": "55961db6dafe1091408409e57da60832e8330230355eaf4f325f3aab9f8ffc8d",
+      "appAsarUnpackedTreeSha256": "8170b31732221ebe2af70f76cbf75a51724c9b77cce900bd7ed92c5d79908672"
+    },
+    {
+      "version": "0.3.0-rc.4",
+      "platform": "darwin",
+      "executableSha256": "48d788d269d9e3b077f08e9c688c7168081aa51aff0cdfa453558b2ede196902",
+      "appAsarSha256": "bc349f7148dc57bac364650196fb4d1a117bffa0eba4f0df2288e17bf28560e4",
+      "appAsarUnpackedTreeSha256": "fd1dd942e5fd505cae0ed5892afb8834e0f8a7afd63363c048b8d4c29a13d4c2"
+    },
+    {
+      "version": "0.3.0-rc.5",
+      "platform": "darwin",
+      "executableSha256": "73ab3c418b91966b3de61511b56c74127127cb6c279c20220664172d8b09aae0",
+      "appAsarSha256": "d3f3f7c4c953d81be1fe860cae81a8092a3d44536a5d8c99e0616def30036cf9",
+      "appAsarUnpackedTreeSha256": "a9205b272f3a1d8e79b749dd752bd8a3c0be6bd153734f8592098631631dd95f"
+    }
+  ]
+}
