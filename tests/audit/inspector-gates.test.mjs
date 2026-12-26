@@ -1,6 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {fixture} from './inspector-fixture.mjs';
 import {controller} from '../../packages/memory-inspector/controller.mjs';
 import {LayeredMemory} from '../../packages/character-memory-core/layered.mjs';
+import {ownerHttp} from '../../packages/character-identity/owner-http.mjs';
 import {handler} from '../../packages/memory-inspector/http.mjs';
 import {createServer} from 'node:http';
 test('T01 Assistant forget stays readable as redacted metadata through mode switches and reopen',()=>{
@@ -46,7 +47,7 @@ test('T02 every Inspector operation rejects forged contexts, revoked capabilitie
 });
 
 test('T02 all API operations require native owner authentication and reject revoked cookies',async()=>{
- let origin,role='owner',valid=true,calls=0;const server=createServer(handler({origin:()=>origin,connection:{admit:r=>valid&&r.headers.cookie==='fixture'?{peer:{principal:{kind:role}}}:{rejection:401}},assets:new Map(),dispatch:()=>{calls++;return {};}}));
+ let origin,role='owner',valid=true,calls=0;const server=createServer(handler({ownerHttp,origin:()=>origin,connection:{admit:r=>valid&&r.headers.cookie==='fixture'?{peer:{principal:{kind:role}}}:{rejection:401}},dispatch:()=>{calls++;return {};}}));
  await new Promise(r=>server.listen(0,'127.0.0.1',r));origin='http://127.0.0.1:'+server.address().port;
  try{for(const operation of ['contexts','browse','detail','stats','confirm','correct','forget','restore']){
   const request=(cookie)=>fetch(origin+'/memory-inspector/api',{method:'POST',headers:{origin,'content-type':'application/json',cookie},body:JSON.stringify({operation})});

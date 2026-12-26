@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {createServer} from 'node:http';
 import {LayeredMemory} from '../packages/character-memory-core/layered.mjs';
 import {controller} from '../packages/memory-inspector/controller.mjs';
+import {ownerHttp} from '../packages/character-identity/owner-http.mjs';
 import {handler} from '../packages/memory-inspector/http.mjs';
 function fixture(){
  const issued=new WeakMap(),c={sessionId:'test-session'},scope={principalId:'test-owner',namespaceId:'test-memory',projectId:'test-project',agentId:'a',memoryMode:'character'};issued.set(c,scope);
@@ -84,7 +85,7 @@ test('Origin Agent filter narrows shared L1 and general L2 without widening pers
  }finally{f.memory.close();}
 });
 test('HTTP boundary enforces local Host auth, CSRF, owner, body limit and disposal',async()=>{
- let origin,closed=false,role='owner',calls=0;const server=createServer(handler({origin:()=>origin,isClosed:()=>closed,connection:{admit:r=>r.headers.cookie==='fixture'?{peer:{principal:{kind:role}}}:{rejection:401}},assets:new Map(),dispatch:()=>{calls++;return {ok:true};}}));
+ let origin,closed=false,role='owner',calls=0;const server=createServer(handler({ownerHttp,origin:()=>origin,isClosed:()=>closed,connection:{admit:r=>r.headers.cookie==='fixture'?{peer:{principal:{kind:role}}}:{rejection:401}},dispatch:()=>{calls++;return {ok:true};}}));
  await new Promise(r=>server.listen(0,'127.0.0.1',r));origin='http://127.0.0.1:'+server.address().port;
  const request=(headers={},body='{}')=>fetch(origin+'/memory-inspector/api',{method:'POST',headers:{'content-type':'application/json',origin,...headers},body});
  try{assert.equal((await request()).status,401);assert.equal((await request({cookie:'fixture',origin:'https://foreign.invalid'})).status,403);
@@ -94,7 +95,7 @@ test('HTTP boundary enforces local Host auth, CSRF, owner, body limit and dispos
 });
 
 test('Native RPC envelope preserves correlation, CAS errors and Desktop relay auth fences',async()=>{
- let origin,calls=0;const server=createServer(handler({origin:()=>origin,connection:{admit:r=>r.headers.cookie==='fixture'?{peer:{principal:{kind:'owner'}}}:{rejection:401}},assets:new Map(),dispatch:body=>{calls++;if(body.operation==='stale')throw Error('Revision conflict');return {contexts:[]};}}));
+ let origin,calls=0;const server=createServer(handler({ownerHttp,origin:()=>origin,connection:{admit:r=>r.headers.cookie==='fixture'?{peer:{principal:{kind:'owner'}}}:{rejection:401}},dispatch:body=>{calls++;if(body.operation==='stale')throw Error('Revision conflict');return {contexts:[]};}}));
  await new Promise(r=>server.listen(0,'127.0.0.1',r));origin='http://127.0.0.1:'+server.address().port;
  const call=(payload,headers={},envelope={})=>fetch(origin+'/memory-inspector/api',{method:'POST',headers:{cookie:'fixture','content-type':'application/json',...headers},body:JSON.stringify({type:'client-request',rpcId:'fixture-rpc',method:'api',payload,...envelope})});
  try{

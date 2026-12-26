@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Readable} from 'node:stream';
+import {ownerHttp} from '../packages/character-identity/owner-http.mjs';
 import {handler, MAX_BODY_BYTES, API_PATH} from '../packages/character-manager/http.mjs';
 
 const ORIGIN = 'http://127.0.0.1:4567';
@@ -8,6 +9,7 @@ const ORIGIN = 'http://127.0.0.1:4567';
 function fixture({dispatch = () => ({ok: true}), role = 'owner'} = {}) {
   const state = {calls: [], closed: false, role, admits: 0, expireAfter: Infinity};
   const run = handler({
+    ownerHttp,
     origin: () => ORIGIN,
     isClosed: () => state.closed,
     connection: {

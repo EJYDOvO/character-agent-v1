@@ -6,6 +6,7 @@ import { protectSession } from './boundary.mjs';
 import { scheduleToolDenial, verifyScheduleCall, UNAVAILABLE } from './schedule-scope.mjs';
 import { createOutbox } from './outbox.mjs';
 import { successSampler } from './diagnostics.mjs';
+import { ownerHttp } from './owner-http.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -263,6 +264,8 @@ export function apply(ctx,config) {
    }catch{ctx.logger?.warn('Schedule notification blocked: ownership or native framing not verified');}})();}
  });
  ctx.provide('characterIdentity',service);
+ // The one HTTP boundary for Owner pages; optional page plugins use it instead of their own copy.
+ ctx.provide('ownerHttp',Object.freeze({handler:ownerHttp}));
  // HMR may retain roots created by a previous provider, including legacy
  // roots missing qq_bindings. Guard all actual Character roots, not just rows.
  for(const agent of ctx.get?.('agents')?.list?.()??[])restoreBinding(agent);
