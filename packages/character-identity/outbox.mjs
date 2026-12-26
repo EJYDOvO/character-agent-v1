@@ -49,7 +49,7 @@ export function createOutbox({db,key,logger,now=Date.now,retryAfterMs=60_000,dia
  }
 
  /** One explicit, Host-validated event; idempotent by id. source: the Session a reminder came from. */
- function enqueue({eventId,kind,text,conversation,source}){
+ function enqueue({eventId,kind,text,conversation,source,missedDueAt}){
   if(closed)throw Error('Identity disposed');
   if(!KINDS.includes(kind)||typeof eventId!=='string'||!eventId||eventId.length>256||typeof text!=='string'||!text.trim()||text.length>3000)throw Error('Invalid explicit event');
   const old=db.prepare('SELECT * FROM outbox WHERE id=?').get(eventId);
@@ -58,6 +58,7 @@ export function createOutbox({db,key,logger,now=Date.now,retryAfterMs=60_000,dia
   try{
    const inserted=db.prepare("INSERT OR IGNORE INTO outbox VALUES(?,?,?,?, 'pending',?)").run(eventId,kind,conversation,text,new Date(now()).toISOString()).changes===1;
    if(inserted&&typeof source==='string'&&source)db.prepare('INSERT OR IGNORE INTO identity_state VALUES(?,?)').run('outbox-source:'+eventId,source);
+   if(inserted&&missedDueAt)db.prepare('INSERT OR IGNORE INTO identity_state VALUES(?,?)').run('missed-reminder:'+eventId,missedDueAt);
    db.exec('COMMIT');if(inserted)trace('enqueue',{notificationId:eventId,status:'pending'});return inserted;
   }catch(error){db.exec('ROLLBACK');throw error;}
  }
@@ -140,6 +141,9 @@ export function createOutbox({db,key,logger,now=Date.now,retryAfterMs=60_000,dia
   const cutoff=cutoffOf(stalePendingMs);
   return db.prepare("SELECT id,kind,status,at FROM outbox WHERE conversation=? AND (status IN ('unknown','partial','not-sent') OR (status='pending' AND at<?)) ORDER BY at DESC LIMIT 100").all(conversation,cutoff).map(row=>classify(row,cutoff));
  }
+ // Deliveries still on their way, and reminders that came up late (delivered once, marked as missed).
+ const waiting=conversation=>db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE conversation=? AND status IN ('pending','sending')").get(conversation).n;
+ const missed=conversation=>db.prepare("SELECT o.id,o.status,o.at,s.value AS dueAt FROM outbox o JOIN identity_state s ON s.key='missed-reminder:'||o.id WHERE o.conversation=? ORDER BY o.at DESC LIMIT 20").all(conversation).map(r=>({...r}));
  /** Stop: queued hand-overs are cancelled (provably unsent → pending), an in-flight part completes; then the lease is released. */
  function close(){
   if(closing)return closing;
@@ -152,5 +156,5 @@ export function createOutbox({db,key,logger,now=Date.now,retryAfterMs=60_000,dia
    release();if(leases.get(key)===lease)leases.delete(key);
   })();return closing;
  }
- return Object.freeze({ready,enqueue,pump,releaseHeld,status,record,attention,cancel,inspect,sourceOf,close,size:()=>({held:held.size,attempts:attempts.size})});
+ return Object.freeze({ready,enqueue,pump,releaseHeld,status,record,attention,waiting,missed,cancel,inspect,sourceOf,close,size:()=>({held:held.size,attempts:attempts.size})});
 }

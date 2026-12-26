@@ -20,7 +20,7 @@ function sources(over = {}) {
   return {
     now: () => NOW, startedAt: NOW - 5000, timeZone: 'UTC',
     identity: () => ({conversationScope: () => ({characterId: 'ayla'}), gateway: () => ({attached: true, connection: 'ready', changedAt: 'c'}),
-      deliveryAttention: () => [{id: 'long-task:r0', kind: 'task_completed', status: 'unknown', at: 'a', attention: 'unknown'}]}),
+      deliveryAttention: () => [{id: 'long-task:r0', kind: 'task_completed', status: 'unknown', at: 'a', attention: 'unknown'}], missedReminders: () => [{id: 'schedule:1', status: 'sent', at: 'b', dueAt: 'a'}]}),
     longTasks: () => ({overview: async () => [task]}),
     usage: async () => ({rows: [{hour: NOW / 3600000, provider: 'p', model: 'm', calls: 1, unreported: 0, input: 7, output: 1, cacheRead: 0, cacheWrite: 0, sessionId: 's', characterId: 'ayla', taskId: null, kind: 'chat', background: false, delegated: false},
       {hour: NOW / 3600000 - 48, provider: 'p', model: 'm', calls: 1, unreported: 0, input: 100, output: 1, cacheRead: 0, cacheWrite: 0, sessionId: 's', characterId: 'ayla', taskId: null, kind: 'chat', background: false, delegated: false}],
@@ -38,7 +38,7 @@ test('one call reports Host, QQ, character, tasks, abnormal deliveries and usage
   assert.deepEqual(s.tasks, {state: 'ok', total: 1, running: 1, items: [{id: 'task-1', title: '日报', revision: 3, state: 'running', schedule: 'active', nextAt: '2026-12-27T00:00:00Z', lastRun: {id: 'r1', status: 'running', occurrenceAt: 'x1', startedAt: 's1', endedAt: null}, attention: 1}]});
   const checked = {...task, runs: [{id: 'r2', status: 'completed', occurrenceAt: 'x2', verification: {outcome: 'passed', evidence: 'RESULT_SECRET'}}]}, c = await statusReader(sources({longTasks: () => ({overview: async () => [checked]})}))();
   assert.equal(c.tasks.items[0].lastRun.verification, 'passed'); assert(!JSON.stringify(c).includes('RESULT_SECRET'), 'the verdict without its evidence');
-  assert.deepEqual(s.deliveries, {state: 'ok', items: [{id: 'long-task:r0', kind: 'task_completed', status: 'unknown', at: 'a', attention: 'unknown'}]});
+  assert.deepEqual(s.deliveries, {state: 'ok', items: [{id: 'long-task:r0', kind: 'task_completed', status: 'unknown', at: 'a', attention: 'unknown'}], missed: [{id: 'schedule:1', status: 'sent', at: 'b', dueAt: 'a'}]});
   assert.equal(s.usage.today.input, 7);
   assert.deepEqual([s.usage.date, s.usage.sessions, s.usage.pending], ['2026-12-26', 1, 0]);
   assert(!/SECRET/.test(JSON.stringify(s)), 'no instruction, result or message text');

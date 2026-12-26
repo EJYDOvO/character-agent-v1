@@ -19,7 +19,7 @@ window.__ModuleLoader__.load({id: 'dsh-character-manager', factory(require) {
   const css = `.dsh-cm{display:flex;flex-direction:column;gap:16px;min-width:0;color:var(--dsw-alias-label-primary);font:inherit}.dsh-cm p{margin:0;line-height:1.6}.dsh-cm h3{margin:0;font-size:16px;font-weight:600}.dsh-cm .cm-muted{color:var(--dsw-alias-label-secondary);font-size:12px}.dsh-cm .cm-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.dsh-cm .cm-between{justify-content:space-between}.dsh-cm .cm-item{padding:12px 0;border-bottom:1px solid var(--dsw-alias-border-l2);display:flex;flex-direction:column;gap:8px}.dsh-cm label{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:12px;color:var(--dsw-alias-label-secondary)}.dsh-cm .cm-check{flex-direction:row;align-items:center;color:var(--dsw-alias-label-primary)}.dsh-cm textarea{font:inherit;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);padding:8px;width:100%;box-sizing:border-box;min-height:180px;resize:vertical}.dsh-cm .cm-short{min-height:90px}.dsh-cm pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--dsw-alias-bg-layer-2);padding:12px;border-radius:8px;font-size:12px;margin:0}.dsh-cm .cm-error{color:var(--dsw-alias-state-error-primary)}.dsh-cm .cm-box{padding:12px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;display:flex;flex-direction:column;gap:8px}.dsh-cm .cm-field{display:grid;grid-template-columns:80px 1fr;gap:8px;font-size:12px}.dsh-cm .cm-tabs{width:100%}`;
 
   // Whole-text confirmation shown before a switch (QQ and the desktop window restart).
-  const switchConfirmText = name => `切换后 QQ 会断开约 30 秒，桌面窗口会关闭后重新打开。旧角色设的提醒和长期任务切换后不会执行。确定切换到「${name}」？`;
+  const switchConfirmText = name => `切换后 QQ 会断开约 30 秒，桌面窗口会关闭后重新打开。切走期间，旧角色的提醒和后台任务不会执行；到点的提醒会在切回来时补发一次。确定切换到「${name}」？`;
   const archiveConfirmText = name => `归档后「${name}」会移出角色列表，文件保留在归档目录里。确定归档？`;
 
   function toBase64(bytes) {
@@ -156,11 +156,20 @@ window.__ModuleLoader__.load({id: 'dsh-character-manager', factory(require) {
       await approvePublic(request, selected, preview);
       reload();
     }, '公开版已确认。');
-    const doSwitch = id => run(async () => {
+    // What runs now is shown before the question; the answer carries the revision of what was shown.
+    const askSwitch = (id, name) => run(async () => {
+      const seen = await request('switchPreflight');
+      if (alive.current) setConfirm({kind: 'switch', id, name, seen});
+    });
+    const doSwitch = ({id, seen}, policy) => run(async () => {
       setConfirm(null);
-      await request('switch', {id});
+      await request('switch', {id, revision: seen.revision, ...(policy ? {policy} : {})});
       reload();
-    }, '已请求切换，请稍候。');
+    }, policy === 'wait' ? '任务完成后会切换。' : '已请求切换，请稍候。');
+    const stopWaiting = () => run(async () => {
+      await request('switchCancel');
+      reload();
+    }, '不切换了，任务继续运行。');
     const doArchive = id => run(async () => {
       setConfirm(null);
       await request('archive', {id});
@@ -191,6 +200,9 @@ window.__ModuleLoader__.load({id: 'dsh-character-manager', factory(require) {
     const warnings = (list?.profileWarnings ?? []).map(text => h('p', {key: text, role: 'alert', className: 'cm-error'}, text));
     const status = list?.switch && h('div', null,
       list.switch.pending && h('p', {role: 'status'}, `切换到「${named(list.switch.pending.target)}」${list.switch.inProgress ? '正在进行' : '已请求，等待处理'}。`),
+      list.switch.waiting && h('div', {className: 'cm-row'},
+        h('p', {role: 'status'}, `任务完成后会切换到「${named(list.switch.waiting.target)}」，最多等 24 小时。${list.switch.waiting.problem ? `暂时没能切换：${list.switch.waiting.problem}` : ''}`),
+        btn('不切换了', stopWaiting, {disabled: busy})),
       list.switch.result && h('p', {className: 'cm-muted'}, resultLine(list.switch.result)));
 
     const rows = characters.filter(c => !c.archived).map(c => h('article', {key: c.id, className: 'cm-item'},
@@ -199,7 +211,7 @@ window.__ModuleLoader__.load({id: 'dsh-character-manager', factory(require) {
         c.current && h(Tag, null, '当前'),
         c.publicPending && h(Tag, null, '公开版待确认'),
         h('span', {className: 'cm-muted'}, `${c.tokens} token · 警告 ${c.warningCount}`),
-        !c.current && !c.error && btn('切换到此角色', () => setConfirm({kind: 'switch', id: c.id, name: c.name}), {disabled: busy})),
+        !c.current && !c.error && btn('切换到此角色', () => askSwitch(c.id, c.name), {disabled: busy})),
       c.error && h('p', {className: 'cm-error'}, c.error)));
     const importer = importing
       ? h('div', {className: 'cm-box'},
@@ -216,8 +228,11 @@ window.__ModuleLoader__.load({id: 'dsh-character-manager', factory(require) {
 
     const confirmBox = confirm && h('div', {className: 'cm-box', role: 'alertdialog'},
       h('p', null, confirm.kind === 'switch' ? switchConfirmText(confirm.name) : archiveConfirmText(confirm.name)),
+      confirm.seen?.tasks.length > 0 && h('p', {role: 'alert'}, `还有 ${confirm.seen.tasks.length} 项任务在运行：${confirm.seen.tasks.map(t => t.title).join('、')}`),
       h('div', {className: 'cm-row'},
-        btn('确定', () => (confirm.kind === 'switch' ? doSwitch(confirm.id) : doArchive(confirm.id)), {variant: 'primary', disabled: busy}),
+        ...(confirm.seen?.tasks.length > 0
+          ? [btn('等它们完成再切换', () => doSwitch(confirm, 'wait'), {variant: 'primary', disabled: busy}), btn('停止它们并切换', () => doSwitch(confirm, 'cancel'), {disabled: busy})]
+          : [btn('确定', () => (confirm.kind === 'switch' ? doSwitch(confirm) : doArchive(confirm.id)), {variant: 'primary', disabled: busy})]),
         btn('取消', () => setConfirm(null), {disabled: busy})));
 
     const area = (key, label, short) => h('label', null, label, h('textarea', {'aria-label': label, className: short ? 'cm-short' : '', value: draft[key], disabled: busy, onChange: e => update({[key]: e.target.value})}));

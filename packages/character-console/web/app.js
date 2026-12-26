@@ -11,6 +11,7 @@ const TASK = {running: '运行中', active: '等待下次', paused: '已暂停',
 const RUN = {running: '运行中', completed: '已完成', failed: '失败', interrupted: '已中断', needs_review: '需要检查', cancelled: '已取消', unrecorded: '没有记录'};
 const INTENT = {pending: '等待', fired: '当时会联系你', dropped: '已放弃', cancelled: '已取消', expired: '已过期'};
 const HANDED = {running: '进行中', finished: '已结束', failed: '失败', cancelled: '已停止', interrupted: '已中断'};
+const RUNS = {background: '后台任务', executor: '执行者'};
 const CHECKED = {passed: '核对通过', failed: '核对未通过'};
 const WHY = {quiet_hours: '在休息时段', recent_conversation: '刚聊过', unanswered: '前几次还没有回应', daily_limit: '当天次数已满', min_interval: '离上次太近'};
 const USE = {chat: '聊天', task: '长期任务', visitor: '其他账号', other: '未归属'};
@@ -75,6 +76,8 @@ export function start({document, fetch, setInterval, clearInterval}) {
       part(status.deliveries, v => (v.items.length
         ? v.items.map(item => el('div', {class: 'item'}, el('div', {class: 'row'}, el('span', {class: 'tag'}, word(EVENTS, item.kind)), el('span', {class: 'warn'}, word(DELIVERY, item.status)), muted(time(item.at)))))
         : [muted('没有。')])),
+      status.deliveries.state === 'ok' && status.deliveries.missed.length > 0 && [el('h2', {}, '错过的提醒'), el('p', {class: 'muted'}, '到点时电脑没开，或者正在用别的角色。每条只补发一次。'),
+        status.deliveries.missed.map(item => el('div', {class: 'item'}, el('div', {class: 'row'}, el('span', {}, `原定 ${time(item.dueAt)}`), el('span', {class: 'tag'}, item.status === 'sent' ? '已补发' : ['pending', 'sending'].includes(item.status) ? '等待补发' : word(DELIVERY, item.status)))))],
       el('h2', {}, `最近 ${USAGE_DAYS} 天用量`), usage ? usageView(usage) : muted('暂时读不到。'),
     ];
   }
@@ -211,16 +214,27 @@ export function start({document, fetch, setInterval, clearInterval}) {
       const {character} = await call(CONSOLE, 'status');
       return el('p', {}, character.state === 'ok' ? `当前角色：${character.id}。` : '', '多角色管理没有启用，这个安装只有一个角色。');
     }
-    const box = el('div', {}), pending = list.switch.pending, result = list.switch.result;
-    const ask = target => box.replaceChildren(el('section', {class: 'item confirm', role: 'group', 'aria-label': '确认切换'},
-      el('p', {}, `切换到「${target.name}」？QQ 会断开约 30 秒，桌面窗口会关闭后重新打开。当前角色设的提醒和长期任务在切换后不会执行。`),
-      el('div', {class: 'row'}, button('确定切换', () => confirm(target)), button('取消', () => box.replaceChildren()))));
+    const box = el('div', {}), {pending, result, waiting} = list.switch;
+    // What runs now is shown first; the answer carries the revision of what was shown.
+    const ask = target => guarded(async stale => {
+      const seen = await call(MANAGER, 'switchPreflight'), busy = seen.tasks.length > 0;
+      if (stale()) return;
+      const next = seen.reminders.map(r => r.nextAt).sort()[0];
+      box.replaceChildren(el('section', {class: 'item confirm', role: 'group', 'aria-label': '确认切换'},
+        el('p', {}, `切换到「${target.name}」？QQ 会断开约 30 秒，桌面窗口会关闭后重新打开。`),
+        busy && [el('p', {class: 'warn'}, `还有 ${seen.tasks.length} 项任务在运行：`), seen.tasks.map(t => el('p', {class: 'text'}, `${t.title}（${word(RUNS, t.kind)}）`))],
+        el('p', {class: 'muted'}, `切走期间，当前角色的提醒和后台任务不会执行。${seen.reminders.length ? `到点的提醒会在切回来时补发一次，并标明已错过。现在有 ${seen.reminders.length} 条提醒，最近一条在 ${time(next)}。` : ''}`),
+        seen.pendingOutbox > 0 && el('p', {class: 'warn'}, `还有 ${seen.pendingOutbox} 条消息没有发出，切回来时才会继续发。`),
+        el('div', {class: 'row'}, busy ? [button('等它们完成再切换', () => confirm(target, seen, 'wait')), button('停止它们并切换', () => confirm(target, seen, 'cancel'))] : button('确定切换', () => confirm(target, seen)), button('取消', () => box.replaceChildren()))));
+    });
     let sent = false;
-    const confirm = target => {
+    const confirm = (target, seen, policy) => {
       if (sent) return undefined;
       sent = true;
       return guarded(async () => {
-        try { await call(MANAGER, 'switch', {id: target.id}); } catch (error) { sent = false; throw error; }
+        let done;
+        try { done = await call(MANAGER, 'switch', {id: target.id, revision: seen.revision, ...(policy ? {policy} : {})}); } catch (error) { sent = false; throw error; }
+        if (done.status === 'waiting') return open('characters');
         clearInterval(timer); view++;
         main.replaceChildren(el('section', {class: 'item'}, el('h3', {}, `正在切换到「${target.name}」`), el('p', {}, 'Host 会重启，这个页面随后会失效。请稍后从桌面应用或新的登录链接重新打开。')));
       });
@@ -228,6 +242,8 @@ export function start({document, fetch, setInterval, clearInterval}) {
     return [
       box,
       pending && el('p', {class: 'warn'}, '有一次切换正在进行，请等它完成。'),
+      waiting && el('section', {class: 'item'}, el('p', {}, `任务完成后会切换到「${waiting.target}」，最多等到 ${time(waiting.expiresAt)}。`), waiting.problem && el('p', {class: 'warn'}, `暂时没能切换：${waiting.problem}`),
+        el('div', {class: 'row'}, button('不切换了', () => guarded(async () => { await call(MANAGER, 'switchCancel'); return open('characters'); })))),
       result && el('p', {class: result.ok ? 'muted' : 'warn'}, `最近一次切换${result.target ? `到「${result.target}」` : ''}：${result.ok ? '成功' : `失败${result.reason ? `（${result.reason}）` : ''}`}${result.at ? ' · ' + time(result.at) : ''}`),
       list.profileWarnings.map(text => el('p', {class: 'warn'}, text)),
       list.characters.filter(c => !c.archived).map(c => el('article', {class: 'item'},

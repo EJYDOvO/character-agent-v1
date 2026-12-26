@@ -161,3 +161,9 @@ test('only the Owner Session hands over tasks and reads their results; a Session
   await assert.rejects(async () => work.review(w.agent('stranger'), {run: 't', outcome: 'passed', evidence: 'text'}), /Unauthorized/);
   assert(work.rootsOf('child')); assert.equal(work.rootsOf('s1'), undefined); assert.equal(work.rootsOf(undefined), undefined);
 });
+
+test('a character switch sees and stops every running Executor task, and only those', async t => {
+  const w = world(t), work = w.start(), stopped = [], task = (id, status) => ({id, title: id, status, startedAt: 'x', goal: 'g'});
+  work.tasks = {list: () => [task('a', 'running'), task('b', 'finished'), task('c', 'running')], cancel: async id => { stopped.push(id); if (id === 'c') throw Error('has not stopped yet'); }};
+  assert.deepEqual(work.running(), [{id: 'a', title: 'a', startedAt: 'x'}, {id: 'c', title: 'c', startedAt: 'x'}]); await assert.rejects(work.stopAll(), /not stopped yet/); assert.deepEqual(stopped, ['a', 'c']);
+});

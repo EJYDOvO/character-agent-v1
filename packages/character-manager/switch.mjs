@@ -127,12 +127,12 @@ function conversationKeys(state) {
 }
 
 /**
- * Checks everything the Host can check, prepares the target and writes the
- * request. Throws an Error with a Chinese reason when the switch cannot be asked for.
+ * Checks everything the Host can check and changes nothing. Throws an Error
+ * with a Chinese reason when the switch cannot be asked for.
  * @param {{root: string, maintenanceDirectory: string, featuresFile: string, target: string, now?: number}} options
- * @returns {{target: string, previous: string, requestedAt: number, nonce: string}}
+ * @returns {{previous: string, history: object[]}}
  */
-export function requestSwitch({root, maintenanceDirectory, featuresFile, target, now = Date.now()}) {
+export function checkSwitch({root, maintenanceDirectory, featuresFile, target, now = Date.now()}) {
   const ready = watchdogReady({maintenanceDirectory, featuresFile, now});
   if (!ready.ok) throw new Error(ready.reason);
 
@@ -153,7 +153,17 @@ export function requestSwitch({root, maintenanceDirectory, featuresFile, target,
   } catch (error) {
     throw new Error(`目标角色的资料不可用，请先在管理页保存一次：${error.message}`);
   }
+  return {previous, history};
+}
 
+/**
+ * Prepares the target and writes the request after the same checks.
+ * @param {{root: string, maintenanceDirectory: string, featuresFile: string, target: string, now?: number}} options
+ * @returns {{target: string, previous: string, requestedAt: number, nonce: string}}
+ */
+export function requestSwitch(options) {
+  const {root, maintenanceDirectory, target, now = Date.now()} = options;
+  const {previous, history} = checkSwitch({...options, now});
   prepareTarget({root, target, current: previous});
   const request = {target, previous, requestedAt: now, nonce: randomUUID()};
   writeJsonAtomic(path.join(maintenanceDirectory, HISTORY_FILE), [...history, {at: now, target}]);

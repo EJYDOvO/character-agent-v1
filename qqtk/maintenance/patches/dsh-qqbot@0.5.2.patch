@@ -504,7 +504,7 @@ index dc2e41f..d41b48f 100644
      opts.forEach((o, i) => {
          lines.push(`${i + 1}. ${o.label}${o.description ? ` · ${o.description}` : ''}`);
 diff --git a/dist/gateway/middleware-setup.js b/dist/gateway/middleware-setup.js
-index ca4b002..aa70259 100644
+index ca4b002..af0d09c 100644
 --- a/dist/gateway/middleware-setup.js
 +++ b/dist/gateway/middleware-setup.js
 @@ -1,26 +1,131 @@
@@ -647,7 +647,7 @@ index ca4b002..aa70259 100644
              }
          },
      }));
-@@ -41,22 +146,67 @@ export function setupMiddlewares(bot, config, manager, logger) {
+@@ -41,22 +146,69 @@ export function setupMiddlewares(bot, config, manager, logger) {
      bot.use(mentionGate({
          requireMentionInGroup: config.requireMention,
      }));
@@ -694,6 +694,8 @@ index ca4b002..aa70259 100644
 +    for (const cmd of commands) router.register(qqCommand(cmd));
 +    // Identity & Access management (Owner only through the router's access gate).
 +    for (const spec of accessCommands) router.register(spec);
++    // Commands of the Character's Host plugins; each one authorizes its sender itself.
++    for (const spec of manager.ctx?.get('characterIdentity')?.commands?.() ?? []) router.register(spec);
 +    bot.use(commandGate(router));
 +    // 8.5. 待答问题文本作答（HITL Bridge；在 concurrencyGuard 之前，答案消息不排队直接作答）
 +    bot.use(hitlAnswers(manager, replyIds));
@@ -724,7 +726,7 @@ index ca4b002..aa70259 100644
      // 9. 并发串行 + 消息合并（同 peer 排队，避免 session 冲突）
      bot.use(concurrencyGuard({
          strategy: 'merge',
-@@ -71,7 +221,7 @@ export function setupMiddlewares(bot, config, manager, logger) {
+@@ -71,7 +223,7 @@ export function setupMiddlewares(bot, config, manager, logger) {
          preferMsgElements: true,
      }));
      // 11.5. 附件下载（file 附件下载到本地，供 @提及 / 工具访问）
@@ -733,7 +735,7 @@ index ca4b002..aa70259 100644
      // 12. 上下文组装（将 history + quote + sender 组成 envelope）
      bot.use(envelopeFormatter({
          historyLimit: config.historyLimit,
-@@ -79,4 +229,4 @@ export function setupMiddlewares(bot, config, manager, logger) {
+@@ -79,4 +231,4 @@ export function setupMiddlewares(bot, config, manager, logger) {
          includeSender: true,
      }));
  }

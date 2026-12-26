@@ -1,7 +1,7 @@
 import { Identity } from './identity.mjs';
 import { scheduledEvents } from './schedule.mjs';
 import { confirmationEvidence, shareEvidence } from './confirmation.mjs';
-import { auditBindings } from './bindings.mjs';
+import { auditBindings, scheduleTargetSession } from './bindings.mjs';
 import { protectSession } from './boundary.mjs';
 import { scheduleToolDenial, verifyScheduleCall, UNAVAILABLE } from './schedule-scope.mjs';
 import { createOutbox } from './outbox.mjs';
@@ -150,6 +150,11 @@ export function apply(ctx,config) {
    return verifyScheduleCall(exec,{sessionId:caller?.session?.id??caller?.id,trusted:id=>!closed&&hasReminderBinding(id),
     view:async id=>{if(!native)throw Error('Native Schedule unavailable');return native.view({id});}});
   },
+  // Commands of Host plugins for the QQ command router: the Owner's private chat only.
+  // The plugin is looked up when the command is used, so load order does not matter.
+  commands:()=>[Object.freeze({name:'switch',scopes:['direct'],category:'character',description:'切换角色',usage:'/switch [角色 id] [wait|cancel]',
+   authorize:call=>!closed&&call.sender.id===binding.ownerId&&call.conversation.id===binding.ownerId,
+   execute:call=>ctx.get?.('characterManager')?.command(call)??'多角色管理没有启用。'})],
   // Host composition: the Presets a Gateway may compose (Owner ids, then role ids).
   allowedPresets:()=>Object.freeze({owner:Object.freeze([...ownerPresets]),roles:Object.freeze([...rolePresets])}),
   auditSchedules:async()=>{const {evidence:_,...report}=await auditSchedules();return report;},
@@ -234,6 +239,11 @@ export function apply(ctx,config) {
   // Host console reads (Owner-authenticated by its page): no current QQ Session needed,
   // no capability returned, and only ids, kinds, states and times.
   gateway:()=>({attached:!!runtime,connection:connection.state,changedAt:connection.at}),
+  // For a character switch: reminders of this character that are still to come, deliveries
+  // on their way, and reminders that came up late and were delivered once, marked as missed.
+  async reminders(){return (await ctx.get?.('schedule')?.catalog()??[]).filter(s=>s.status==='active'&&hasReminderBinding(scheduleTargetSession(s)??'')).map(s=>({id:s.id,title:s.title??null,nextAt:s.scheduledAt}));},
+  pendingDeliveries:()=>outbox.waiting(conversationScope.conversationId),
+  missedReminders:()=>outbox.missed(conversationScope.conversationId),
   deliveryAttention:()=>outbox.attention(conversationScope.conversationId),
   attention(trusted){authorize(trusted,'read');return outbox.attention(trusted.conversationId);},
   cancel(trusted,eventId){authorize(trusted,'write');return outbox.cancel(eventId,trusted.conversationId);}
@@ -260,7 +270,8 @@ export function apply(ctx,config) {
     if(!hasReminderBinding(id))await reconcile();
     if(closed||!hasReminderBinding(id))throw Error('Unproven reminder ownership');
     // The Session the reminder came from is recorded with the row, so the binding is checked again at send time.
-    for(const notification of scheduledEvents(message))enqueue({...notification,conversation:conversationScope.conversationId,source:id});await pump();
+    // The same occurrence can be seen twice, and later than the first time: its row then stays as it is.
+    for(const notification of scheduledEvents(message))if(statusOf(notification.eventId).status===null)enqueue({...notification,conversation:conversationScope.conversationId,source:id});await pump();
    }catch{ctx.logger?.warn('Schedule notification blocked: ownership or native framing not verified');}})();}
  });
  ctx.provide('characterIdentity',service);

@@ -86,6 +86,9 @@ export function executorHarness({ctx, config, use, owner}) {
       assert.match(await use('subagent', {description: 'x', prompt: 'x', agent_preset: 'worker-executor'}), /rror/); assert.equal(work.tasks.list().filter(t => t.status === 'running').length, 0);
     },
 
+    /** A task that goes on until it is told to end; the caller ends it. */
+    async busy(title) { const task = await hand([title], {title}); await task.waits(title); return {...task, end: async () => { gate(title).resolve(); await task.done(); }}; },
+
     /** Withdrawing the character's grant closes the running task; cancelling stops the Executor. */
     async ends(folder, release) {
       const first = call('write', {file_path: 'ok.txt', content: 'x'}), late = [call('write', {file_path: 'late.txt', content: 'x'}), call('read', {file_path: 'ok.txt'}), call('grep', {pattern: 'x'})];

@@ -43,7 +43,9 @@ if(process.argv[2]==='child'){
  fs.mkdirSync(state,{recursive:true});
  fs.writeFileSync(state+'/features.json',JSON.stringify({watchdog:{enabled:true}}));
  const phase=n=>fs.writeFileSync(home+'/switch-phase',String(n));
- const launch=()=>spawn(process.execPath,[script,'child',home],{cwd:home,stdio:'inherit'});
+ // Its own temporary folder, like the other gates: the native sandbox lets every Session write the system one.
+ const TMPDIR=home+'/tmp';fs.mkdirSync(TMPDIR,{recursive:true});
+ const launch=()=>spawn(process.execPath,[script,'child',home],{cwd:home,stdio:'inherit',env:{...process.env,TMPDIR}});
  let child;
  const watch=()=>read(state+'/watchdog-state.json');
  async function until(test,ms=35000){
@@ -67,9 +69,13 @@ if(process.argv[2]==='child'){
   const auth=await fetch(entry,{redirect:'manual'});
   assert.equal(auth.status,303);
   phase(n);
-  const response=await fetch(entry.origin+'/character-manager/api',{method:'POST',headers:{origin:entry.origin,
-   cookie:auth.headers.get('set-cookie').split(';')[0],'content-type':'application/json'},body:JSON.stringify({operation:'switch',id})});
-  const reply=await response.json();assert.equal(response.status,200,JSON.stringify(reply));return reply.nonce;
+  const call=async body=>{
+   const response=await fetch(entry.origin+'/character-manager/api',{method:'POST',headers:{origin:entry.origin,
+    cookie:auth.headers.get('set-cookie').split(';')[0],'content-type':'application/json'},body:JSON.stringify(body)});
+   const reply=await response.json();assert.equal(response.status,200,JSON.stringify(reply));return reply;
+  };
+  const seen=await call({operation:'switchPreflight'});assert.deepEqual(seen.tasks,[]);
+  return (await call({operation:'switch',id,revision:seen.revision})).nonce;
  }
  const outcome=nonce=>until(()=>{const r=read(state+'/character-switch-result.json');return r.nonce===nonce&&r;});
  try{

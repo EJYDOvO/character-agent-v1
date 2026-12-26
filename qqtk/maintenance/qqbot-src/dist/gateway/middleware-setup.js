@@ -183,6 +183,8 @@ export function setupMiddlewares(bot, config, manager, logger, conversation, rep
     for (const cmd of commands) router.register(qqCommand(cmd));
     // Identity & Access management (Owner only through the router's access gate).
     for (const spec of accessCommands) router.register(spec);
+    // Commands of the Character's Host plugins; each one authorizes its sender itself.
+    for (const spec of manager.ctx?.get('characterIdentity')?.commands?.() ?? []) router.register(spec);
     bot.use(commandGate(router));
     // 8.5. 待答问题文本作答（HITL Bridge；在 concurrencyGuard 之前，答案消息不排队直接作答）
     bot.use(hitlAnswers(manager, replyIds));
