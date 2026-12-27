@@ -18,7 +18,7 @@ const noYaml=()=>{throw Error('JSON cards only');};
 const HOT={prefix:'HOT_PREFIX_MARK：热更新后的开头 {single} $& $1',suffix:'HOT_SUFFIX_MARK：热更新后的结尾',reminder:'HOT_REMINDER_MARK：热更新后的末尾提醒'};
 const REMINDER_PROMPT='A_SCHEDULED_REMINDER_MARK';
 const MEMORY='A_PRIVATE_MEMORY_MARK 只属于 Ayla 的记忆';
-const SHARED='SHARED_FACT_MARK 我对花生过敏',WITHDRAWN='WITHDRAWN_FACT_MARK 我住在杭州';
+const SHARED='SHAREDFACTMARK 我对花生过敏',WITHDRAWN='WITHDRAWN_FACT_MARK 我住在杭州';
 export function apply(ctx,config){
  // Every model request: the system prompt, the whole request and how many tools it offered.
  const requests=[],contacts=[],ideas=[],called=new Set();
@@ -280,7 +280,7 @@ export function apply(ctx,config){
    request=one(await say('mock-visitor','hello B'));assert.equal(record('mock-visitor').agentPreset,'character-guest');
    assert(![previous.visitorDerived,previous.visitorSession].includes(record('mock-visitor').sessionId),'the Guest does not resume a Session of A');
    assert.equal(record('mock-visitor').sessionId,config.seededVisitorSession,'the Session prepared for B');
-   for(const mark of ['VISITOR_A_HISTORY_MARK','A_CARD_MARK','A_PUBLIC_REL','SHARED_FACT_MARK'])assert(!request.body.includes(mark),'Guest request has nothing of A: '+mark);
+   for(const mark of ['VISITOR_A_HISTORY_MARK','A_CARD_MARK','A_PUBLIC_REL','SHAREDFACTMARK'])assert(!request.body.includes(mark),'Guest request has nothing of A: '+mark);
    assert(request.system.includes('B_CARD_MARK'));noTools('mock-visitor',request);
    // The unrecorded Guest: no preparation can know its key, so only B's session
    // namespace keeps it from deriving A's id and resuming A's history.
