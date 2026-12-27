@@ -257,6 +257,29 @@ test('inbound downloads: same-name, nameless, failed and quoted attachments each
  const s=inbound.normalizeQQMessage(qqCtx({attachments:[{content_type:'image',filename:'p.png',url:'https://qq.example/p'}],downloaded:[{filename:'p.png',localPath:'/media/p_1.png'}]}));
  assert.equal(s.message.attachments[0].resource.type,'remote');
 });
+// A voice message: QQ's own recognition, or the words heard on this computer.
+async function voiced({transcriber,attachments,download}){
+ const fetched=[],warned=[],use=vm.runInNewContext(strip(read('gateway/middleware-setup.js'))+'\n;attachmentDownloads',{downloadMediaAttachments:async([a])=>{
+  if(kinds(a.content_type)==='voice')return [];fetched.push(a.url);if(download==='fails')return [];return [{filename:a.filename,contentType:'file',localPath:'/media/voice_'+fetched.length+'.wav'}];}});
+ const ctx={message:{kind:'c2c',senderId:'owner',messageId:'v',content:'',attachments},state:{}};
+ await use({media:{enabled:true}},{warn:m=>warned.push(m),debug(){}},transcriber&&(()=>transcriber))(ctx,async()=>{});
+ return {fetched,warned,attachments:JSON.parse(JSON.stringify(inbound.normalizeQQMessage(ctx).message.attachments))};
+}
+const voice=(n,asr)=>({content_type:'voice',filename:n+'.silk',url:'https://qq.example/'+n,voice_wav_url:'//qq.example/'+n+'.wav',...(asr?{asr_refer_text:asr}:{})});
+test('a voice is heard on this computer when it can be; QQ\'s own recognition is what remains otherwise',async()=>{
+ const heard=[],listener=(text,ready=true)=>({ready:()=>ready,transcribe:async file=>{heard.push(file);if(text instanceof Error)throw text;return text;}});
+ const words=async(transcriber,attachments=[voice('a','平台听到的')],download)=>{const r=await voiced({transcriber,attachments,download});return {...r,words:r.attachments.map(a=>a.transcript)};};
+ const own=await words(listener('这里听到的'));
+ assert.deepEqual(own.words,['这里听到的']);assert.deepEqual(own.fetched,['https://qq.example/a.wav'],'the WAV that QQ offers, not the SILK file');assert.deepEqual(heard,['/media/voice_1.wav']);
+ assert.deepEqual(own.attachments[0].resource,{type:'local',path:'/media/voice_1.wav'});
+ for(const [why,transcriber,download] of [['none here'],['model not fetched yet',listener('x',false)]]){const r=await words(transcriber,undefined,download);assert.deepEqual([r.words,r.fetched],[['平台听到的'],[]],why+': nothing is downloaded');}
+ assert.deepEqual((await words(listener('x'),undefined,'fails')).words,['平台听到的'],'the download failed');
+ assert.deepEqual((await words(listener(''))).words,['平台听到的'],'nothing was heard');
+ const broken=await words(listener(Error('PRIVATE words')));assert.deepEqual(broken.words,['平台听到的']);assert.equal(broken.warned.length,1);assert(!broken.warned[0].includes('PRIVATE'));
+ // Several voices and a picture: each keeps its own words; one without a WAV keeps QQ's text.
+ let n=0;const many=await words({ready:()=>true,transcribe:async()=>['一','二'][n++]},[voice('a'),{content_type:'image/png',filename:'p.png',url:'https://qq.example/p'},{...voice('b','只有平台'),voice_wav_url:undefined},voice('c')]);
+ assert.deepEqual(many.words,['一',undefined,'只有平台','二']);assert.equal(many.attachments[1].resource.type,'local');
+});
 const qqbotDist=path.join(process.env.QQBOT_TEST_PROFILE??new URL('../data/profiles/qqbot-validation/',import.meta.url).pathname.replace(/^\/(\w:)/,'$1'),'node_modules/@tencent-connect/dsh-qqbot/dist');
 test('inbound downloads with the installed dsh-qqbot download helper (network stubbed)',{skip:fs.existsSync(path.join(qqbotDist,'transport/attachment.js'))?false:'no validation profile with the installed dsh-qqbot'},async()=>{
  const mediaRoot=fs.mkdtempSync(path.join(os.tmpdir(),'qq-dl-'));

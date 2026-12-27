@@ -32,6 +32,12 @@ function computerUseRows(c){
  if(c.computerUse!==undefined&&typeof c.computerUse?.enabled!=='boolean')throw Error('computerUse must be {enabled: boolean}');
  return c.computerUse?.enabled?[]:[{id:'ui-cua',config:{enabled:false}}];
 }
+// The Host gives its own Python (pypdf, python-docx, openpyxl) to the profile named
+// "desktop" only; every other one would send the Office skill to whatever Python the Mac has.
+function officeRows(resources,home){
+ const source=path.join(resources,'runtime','primary-runtime');
+ return !fs.existsSync(path.join(source,'runtime.json'))?[]:[{id:'workspace-dependencies',disabled:false,config:{source,root:path.join(home,'dsh-runtimes','dsh-primary-runtime')}},{id:'skill-office',config:{pythonEnvironment:'workspace-dependencies'}}];
+}
 // The character's own skills folder, relative to the config file.
 function skillsFolder(c,dir){
  if(c.skillsDirectory===undefined)return {};
@@ -74,12 +80,12 @@ function prepare(file,home,qqtk){
  const buildFile=home+'/build-config.private.json';fs.writeFileSync(buildFile,JSON.stringify(build,null,2),{mode:0o600});
  const env={...process.env,DSH_INSTALL_ROOT:home,DSH_HOME:home,DSH_CHARACTER_HOST_ROOT:rt.root,DSH_RESOURCES_DIR:rt.resources,DSH_QQTK_PROJECT:qqtk,DSH_CHARACTER_BUILD_CONFIG:buildFile};
  for(const script of ['build','pack']){const report=buildStepReport(script,cp.spawnSync(process.execPath,[root+'/scripts/'+script+'.cjs'],{cwd:root,env,stdio:'pipe',encoding:'utf8',windowsHide:true}));for(const warning of report.warnings)console.error(warning);if(report.failure)throw Error(report.failure);}
- const source=JSON.parse(fs.readFileSync(root+'/artifacts/package-source.json')),selected=new Set(['dsh-character-core','dsh-character-identity','dsh-character-memory-core','dsh-character-memory-tools','dsh-character-qq-adapter','dsh-character-console','dsh-character-work','dsh-character-attention','dsh-memory-semantic']);
+ const source=JSON.parse(fs.readFileSync(root+'/artifacts/package-source.json')),selected=new Set(['dsh-character-core','dsh-character-identity','dsh-character-memory-core','dsh-character-memory-tools','dsh-character-qq-adapter','dsh-character-console','dsh-character-work','dsh-character-attention','dsh-character-media','dsh-memory-semantic']);
  if(managed)selected.add('dsh-character-manager');
  if(c.extras||c.longTasks)selected.add('dsh-character-extras');if(c.longTasks)selected.add('dsh-character-long-tasks');if(c.interaction?.enabled)selected.add('dsh-interaction-policy');if(c.inspector?.enabled)selected.add('dsh-memory-inspector');
  const own=source.artifacts.filter(p=>selected.has(p.name)).map(p=>({...p,file:root+'/artifacts/packages/'+p.filename})),artifacts=[...q.pack(home+'/packages'),...own];
  const {rows,im}=q.baseRows(c,home);im.config.preset=build.presetId;const host=roles&&roleConfig(roles,data,managed?{accountDirectory:managed.account}:undefined);
- rows.push(...computerUse);
+ rows.push(...computerUse,...officeRows(rt.resources,home));
  if(managed)rows.push({id:'character-manager',config:{root:managed.root,maintenanceDirectory:managed.state,
   featuresFile:managed.state+'/features.json',profileFile:path.join(home,'profiles',c.profileName||'portable','cordis.patch.yml')}});
  if(host){Object.assign(im.config,host.qq);im.config.access.c2cAllow=[c.qq.ownerId,...allow];}
@@ -99,4 +105,4 @@ function prepare(file,home,qqtk){
 // --qqtk or DSH_QQTK_PROJECT cannot know this repository: check both roots here.
 function backup(home,out,q){const {isInside}=require('../qqtk/scripts/private-path.cjs');for(const source of [root,q.root])assert(!isInside(out,source),'Backup holds private data and must be outside the source repository');return q.backup(home,out);}
 if(require.main===module){const args=process.argv.slice(2),flag=k=>{const i=args.indexOf('--'+k);return i<0?undefined:args[i+1];};(async()=>{const command=args[0],home=flag('home')&&path.resolve(flag('home')),q=toolkit(require('./toolkit-path.cjs')(flag('qqtk')));let result;if(command==='prepare')result=prepare(path.resolve(flag('config')),home,q.root);else if(command==='install')result=q.install(home,{offline:args.includes('--offline')});else if(command==='verify')result=q.verify(home);else if(command==='start')result=await q.start(home,{noOpen:!args.includes('--open')});else if(command==='backup')result=backup(home,path.resolve(flag('out')),q);else if(command==='restore')result=q.restore(home,path.resolve(flag('backup')));else throw Error('Commands: prepare, install, verify, start, backup, restore');console.log(JSON.stringify(result));})().catch(e=>{console.error(e.message);process.exitCode=1;});}
-module.exports={computerUseRows,skillsFolder,managerLayout,prepare,toolkit,cardBuildConfig,buildStepReport};
+module.exports={computerUseRows,officeRows,skillsFolder,managerLayout,prepare,toolkit,cardBuildConfig,buildStepReport};

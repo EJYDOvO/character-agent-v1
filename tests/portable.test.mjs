@@ -26,6 +26,11 @@ test('a failure with no output still names the step and exit status', () => {
     'Private Character pack failed; no running Profile was modified: spawn ENOENT');
 });
 
+test('the Office skill uses the Python that comes with DSH, when this Host has one',()=>{
+ const {officeRows}=require('../scripts/portable.cjs'),resources=fs.mkdtempSync(path.join(os.tmpdir(),'resources-')),runtime=path.join(resources,'runtime/primary-runtime');
+ assert.deepEqual(officeRows(resources,'/home'),[]);fs.mkdirSync(runtime,{recursive:true});fs.writeFileSync(path.join(runtime,'runtime.json'),'{}');
+ assert.deepEqual(officeRows(resources,'/home'),[{id:'workspace-dependencies',disabled:false,config:{source:runtime,root:path.join('/home','dsh-runtimes','dsh-primary-runtime')}},{id:'skill-office',config:{pythonEnvironment:'workspace-dependencies'}}]);
+});
 test('computer use is off unless the config turns it on',()=>{
  const {computerUseRows}=require('../scripts/portable.cjs');
  for(const c of [{},{computerUse:{enabled:false}}])assert.deepEqual(computerUseRows(c),[{id:'ui-cua',config:{enabled:false}}]);

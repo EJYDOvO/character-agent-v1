@@ -72,7 +72,7 @@ try {
   const probe = {id: 'setup-probe', name: pathToFileURL(path.join(project, 'tests/setup-probe-host.mjs')).href, config: {cwd: home + '/workspace', result, presets: ['qq-character', 'cordis', 'worker-executor']}};
   fs.writeFileSync(patch, dialect.dump([...dialect.load(fs.readFileSync(patch, 'utf8')), {insert: [probe]}], {noRefs: true}));
   assert.match(run(0, 'start'), /已就绪/);
-  for (let i = 0; i < 300 && !fs.existsSync(result); i++) await new Promise(resolve => setTimeout(resolve, 100));
+  for (let i = 0; i < 900 && !fs.existsSync(result); i++) await new Promise(resolve => setTimeout(resolve, 100));
   const seen = JSON.parse(fs.readFileSync(result, 'utf8')); run(0, 'stop'); assert(!seen.error, seen.error);
   const own = seen['qq-character'], creator = seen.cordis;
   assert(creator.skills.includes('shared-skill') && creator.skills.includes('dsh-doc'), 'the control Preset sees project and Creator skills');
@@ -81,6 +81,14 @@ try {
   for (const [preset, view] of Object.entries({own, creator})) assert(!view.tools.includes('cua_run_code') && !view.system.includes('computer-use:dsh-cua'), 'computer use is off: ' + preset);
   assert(own.tools.includes('bash') && own.tools.includes('skill'), 'the native tools stay');
   assert.deepEqual(seen['worker-executor'].tools, ['apply_patch', 'edit', 'glob', 'grep', 'read', 'read_image', 'write'], 'the installed Executor has file tools only');
+  assert.deepEqual(seen.speech, {providers: [['sensevoice-local', 'host-local', 'unprepared']], heard: 'unprepared'}, 'voices are recognised here only, and the model waits for the Owner');
+  assert(!fs.existsSync(home + '/speech-to-text'), 'nothing was downloaded'); delete seen.speech;
+  // A document from beginning to end with what the Host ships: write, convert, read back.
+  const made = seen.documents; delete seen.documents;
+  for (const part of ['共 2 页', '[第 1 页]\nRevenue grew 12 percent', '第 2 页没有文字']) assert(made.pdf.includes(part), made.pdf);
+  for (const tool of ['document_render', 'document_convert', 'document_recalculate']) assert(!own.tools.includes(tool) && made.toolsAfterSkill.includes(tool), tool + ' comes with the Office skill');
+  assert(made.python.startsWith(home + '/dsh-runtimes/'), 'the Office skill gets the Python of DSH, copied out of the signed app'); assert.match(made.convertedText, /Every claim has a source/);
+  assert(own.tools.includes('read_material') && !seen.cordis.tools.includes('read_material') && !seen['worker-executor'].tools.includes('load_workspace_dependencies'), 'only the character reads material');
   console.log(JSON.stringify({given: Object.fromEntries(Object.entries(seen).map(([id, v]) => [id, {systemChars: v.system.length, tools: v.tools.length, skills: v.skills.length}]))}));
   assert(!shown.includes(KEY) && !/token=/.test(shown), 'neither the key nor the login link is printed');
   assert.deepEqual(fs.readdirSync(path.join(user, 'Library/LaunchAgents')), ['local.dsh-character.plist']);
