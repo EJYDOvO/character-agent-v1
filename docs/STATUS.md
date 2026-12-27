@@ -119,7 +119,7 @@
 
 | 验证 | 结果 | 范围限制 |
 |---|---|---|
-| 源码测试（`npm run test:all`） | 1439 项通过，0 失败，0 跳过。两份外部复审测试 23/23 | 本机 macOS。未推送，双平台 CI 未跑 |
+| 源码测试（`npm run test:all`） | 1439 项通过，0 失败，0 跳过。两份外部复审测试 23/23 | 本机 macOS |
 | 原生门禁，签名版 0.4.0-rc.1 | lifecycle、workers、roles、schedule-restart、character-manager、semantic、web-console、interaction、inspector 通过。setup、communication 本轮未跑 | 隔离 Home，模型与 QQ 为替身 |
 | macOS 切换 | 切回续接、强杀后恢复通过 | 前台运行，未注册登录项 |
 
