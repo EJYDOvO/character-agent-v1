@@ -199,6 +199,7 @@ test('the task view shows what the character wants to ask about and what it sent
 
 test('how often the character may write is saved from the task view, with its own numbers only when chosen', async () => {
   const settings = {mode: 'natural', topics: 'think', quietFrom: '23:00', quietTo: '08:00', dailyLimit: 2, minIntervalHours: 4};
+  const paused = await page({'/character-attention/api': {list: () => ({unreadable: false, settings: {...settings, mode: 'silent', until: '2026-12-29T00:00:00Z', then: 'low'}, intents: [], activities: []})}}); await paused.nav('任务'); assert.match(paused.text(), /为止，之后恢复成“低频/);
   const p = await page({'/character-attention/api': {list: () => ({unreadable: false, settings, intents: [], activities: []}), settings: request => { if (request.quietFrom === '01:00') throw Error('Invalid request'); return {}; }}}); await p.nav('任务');
   const control = label => p.document.body.all(n => n.attributes['aria-label'] === label)[0], form = () => p.document.body.all(n => n.tagName === 'form')[0], saved = () => p.calls.filter(c => c.operation === 'settings').at(-1);
   assert.deepEqual(['休息开始', '休息结束', '每天最多几次', '至少间隔几小时'].map(l => control(l).value), ['23:00', '08:00', '2', '4']);

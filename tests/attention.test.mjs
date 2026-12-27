@@ -236,9 +236,9 @@ test('an unreadable record is reported and left as it is', async t => {
 test('the Owner page reads, cancels and sets how often', async t => {
   const w = world(t), service = w.start('a', {timeZone: 'Asia/Shanghai'}), one = w.add(service).intent, save = settings => service.dispatch({operation: 'settings', topics: 'think', ...settings});
   assert.deepEqual(service.dispatch({operation: 'list'}).intents.map(i => Object.keys(i).sort().join()), ['attempts,checkedAt,dueAt,expiresAt,found,id,lastReason,note,own,query,revision,sentAt,status,text,topic']);
-  assert.deepEqual(service.dispatch({operation: 'list'}).settings, {mode: 'natural', topics: 'think', quietFrom: '23:00', quietTo: '08:00', dailyLimit: 2, minIntervalHours: 4});
+  assert.deepEqual(service.dispatch({operation: 'list'}).settings, {mode: 'natural', until: null, then: null, topics: 'think', quietFrom: '23:00', quietTo: '08:00', dailyLimit: 2, minIntervalHours: 4});
   for (const [mode, daily, hours] of [['low', 1, 20], ['active', 4, 2], ['silent', 0, 0]]) { const {settings} = save({mode, quietFrom: '22:00', quietTo: '09:00'}); assert.deepEqual([settings.mode, settings.dailyLimit, settings.minIntervalHours, settings.quietFrom], [mode, daily, hours, '22:00']); }
-  assert.deepEqual(save({mode: 'custom', quietFrom: '00:00', quietTo: '00:00', dailyLimit: 3, minIntervalHours: 1}).settings, {mode: 'custom', topics: 'think', quietFrom: '00:00', quietTo: '00:00', dailyLimit: 3, minIntervalHours: 1});
+  assert.deepEqual(save({mode: 'custom', quietFrom: '00:00', quietTo: '00:00', dailyLimit: 3, minIntervalHours: 1}).settings, {mode: 'custom', until: null, then: null, topics: 'think', quietFrom: '00:00', quietTo: '00:00', dailyLimit: 3, minIntervalHours: 1});
   assert.equal(save({mode: 'low', topics: 'search', quietFrom: '23:00', quietTo: '08:00'}).settings.topics, 'search'); assert.throws(() => save({mode: 'low', topics: 'all', quietFrom: '23:00', quietTo: '08:00'}), /Invalid request/); save({mode: 'custom', quietFrom: '00:00', quietTo: '00:00', dailyLimit: 3, minIntervalHours: 1});
   for (const request of [null, {operation: 'add'}, {operation: 'list', x: 1}, {operation: 'cancel', id: one.id}, {operation: 'settings', mode: 'custom'}, {operation: 'settings', mode: 'low', quietFrom: '23:00', quietTo: '08:00'}, {operation: 'settings', mode: 'low', topics: 'think', quietFrom: '25:00', quietTo: '08:00'},
     {operation: 'settings', mode: 'custom', topics: 'think', quietFrom: '23:00', quietTo: '08:00', dailyLimit: 21, minIntervalHours: 1}, {operation: 'settings', mode: 'custom', topics: 'think', quietFrom: '23:00', quietTo: '08:00', dailyLimit: 1.5, minIntervalHours: 1}]) assert.throws(() => service.dispatch(request), /Invalid request/, JSON.stringify(request));
@@ -251,6 +251,16 @@ test('a new setting is looked at at once', async t => {
   service.act(w.agent, {action: 'mode', mode: 'low'}); await w.to(service, '2030-01-02T07:01:30Z'); assert.equal(w.seen(service)[0], '面试:sent:ok');
 });
 
+test('a frequency asked for only some time ends by itself', async t => {
+  const w = world(t), service = w.start('a', {timeZone: 'Asia/Shanghai'}), shown = s => s.dispatch({operation: 'list'}).settings, set = args => service.act(w.agent, {action: 'mode', ...args});
+  set({mode: 'low'}); assert.deepEqual(set({mode: 'silent', until: '2030-01-03T00:00:00+08:00'}), {mode: 'silent', until: '2030-01-02T16:00:00.000Z', topics: 'think'});
+  w.add(service, {expires_at: '2030-01-05T00:00:00Z'}); await w.to(service, DUE); assert.equal(w.seen(service)[0], '面试:pending:silent'); assert.deepEqual([shown(service).until, shown(service).then], ['2030-01-02T16:00:00.000Z', 'low']);
+  set({mode: 'natural', until: '2030-01-03T00:00:00+08:00'}); assert.equal(shown(service).then, 'low', 'what it returns to is the last lasting one'); set({mode: 'silent', until: '2030-01-03T00:00:00+08:00'}); set({topics: 'off'}); assert.equal(shown(service).mode, 'silent');
+  const again = w.start('a', {timeZone: 'Asia/Shanghai'}); await w.to(again, '2030-01-03T01:00:00Z'); assert.equal(w.seen(again)[0], '面试:sent:ok'); assert.deepEqual([shown(again).mode, shown(again).until, shown(again).dailyLimit], ['low', null, 1]);
+  for (const until of ['tomorrow', '2030-01-01T00:00:00Z', '2031-01-01T00:00:00Z']) assert.throws(() => service.act(w.agent, {action: 'mode', mode: 'silent', until}), /until/, until);
+  assert.throws(() => set({topics: 'off', until: '2030-01-04T00:00:00Z'}), /until/); set({mode: 'natural'}); assert.equal(shown(service).until, null);
+});
+
 test('the character is told what it said on its own, for three days', async t => {
   const w = world(t), service = w.start(); assert.equal(service.context(w.agent), ''); w.add(service); await w.to(service, DUE);
   const text = service.context(w.agent); assert.match(text, /主动/); assert(text.includes('面试怎么样？') && text.includes('1月2日 15:00'), text);
@@ -261,7 +271,7 @@ test('the character is told what it said on its own, for three days', async t =>
 test('the answer of the model is taken only in the agreed form', () => {
   assert.deepEqual(readDecision('{"action":"send","text":" 面试\\n怎么样？ "}'), {action: 'send', text: '面试\n怎么样？'});
   assert.deepEqual(readDecision('```json\n{"action":"later","hours":2}\n```'), {action: 'later', hours: 2}); assert.deepEqual(readDecision('好的。{"action":"drop"}'), {action: 'drop'});
-  assert.deepEqual([readDecision('{"action":"later"}').hours, readDecision('{"action":"later","hours":999}').hours, readDecision('{"action":"later","hours":-1}').hours], [4, 72, 1]);
+  assert.deepEqual([readDecision('{"action":"later"}').hours, readDecision('{"action":"later","hours":999}').hours, readDecision('{"action":"later","hours":-1}').hours, readDecision('{"action":"later","hours":0.5}').hours], [4, 72, 0.25, 0.5]);
   for (const text of ['', '面试怎么样？', '{"action":"send"}', '{"action":"send","text":"  "}', JSON.stringify({action: 'send', text: 'x'.repeat(301)}), '{"action":"call"}', '{"action":', '[1]']) assert.throws(() => readDecision(text), Error, text);
 });
 
@@ -333,7 +343,7 @@ test('the web is searched only when the Owner turned it on at the page', async t
   service.heard(w.clock.now); await walk(w, service, '2030-01-01T04:00:00Z', '2030-01-01T09:00:00Z'); assert.equal(w.explored[0].web, false);
   service.dispatch({operation: 'settings', mode: 'natural', topics: 'search', quietFrom: '23:00', quietTo: '08:00'}); service.heard(at('2030-01-02T04:00:00Z')); const found = [{title: '开园', url: 'https://example.org/a', text: '周末开放'}]; w.idea = {...IDEA, query: '植物园 开园', found};
   await walk(w, service, '2030-01-02T04:00:00Z', '2030-01-02T10:00:00Z'); assert.equal(w.explored[1].web, true); const own = service.list().find(i => i.own); assert.deepEqual([own.query, own.found], ['植物园 开园', [{title: '开园', url: 'https://example.org/a'}]]); assert.deepEqual(w.asked.at(-1).found, found);
-  assert.deepEqual(service.act(w.agent, {action: 'mode', topics: 'think'}), {mode: 'natural', topics: 'think'}); w.input = undefined; assert.throws(() => service.act(w.agent, {action: 'mode', topics: 'off'}), /Owner/); assert.throws(() => service.act(w.agent, {action: 'mode'}), /mode/);
+  assert.deepEqual(service.act(w.agent, {action: 'mode', topics: 'think'}), {mode: 'natural', until: null, topics: 'think'}); w.input = undefined; assert.throws(() => service.act(w.agent, {action: 'mode', topics: 'off'}), /Owner/); assert.throws(() => service.act(w.agent, {action: 'mode'}), /mode/);
 });
 
 test('an idea is taken only in the agreed form, and a query never carries private details', () => {

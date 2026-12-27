@@ -7,7 +7,7 @@ const FRESH = {attempts: 0, asked: 0, lastReason: null, checkedAt: null, nextChe
 const HOUR = 3600000, DAY = 24 * HOUR;
 const MAX_PENDING = 50, KEEP_ENDED = 100, MAX_REFUSED = 200, MAX_TOPIC = 100, MAX_NOTE = 200, MAX_AHEAD = 90 * DAY, MAX_VALID = 7 * DAY;
 
-function moment(text, name) {
+export function moment(text, name) {
   // Without an offset the same text means different moments on different machines.
   if (typeof text !== 'string' || !/T.*(?:Z|[+-]\d\d:\d\d)$/i.test(text) || !Number.isFinite(Date.parse(text))) throw Error(name + ' must be a date and time with an explicit offset, for example 2030-01-02T15:00:00+08:00');
   return Date.parse(text);

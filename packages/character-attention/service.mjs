@@ -2,6 +2,7 @@
 // the rules again when Identity's Outbox hands the message over. Every step is
 // stored before it is taken, so an interrupted one is settled, never repeated.
 import {evaluate, minuteOf, sameTopic} from './policy.mjs';
+import {moment} from './intents.mjs';
 import {localTime} from './model.mjs';
 
 const MINUTE = 60000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -34,7 +35,11 @@ export class AttentionService {
   /** The Owner wrote something. Stored with the next check, not on every message. */
   heard(time) { this.lastInputAt = Math.max(time, this.lastInputAt ?? 0); }
 
-  get #settings() { return this.intents.state.settings; }
+  // A mode set for some time (`until`) gives way to the lasting one (`then`) by itself.
+  get #settings() {
+    const {until = null, then = null, ...settings} = this.intents.state.settings;
+    return !until ? {...settings, until: null, then: null} : this.intents.now() < Date.parse(until) ? {...settings, until, then} : {...settings, mode: then, until: null, then: null};
+  }
   get #topics() { return this.#settings.topics ?? 'think'; }
   #rules() {
     const {mode, quiet, dailyLimit, minIntervalMs} = this.#settings;
@@ -136,7 +141,7 @@ export class AttentionService {
   }
 
   /** The model's one tool. */
-  act(agent, {action, id, revision, topic, note, due_at: dueAt, expires_at: expiresAt, never_again: neverAgain, mode, topics}) {
+  act(agent, {action, id, revision, topic, note, due_at: dueAt, expires_at: expiresAt, never_again: neverAgain, mode, until, topics}) {
     const owner = this.identity.forSession(agent.session.header.id), asked = () => {
       const input = this.identity.latestInput(owner);
       if (input?.origin !== 'direct_user') throw Error('This needs a message of the Owner');
@@ -150,7 +155,10 @@ export class AttentionService {
       if (mode === undefined ? topics === undefined : !Object.hasOwn(MODES, mode) || mode === 'custom') throw Error('Unknown mode');
       if (topics === 'search') throw Error('Only the Owner can turn on web search, on the page');
       if (topics !== undefined && !TOPICS.includes(topics)) throw Error('Unknown topics');
-      asked(); this.#set({...this.#settings, ...(mode ? {mode} : {}), ...(topics ? {topics} : {})}); return {mode: this.#settings.mode, topics: this.#topics};
+      const now = this.intents.now(), old = this.#settings, end = until === undefined ? null : moment(until, 'until');
+      if (end !== null && (!mode || end <= now || end > now + 90 * DAY)) throw Error('until needs a mode and must lie in the next 90 days');
+      asked(); this.#set({...old, ...(mode ? {mode, until: end && new Date(end).toISOString(), then: end && (old.then ?? old.mode)} : {}), ...(topics ? {topics} : {})});
+      return {mode: this.#settings.mode, until: this.#settings.until, topics: this.#topics};
     }
     throw Error('Unknown action');
   }
@@ -161,7 +169,7 @@ export class AttentionService {
   }
   #shown() {
     const {quiet, dailyLimit, minIntervalMs} = this.#rules();
-    return {mode: this.#settings.mode, topics: this.#topics, quietFrom: quiet?.from ?? '00:00', quietTo: quiet?.to ?? '00:00', dailyLimit, minIntervalHours: minIntervalMs / HOUR};
+    return {mode: this.#settings.mode, until: this.#settings.until, then: this.#settings.then, topics: this.#topics, quietFrom: quiet?.from ?? '00:00', quietTo: quiet?.to ?? '00:00', dailyLimit, minIntervalHours: minIntervalMs / HOUR};
   }
 
   /** The Owner page's operations. */
