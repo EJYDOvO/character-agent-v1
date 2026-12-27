@@ -114,7 +114,7 @@ test('a memory that says more than one plain thing is never shared on the messag
   const direct = statement => { try { return !!shareEvidence({origin: 'direct_user', receivedAt: 1000, messageId: 'q', text: '所有角色都记住：' + statement}, {statement}, 2000); } catch (error) { assert.equal(error.code, 'SHARE_UNCLEAR'); return false; } };
   for (const statement of ['我对花生过敏', '用户喜欢蓝色。', '我住在杭州', '我用 Node 开发', '我的生日是3月5日', 'I live in Berlin']) assert(direct(statement), statement);
   for (const [why, statement] of Object.entries({
-    limited: '我喜欢蓝色。我周五去复诊，这件事仅限你知道。', oneClause: '我周五去复诊仅限你知道', two: '我喜欢蓝色，我周五去复诊', spaced: '我喜欢蓝色 我周五去复诊', lines: '我喜欢蓝色\n我周五去复诊', joined: '我喜欢蓝色我周五去复诊', and: '我喜欢蓝色并且周五去复诊',
+    limited: '我喜欢蓝色。我周五去复诊，这件事仅限你知道。', oneClause: '我周五去复诊仅限你知道', two: '我喜欢蓝色，我周五去复诊', spaced: '喜欢蓝色 周五去复诊', lines: '我喜欢蓝色\n我周五去复诊', joined: '我喜欢蓝色我周五去复诊', and: '我喜欢蓝色并且周五去复诊',
     not: '我不想让人知道我周五去复诊', except: '除了Boris都可以知道我周五去复诊', condition: '如果我住院就联系小明', unsure: '我可能周五去复诊', until: '我出差的事暂时保密', brackets: '我周五去复诊（保密）', quoted: '我说过“我周五去复诊”', you: '你是我最信任的角色',
     english: 'I see a doctor on Friday but keep it private', only: 'only you know I see a doctor', long: '我' + '很'.repeat(60) + '喜欢蓝色'})) assert(!direct(statement), why);
   // Not refused: the Owner sees the whole text and decides.

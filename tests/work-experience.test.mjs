@@ -124,6 +124,7 @@ test('without a name the message counts only for the one recent run nobody has j
   await refuses({verification: {outcome: 'passed', by: 'character'}}, {outcome: 'failed', evidence: '不通过'}, said('不通过'), /整理会议：不通过/);
   const again = await go(ledger({endedAt: old, verification: refused}), {}, {input: said('整理会议：通过')}); assert.deepEqual([again.verification.outcome, again.verification.by], ['passed', 'owner'], 'named, however old');
   assert.equal((await go(ledger({others: [{id: 'r2', title: '整理发票', endedAt: ENDED, verification: {outcome: 'passed', by: 'character'}}]}), {}, {input: said('验收通过')})).verification.by, 'owner', 'judged ones do not wait for a verdict');
+  assert.equal((await go(ledger({others: [{id: 'r2', title: '整理发票', endedAt: old}]}), {}, {input: said('验收通过')})).verification.by, 'owner', 'neither does one from days ago');
 });
 
 test('a run is found in whichever ledger has it; one that did not go through cannot be checked', async () => {

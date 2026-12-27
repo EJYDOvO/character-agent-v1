@@ -156,7 +156,9 @@ test('two runs of one name and one "passed" of the Owner: one verdict, whatever 
   const w = world(t), agent = {session: {header: {id: 's'}, seq: 1}}, text = '整理会议：通过', lessons = [], input = {origin: 'direct_user', sessionId: 's', eventSeq: 1, messageId: 'm1', text, receivedAt: Date.now()};
   w.clock.now = Date.now() - 7200000; const tasks = w.start(), ids = [];
   for (let i = 0; i < 2; i++) { ids.push((await w.give(tasks)).id); await w.end(w.runs[i]); w.clock.now += 60000; }
-  const service = of => new WorkService({tasks: of, identity: {forSession: () => ({}), latestInput: () => input}, background: () => undefined, memory: () => ({reviewed: (_owner, run) => lessons.push(run.id), learn: () => ({id: 'l'})})});
+  const service = of => new WorkService({tasks: of, identity: {forSession: () => ({}), latestInput: () => ({...input})},
+    // A second ledger that answers slowly: calls made at once meet while they wait for it.
+    background: () => ({reviewable: async () => undefined, finished: () => new Promise(r => setTimeout(r, 5, []))}), memory: () => ({reviewed: (_owner, run) => lessons.push(run.id), learn: () => ({id: 'l'})})});
   const say = (of, id, outcome = 'passed') => of.review(agent, {run: id, outcome, evidence: input.text}), verdicts = of => ids.map(id => of.get(id).verification?.by), one = service(tasks);
   // Not stored: nothing is used up, and the same words count once the disk is back.
   const away = w.data + '-away'; fs.renameSync(w.data, away); await assert.rejects(say(one, ids[1]), /ENOENT/); fs.renameSync(away, w.data); assert.deepEqual(verdicts(tasks), [undefined, undefined]); lessons.length = 0;
@@ -165,6 +167,9 @@ test('two runs of one name and one "passed" of the Owner: one verdict, whatever 
   const later = w.start(), again = service(later); await assert.rejects(say(again, ids[0]), /已经用于/); assert.deepEqual(verdicts(later), [undefined, 'owner'], 'after a restart');
   // Another Session, another message without a name: the first run is the only one that waits.
   Object.assign(input, {sessionId: 's2', messageId: 'm2', text: '验收没通过'}); assert.equal((await say(again, ids[0], 'failed')).verification.message.sessionId, 's2'); assert.deepEqual(verdicts(later), ['owner', 'owner']);
+  // The character's own check, asked for while the Owner's word is still being stored, does not replace it.
+  const third = await w.give(later); w.put(path.join(third.output, 'list.md'), '共 12 条日程'); await w.end(w.runs[2]); w.clock.now += 1000; Object.assign(input, {messageId: 'm3', text: '整理会议：不通过', receivedAt: Date.now()});
+  const word = again.review(agent, {run: third.id, outcome: 'failed', evidence: 'x'}); Object.assign(input, {messageId: 'm4', text: '先这样'}); await assert.rejects(again.review(agent, {run: third.id, outcome: 'passed', evidence: '共 12 条日程'}), /只有 Owner/); await word; assert.deepEqual([later.get(third.id).verification.outcome, later.get(third.id).verification.by], ['failed', 'owner']);
 });
 
 // ---- When the record of tasks cannot be written.
@@ -179,7 +184,7 @@ const stored = tasks => JSON.parse(fs.readFileSync(tasks.file, 'utf8')).tasks;
 for (const [name, fault] of Object.entries(FAULTS)) {
   test(`${name}: a task that cannot be recorded does not start, and gives slot, folder and new folders back`, async t => {
     const w = world(t), tasks = w.start(), output = path.join('reports', 'october'), repair = fault(w);
-    for (let i = 0; i < 4; i++) await assert.rejects(w.give(tasks, {output}), Error); assert.deepEqual([w.runs.length, tasks.runs.size, tasks.list().length], [0, 0, 0]); assert.deepEqual(fs.readdirSync(w.workspace), [], 'the folders made for it are gone too');
+    for (let i = 0; i < 4; i++) await assert.rejects(w.give(tasks, {output}), Error); assert.deepEqual([w.runs.length, tasks.runs.size, tasks.list().length], [0, 0, 0]); if (name === 'cannot replace') assert(!fs.existsSync(tasks.file + '.tmp')); assert.deepEqual(fs.readdirSync(w.workspace), [], 'the folders made for it are gone too');
     repair(); assert.equal((await w.give(tasks, {output})).status, 'running'); assert.equal(stored(tasks).length, 1); assert(!fs.existsSync(tasks.file + '.tmp'));
   });
 
@@ -215,7 +220,7 @@ test('closing stores what could not be stored; a Host that is gone before finds 
 test('starting, running and settling are told apart; what came in before a stop is a result', async t => {
   const w = world(t), tasks = w.start(), {id, output} = await w.give(tasks), [run] = w.runs; assert.equal(tasks.phase(id), 'running'); for (let i = 0; i < 30; i++) w.put(path.join(output, i + '.txt'), 'x'.repeat(100000));
   run.resolve({stopReason: 'completed', output: []}); while (tasks.phase(id) === 'running') await new Promise(r => setImmediate(r)); assert.equal(tasks.phase(id), 'settling'); assert.equal(tasks.roots(run.childId), undefined, 'no file access while its files are listed');
-  assert.equal((await tasks.cancel(id)).status, 'finished', 'too late to stop it'); assert.equal(tasks.phase(id), undefined);
+  assert.equal((await tasks.cancel(id)).status, 'finished', 'too late to stop it'); assert.equal(run.disposed, 0); assert.equal(tasks.phase(id), undefined);
 });
 
 test('an Executor that never reacts to a stop blocks nothing for long', async t => {
@@ -225,6 +230,9 @@ test('an Executor that never reacts to a stop blocks nothing for long', async t 
   // The same while it is still being started.
   const v = world(t), late = v.start(); late.graceMs = 40; const free = slowly(v), given = v.give(late, {output: 'out'}); given.catch(() => {}); await new Promise(r => setImmediate(r)); await assert.rejects(late.cancel(late.list()[0].id, 5)); assert.equal((await late.result(late.list()[0].id, 1000)).status, 'cancelled'); assert.equal(late.runs.size, 0);
   free(); await assert.rejects(given, /启动时被停止/); assert.equal(v.runs[0].disposed, 1, 'and what starts after all is ended'); assert.equal(late.list()[0].status, 'cancelled');
+  // It fails to start after it was given up: the folder may already belong to another task.
+  const y = world(t), again = y.start(); again.graceMs = 20; const go = slowly(y), first = y.give(again, {output: 'out'}); first.catch(() => {}); await new Promise(r => setImmediate(r)); const [{id: lost}] = again.list(); await assert.rejects(again.cancel(lost, 5)); await again.result(lost, 1000);
+  y.slow = undefined; const second = await y.give(again, {output: 'out'}); y.refuse = true; go(); await assert.rejects(first, /no provider/); assert(fs.existsSync(second.output)); assert.deepEqual(again.list().map(x => x.status), ['cancelled', 'running']);
   // A task whose time is over is stopped by the Host, not only cut off from its files.
   const x = world(t), limited = x.start(); limited.maxRunMs = 30; const long = await x.give(limited); await new Promise(r => setTimeout(r, 80)); assert.equal(limited.get(long.id).status, 'cancelled'); assert.equal(x.runs[0].disposed, 1);
 });

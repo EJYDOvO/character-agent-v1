@@ -95,17 +95,18 @@ export class WorkService {
 
   /**
    * Records whether a run of the Executor or of a background task did what was asked, and what was learned from it.
-   * One after the other: whether a message is still free is read before the verdict is stored.
+   * One after the other: what is already decided is read before the verdict is stored, and no check may overtake the Owner's word.
    */
-  review(agent, args) {
-    const done = this.reviewing.then(() => this.#review(agent, args));
+  async review(agent, args) {
+    // The message as it is now, not as it is when the others are done.
+    const input = this.identity.latestInput(this.#owner(agent)), done = this.reviewing.then(() => this.#review(agent, args, input));
     this.reviewing = done.catch(() => {});
     return done;
   }
-  #review(agent, args) {
+  #review(agent, args, input) {
     const owner = this.#owner(agent), memory = this.memory?.(), background = this.background?.();
     const mine = {reviewable: (_agent, id) => this.tasks.reviewable(id), finished: () => this.tasks.finished(), setVerification: (_agent, id, v) => this.tasks.setVerification(id, v)};
-    return review({ledgers: [mine, ...(background ? [background] : [])], agent, input: this.identity.latestInput(owner),
+    return review({ledgers: [mine, ...(background ? [background] : [])], agent, input,
       ...(memory ? {memory: {reviewed: run => memory.reviewed(owner, run), learn: lesson => memory.learn(owner, lesson, agent.session.seq)}} : {})}, args);
   }
 
