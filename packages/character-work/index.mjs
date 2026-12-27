@@ -29,6 +29,8 @@ export function apply(ctx, config = {}) {
     file: path.join(directory, 'work-tasks.json'), characterId, ...places, writable: () => grants.writable(),
     start: ({childId, parent, cwd, label, prompt, signal}) => ctx.subagents.startActivation({provider: 'spawn', agentPreset: EXECUTOR, childId, parent, cwd, label, prompt: [{type: 'text', text: prompt}], signal, delivery: 'parent', maxDepth: 1}),
   });
+  tasks.warn = text => ctx.logger?.warn(text);
+  if (tasks.unsaved) tasks.warn('The record of handed-over tasks could not be written and is kept in memory');
   ctx.effect(() => () => tasks.close());
   if (tasks.broken) ctx.logger?.warn('The record of handed-over tasks is unreadable; the Executor gets no file');
   if (grants.broken) ctx.logger?.warn('The record of folder grants is unreadable; no folder is granted');

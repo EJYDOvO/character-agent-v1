@@ -187,7 +187,7 @@ test('a hand-edited record cannot open a protected folder', t => {
 
 test('only the Owner Session hands over tasks and reads their results; a Session that is no task has no files', async t => {
   const w = world(t), work = w.start(), agent = w.agent('s1'), task = {id: 't', title: '整理', status: 'finished', output: w.docs, startedAt: 'x', endedAt: 'y', goal: 'g', acceptance: 'a', inputs: [], files: [], unlisted: 0, report: 'r'}, seen = []; w.current.add('s1');
-  work.workspaceOf = () => w.docs; work.tasks = {list: () => [task], delegate: async (...args) => { seen.push(args); return {id: 't'}; }, result: async () => task, cancel: async () => task, roots: id => (id === 'child' ? {read: [], write: []} : undefined)};
+  work.workspaceOf = () => w.docs; work.tasks = {list: () => [task], phase: () => undefined, delegate: async (...args) => { seen.push(args); return {id: 't'}; }, result: async () => task, cancel: async () => task, roots: id => (id === 'child' ? {read: [], write: []} : undefined)};
   const signal = AbortSignal.timeout(1000); await work.delegate(agent, {title: 'x'}, {signal}); assert.deepEqual(seen, [[agent, {title: 'x'}, {workspace: w.docs, signal}]]);
   assert.deepEqual((await work.task(agent, {action: 'list'})).tasks.map(x => Object.keys(x).join()), ['id,title,status,goalVerification,output,startedAt,endedAt']); const seenResult = await work.task(agent, {action: 'result', id: 't'}); assert.deepEqual([seenResult.report, seenResult.status, seenResult.goalVerification], ['r', 'finished', 'unverified'], 'ended is not achieved');
   for (const args of [{action: 'result'}, {action: 'start', id: 't'}]) await assert.rejects(work.task(agent, args));

@@ -180,6 +180,8 @@ test('the task view lists the folders the character may write and withdraws one 
   for (const text of ['交给执行者的事', '整理' + EVIL, '进行中', '改动 3 个文件 · 核对未通过']) assert(p.text().includes(text), text);
   assert.equal(p.text().split('停止').length - 1, 1, 'only the running one can be stopped');
   await p.click('停止'); assert(!p.calls.some(c => c.operation === 'cancel')); await p.click('确定停止'); assert.deepEqual(p.calls.filter(c => c.operation === 'cancel'), [{path: '/character-work/api', operation: 'cancel', id: 't1'}]); assert(!p.text().includes('交给执行者的事'));
+  tasks = [{id: 't3', title: '导出', status: 'running', phase: 'settling', output: '/x', startedAt: '2026-12-27T00:00:00Z', endedAt: null, files: null}]; await p.nav('任务'); assert(p.text().includes('正在整理结果') && !p.text().includes('写不进磁盘'));
+  const unsaved = await page({'/character-work/api': {list: () => ({unreadable, unsaved: true, grants, tasks})}}); await unsaved.nav('任务'); assert(unsaved.text().includes('写不进磁盘'));
   unreadable = true; await p.nav('任务'); assert(p.text().includes('读不出来'));
   const without = await page(); await without.nav('任务'); assert(!without.text().includes('可写文件夹')); assert.equal(without.notice(), '');
 });

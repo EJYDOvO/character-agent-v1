@@ -10,6 +10,8 @@ import {review} from './review.mjs';
 
 // status: whether it ran to its end; goalVerification: whether anyone found that it did what was asked.
 const brief = t => ({id: t.id, title: t.title, status: t.status, goalVerification: t.verification?.outcome ?? (t.status === 'finished' ? 'unverified' : null), output: t.output, startedAt: t.startedAt, endedAt: t.endedAt, ...(t.verification ? {verification: t.verification} : {})});
+// phase: what a run that is not over does now (starting, running, settling).
+const described = (tasks, t) => ({...brief(t), ...(tasks.phase(t.id) ? {phase: tasks.phase(t.id)} : {})});
 const refuse = () => { throw Error('Invalid request'); };
 
 export class WorkService {
@@ -84,9 +86,9 @@ export class WorkService {
 
   async task(agent, {action, id}) {
     this.#owner(agent);
-    if (action === 'list') return {tasks: this.tasks.list().map(brief)};
+    if (action === 'list') return {tasks: this.tasks.list().map(t => described(this.tasks, t)), ...(this.tasks.unsaved ? {note: '任务记录暂时写不进磁盘。这里的结果是真实的，但宿主现在退出就会丢失；告诉用户检查磁盘'} : {})};
     if (typeof id !== 'string') throw Error('id is required');
-    if (action === 'result') { const {goal, acceptance, report, inputs, files, unlisted, ...task} = await this.tasks.result(id); return {...brief(task), goal, acceptance, inputs, files, unlisted, report, note: 'files 由宿主比对得出；report 是执行者自己的说法，不能证明完成。finished 只说明执行结束，goalVerification 才是目标是否达成'}; }
+    if (action === 'result') { const {goal, acceptance, report, inputs, files, unlisted, ...task} = await this.tasks.result(id); return {...described(this.tasks, task), goal, acceptance, inputs, files, unlisted, report, note: 'files 由宿主比对得出；report 是执行者自己的说法，不能证明完成。finished 只说明执行结束，goalVerification 才是目标是否达成'}; }
     if (action === 'cancel') return brief(await this.tasks.cancel(id));
     throw Error('Unknown action');
   }
@@ -125,7 +127,7 @@ export class WorkService {
       this.#syncAll();
     } else if (operation === 'cancel' && keys === 'id' && typeof args.id === 'string') await this.tasks.cancel(args.id);
     else if (operation !== 'list' || keys) refuse();
-    return {tasks: this.tasks.list().slice(-10).reverse().map(t => ({...brief(t), files: t.files?.length ?? null})), unreadable: this.grants.broken, grants: this.grants.active().map(g => ({id: g.id, revision: g.revision, purpose: g.purpose, folders: g.roots.map(r => r.path), approvedAt: g.approvedAt, expiresAt: g.expiresAt}))};
+    return {tasks: this.tasks.list().slice(-10).reverse().map(t => ({...described(this.tasks, t), files: t.files?.length ?? null})), unreadable: this.grants.broken, unsaved: this.tasks.unsaved === true, grants: this.grants.active().map(g => ({id: g.id, revision: g.revision, purpose: g.purpose, folders: g.roots.map(r => r.path), approvedAt: g.approvedAt, expiresAt: g.expiresAt}))};
   }
 
   #owner(agent) { return this.identity.forSession(agent.session.header.id); }

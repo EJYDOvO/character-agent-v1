@@ -17,7 +17,7 @@ function world(t, {characterId = 'a'} = {}) {
   // As installed: the workspace lies inside the protected Home, next to the character's data.
   const home = make('user'), dsh = make('user', 'dsh'), workspace = make('user', 'dsh', 'workspace'), data = make('user', 'dsh', 'data'), docs = make('user', 'Documents');
   const w = {dir, home, workspace, data, docs, make, put, runs: [], granted: [], clock: {now: Date.parse('2030-01-01T00:00:00Z')}};
-  w.start = (id = characterId) => new WorkTasks({file: path.join(data, 'work-tasks.json'), characterId: id, home, protect: [dsh, data], now: () => w.clock.now, writable: () => w.granted,
+  w.start = (id = characterId) => new WorkTasks({file: path.join(data, 'work-tasks.json'), characterId: id, home, protect: [dsh, data], now: () => w.clock.now, retryMs: 10, writable: () => w.granted,
     start: async spec => { w.starting = spec; await w.slow; if (w.refuse) throw Error('no provider'); const run = {...spec, ...Promise.withResolvers(), disposed: 0}; w.runs.push(run); return {result: run.promise, dispose: async () => { run.disposed++; if (w.deaf) return new Promise(() => {}); run.resolve({stopReason: 'aborted', output: []}); }}; }});
   w.end = (run, stopReason = 'completed', text = '{"worker":"worker-executor"}') => { run.resolve({stopReason, output: [{type: 'text', text}]}); return new Promise(resolve => setTimeout(resolve, 20)); };
   w.give = (tasks, over = {}) => tasks.delegate({id: 'owner-session'}, {title: '整理会议', goal: '列出日程', acceptance: '每条有日期', ...over}, {workspace: w.workspace, signal: AbortSignal.timeout(1000)});
@@ -165,4 +165,66 @@ test('two runs of one name and one "passed" of the Owner: one verdict, whatever 
   const later = w.start(), again = service(later); await assert.rejects(say(again, ids[0]), /已经用于/); assert.deepEqual(verdicts(later), [undefined, 'owner'], 'after a restart');
   // Another Session, another message without a name: the first run is the only one that waits.
   Object.assign(input, {sessionId: 's2', messageId: 'm2', text: '验收没通过'}); assert.equal((await say(again, ids[0], 'failed')).verification.message.sessionId, 's2'); assert.deepEqual(verdicts(later), ['owner', 'owner']);
+});
+
+// ---- When the record of tasks cannot be written.
+/** Breaks the record in one of the ways a disk does; returns what repairs it. */
+const FAULTS = {
+  'folder gone': w => { const away = w.data + '-away'; fs.renameSync(w.data, away); return () => fs.renameSync(away, w.data); },
+  'cannot write': w => { const file = path.join(w.data, 'work-tasks.json.tmp'); fs.mkdirSync(file); return () => fs.rmdirSync(file); },
+  'cannot replace': w => { const file = path.join(w.data, 'work-tasks.json'), kept = file + '.kept'; if (fs.existsSync(file)) fs.renameSync(file, kept); fs.mkdirSync(path.join(file, 'x'), {recursive: true}); return () => { fs.rmSync(file, {recursive: true}); if (fs.existsSync(kept)) fs.renameSync(kept, file); }; },
+};
+const stored = tasks => JSON.parse(fs.readFileSync(tasks.file, 'utf8')).tasks;
+
+for (const [name, fault] of Object.entries(FAULTS)) {
+  test(`${name}: a task that cannot be recorded does not start, and gives slot, folder and new folders back`, async t => {
+    const w = world(t), tasks = w.start(), output = path.join('reports', 'october'), repair = fault(w);
+    for (let i = 0; i < 4; i++) await assert.rejects(w.give(tasks, {output}), Error); assert.deepEqual([w.runs.length, tasks.runs.size, tasks.list().length], [0, 0, 0]); assert.deepEqual(fs.readdirSync(w.workspace), [], 'the folders made for it are gone too');
+    repair(); assert.equal((await w.give(tasks, {output})).status, 'running'); assert.equal(stored(tasks).length, 1); assert(!fs.existsSync(tasks.file + '.tmp'));
+  });
+
+  test(`${name}: a task that ended keeps its real result, frees everything and is stored later`, async t => {
+    const w = world(t), tasks = w.start(), {id, output} = await w.give(tasks), [run] = w.runs; w.put(path.join(output, 'list.md'), 'done'); const repair = fault(w); await w.end(run, 'completed', '做完了');
+    const seen = await tasks.result(id); assert.deepEqual([seen.status, seen.report, seen.files.map(f => f.path)], ['finished', '做完了', ['list.md']]); assert.deepEqual([tasks.unsaved, tasks.runs.size, tasks.roots(run.childId)], [true, 0, undefined]);
+    // A verdict is not taken while it could be lost; the next task waits for the record as well.
+    assert.throws(() => tasks.setVerification(id, {outcome: 'passed'})); assert.equal(tasks.get(id).verification, undefined); await assert.rejects(w.give(tasks, {output})); assert.equal(tasks.runs.size, 0); await assert.rejects(tasks.cancel(id), /not running/);
+    repair(); await new Promise(r => setTimeout(r, 40)); assert.equal(tasks.unsaved, false, 'by itself'); assert.deepEqual([stored(tasks)[0].status, stored(tasks)[0].report], ['finished', '做完了']);
+    assert.equal(w.start().get(id).status, 'finished'); assert.equal((await w.give(tasks, {output})).output, output); assert.equal(w.runs.length, 2, 'the ended one did not run again');
+  });
+}
+
+test('a start that fails while the record cannot be written ends as failed, not as running', async t => {
+  const w = world(t), tasks = w.start(), free = slowly(w), given = w.give(tasks, {output: 'out'}); given.catch(() => {}); await new Promise(r => setImmediate(r)); assert.equal(tasks.phase(tasks.list()[0].id), 'starting');
+  const repair = FAULTS['folder gone'](w); w.refuse = true; free(); await assert.rejects(given, /no provider/, 'the real reason'); assert.deepEqual([tasks.list()[0].status, tasks.runs.size, tasks.unsaved], ['failed', 0, true]);
+  repair(); w.refuse = false; await w.give(tasks, {output: 'out'}); assert.deepEqual(stored(tasks).map(x => x.status), ['failed', 'running']);
+});
+
+test('the character and the page are told what a run does and that a result is not on disk yet', async t => {
+  const w = world(t), tasks = w.start(), agent = {session: {header: {id: 's'}}}, service = new WorkService({tasks, identity: {forSession: () => ({})}, grants: {active: () => [], broken: false}}); tasks.retryMs = 60000;
+  const {id} = await w.give(tasks), seen = async () => { const [list, one, page] = [await service.task(agent, {action: 'list'}), await service.task(agent, {action: 'result', id}), await service.dispatch({operation: 'list'})]; return [list.tasks[0].phase, one.phase, page.tasks[0].phase, one.status, !!list.note, page.unsaved]; };
+  tasks.result = async x => tasks.get(x); assert.deepEqual(await seen(), ['running', 'running', 'running', 'running', false, false]);
+  FAULTS['cannot write'](w); await w.end(w.runs[0]); assert.deepEqual(await seen(), [undefined, undefined, undefined, 'finished', true, true]); assert.deepEqual(service.running(), [], 'a switch waits for nothing');
+});
+
+test('closing stores what could not be stored; a Host that is gone before finds the task interrupted and starts nothing', async t => {
+  const w = world(t), tasks = w.start(), {id} = await w.give(tasks), file = tasks.file, repair = FAULTS['cannot write'](w); tasks.retryMs = 60000; await w.end(w.runs[0]); assert.equal(stored(tasks)[0].status, 'running');
+  const lost = w.start(); assert.equal(lost.get(id).status, 'interrupted', 'an unwritable record does not keep the character from starting'); assert.equal(lost.roots(w.runs[0].childId), undefined); assert.equal(w.runs.length, 1); lost.records = []; lost.unsaved = false; lost.close();
+  repair(); tasks.close(); assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).tasks[0].status, 'finished');
+});
+
+test('starting, running and settling are told apart; what came in before a stop is a result', async t => {
+  const w = world(t), tasks = w.start(), {id, output} = await w.give(tasks), [run] = w.runs; assert.equal(tasks.phase(id), 'running'); for (let i = 0; i < 30; i++) w.put(path.join(output, i + '.txt'), 'x'.repeat(100000));
+  run.resolve({stopReason: 'completed', output: []}); while (tasks.phase(id) === 'running') await new Promise(r => setImmediate(r)); assert.equal(tasks.phase(id), 'settling'); assert.equal(tasks.roots(run.childId), undefined, 'no file access while its files are listed');
+  assert.equal((await tasks.cancel(id)).status, 'finished', 'too late to stop it'); assert.equal(tasks.phase(id), undefined);
+});
+
+test('an Executor that never reacts to a stop blocks nothing for long', async t => {
+  const w = world(t), tasks = w.start(); tasks.graceMs = 40; w.deaf = true; const {id, output} = await w.give(tasks, {output: 'out'}), [run] = w.runs;
+  await assert.rejects(tasks.cancel(id, 5), /not stopped yet/); await assert.rejects(w.give(tasks, {output}), /another task/); assert.equal((await tasks.result(id, 1000)).status, 'cancelled'); assert.equal(tasks.runs.size, 0); await w.give(tasks, {output});
+  const {endedAt} = tasks.get(id); w.clock.now += 5000; await w.end(run, 'completed', 'too late'); assert.deepEqual([tasks.get(id).status, tasks.get(id).endedAt, tasks.get(id).report], ['cancelled', endedAt, ''], 'what comes in later changes nothing'); assert.equal(tasks.runs.size, 1, 'and frees no other task');
+  // The same while it is still being started.
+  const v = world(t), late = v.start(); late.graceMs = 40; const free = slowly(v), given = v.give(late, {output: 'out'}); given.catch(() => {}); await new Promise(r => setImmediate(r)); await assert.rejects(late.cancel(late.list()[0].id, 5)); assert.equal((await late.result(late.list()[0].id, 1000)).status, 'cancelled'); assert.equal(late.runs.size, 0);
+  free(); await assert.rejects(given, /启动时被停止/); assert.equal(v.runs[0].disposed, 1, 'and what starts after all is ended'); assert.equal(late.list()[0].status, 'cancelled');
+  // A task whose time is over is stopped by the Host, not only cut off from its files.
+  const x = world(t), limited = x.start(); limited.maxRunMs = 30; const long = await x.give(limited); await new Promise(r => setTimeout(r, 80)); assert.equal(limited.get(long.id).status, 'cancelled'); assert.equal(x.runs[0].disposed, 1);
 });

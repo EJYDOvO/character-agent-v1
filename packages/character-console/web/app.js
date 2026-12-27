@@ -10,6 +10,7 @@ const EVENTS = {scheduled_reminder: '提醒', task_activity: '任务进度', tas
 const TASK = {running: '运行中', active: '等待下次', paused: '已暂停', ended: '已结束', cancelled: '已取消', failed: '创建失败', creating: '正在创建', schedule_mismatch: '计划不一致'};
 const RUN = {running: '运行中', completed: '已完成', failed: '失败', interrupted: '已中断', needs_review: '需要检查', cancelled: '已取消', unrecorded: '没有记录'};
 const INTENT = {pending: '等待', sending: '正在发', sent: '已经问过你', not_sent: 'QQ 没有接受', fired: '当时会联系你', dropped: '已放弃', cancelled: '已取消', expired: '已过期'};
+const PHASE = {starting: '正在启动', running: '进行中', settling: '正在整理结果'};
 const HANDED = {running: '进行中', finished: '已结束', failed: '失败', cancelled: '已停止', interrupted: '已中断'};
 const RUNS = {background: '后台任务', executor: '执行者'};
 const CHECKED = {passed: '核对通过', failed: '核对未通过'}, ACCEPTED = {passed: '你已验收通过', failed: '你判定未通过'};
@@ -149,9 +150,9 @@ export function start({document, fetch, setInterval, clearInterval}) {
   async function work() {
     let list;
     try { list = await call(WORK, 'list'); } catch (error) { if (error instanceof Disabled) return null; throw error; }
-    const handed = list.tasks.length > 0 && [el('h2', {}, '交给执行者的事'), list.tasks.map(task => {
+    const handed = list.tasks.length > 0 && [el('h2', {}, '交给执行者的事'), list.unsaved && el('p', {class: 'bad'}, '任务记录暂时写不进磁盘，会自动重试。下面显示的是真实结果，但现在重启会丢失。'), list.tasks.map(task => {
       const box = el('div', {});
-      return el('article', {class: 'item'}, el('div', {class: 'row'}, el('h3', {}, task.title), el('span', {class: 'tag'}, word(HANDED, task.status))), el('p', {class: 'text'}, task.output),
+      return el('article', {class: 'item'}, el('div', {class: 'row'}, el('h3', {}, task.title), el('span', {class: 'tag'}, word(task.phase ? PHASE : HANDED, task.phase ?? task.status))), el('p', {class: 'text'}, task.output),
         el('div', {class: 'row'}, muted(task.endedAt ? `${time(task.endedAt)} 结束${task.files === null ? '，没有产物清单' : `，改动 ${task.files} 个文件`}${task.verification ? ' · ' + word(task.verification.by === 'owner' ? ACCEPTED : CHECKED, task.verification.outcome) : task.status === 'finished' ? ' · 还没有核对' : ''}` : `${time(task.startedAt)} 开始`),
           task.status === 'running' && button('停止', () => askThen(box, '停止后，已经写好的文件会留下。', [['确定停止', 'cancel', {id: task.id}]], {path: WORK, view: 'tasks'}))), box);
     })];
