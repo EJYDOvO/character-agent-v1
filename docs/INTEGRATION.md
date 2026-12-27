@@ -35,7 +35,7 @@ node scripts/portable.cjs verify --home <NEW_HOME>
 
 QQTK 默认使用仓内 `qqtk/`。`--qqtk <ABSOLUTE_PATH>` 或 `DSH_QQTK_PROJECT` 可指定其他副本，供合仓前的实例继续使用。
 
-私有配置基于 examples/portable.config.example.json。DSH 0.3.0-rc.5、Node 24.22.3；构建只读官方 Creator，不复制发行文件进入 Git。Persona 路径、Preset、Home、数据目录、模型、唯一 Owner 与凭据变量显式配置。input:[text,image] 只在实际模型支持图片时声明，用 `dsh-character.cjs model` 核对。
+私有配置基于 examples/portable.config.example.json。DSH 0.4.0-rc.1、Node 24.22.3；构建只读官方 Creator，不复制发行文件进入 Git。Persona 路径、Preset、Home、数据目录、模型、唯一 Owner 与凭据变量显式配置。input:[text,image] 只在实际模型支持图片时声明，用 `dsh-character.cjs model` 核对。
 
 开启 roles 时 prepare 另外装配 QQTK `dsh-identity-access`、写入私有 `identity-owner.json`，并生成 `character`/`character-contact`/`character-guest`（可选 `qq-character` Owner 别名）。已有单 Owner 实例迁移前先停机一致备份；旧 Session、提醒绑定与 Memory 命名空间按 [Identity & Access](IDENTITY-ACCESS.md) 的兼容规则保留，不改 Memory Schema。
 
@@ -123,15 +123,15 @@ node scripts/capability-baseline.cjs --baseline <旧宿主> --candidate <新宿�
 
 `DSH_RESOURCES_DIR` 指向其他宿主时，校验和门禁直接报错。外部 MCP 的实际调用和桌面操作不在该脚本覆盖范围内。
 
-## 0.4.0-rc.1 兼容情况
+## 从 0.3.0-rc.5 升到 0.4.0-rc.1
 
-固定宿主仍是 0.3.0-rc.5。同一份代码已在 macOS 隔离环境中用签名的 0.4.0-rc.1 跑通全部原生门禁；真实 QQ、真实模型和 Windows 没有测。
+固定宿主是 0.4.0-rc.1，macOS 原生门禁全部通过，Windows 未测。同一份代码也能在 0.3.0-rc.5 上运行，但安装时只认固定版本。
 
 - 官方 Creator 去掉了 `delegation` 分组和工作流工具，`official-creator.cjs` 两种布局都认。
 - `ctx.agents.create()` 只能建空会话。换模型时带历史建会话，改用两个版本都有的 `sessionData.create()` 加 `createFromData()`。
-- 官方 Creator 新增 `progress-updates`，要求模型在多步任务中先发一两句进展。换宿主时要决定角色是否保留它。
+- 官方 Creator 新增 `progress-updates`，要求模型在多步任务中先发一两句进展。角色目前沿用。
 - 定时任务存储从第 2 版变成第 3 版。0.4 写过之后，0.3.0-rc.5 会拒绝启动。回退时恢复升级前的 `storages/schedule.json` 即可启动，0.4 期间的会话历史仍可读；0.4 期间新建或改过的定时任务会丢，已提醒过的一次性任务可能再提醒一次。
-- 换宿主时还要改：`native-host-pin.json`、`qqtk/versions.json`、`plugin-policy.json`，以及 `audit-qq-schedules.mjs` 的版本和存储格式检查。
+- 升级前先离线备份 Home（含 `storages/`）。
 
 ## RC.4 / RC.5 会话数据与回滚
 
@@ -206,7 +206,7 @@ SQLite WAL 允许保留前一轮 checkpoint 的物理尾部。门禁按官方 WA
 QQTK 的只读能力探测（只输出 policy/diff，不写 Profile；当前支持环境凭据的 OpenAI-compatible /models）：
 
 ```sh
-node <QQTK>/maintenance/model-budget-probe.mjs --profile <PROFILE> --home <HOME> --provider <PROVIDER> --runtime-version 0.3.0-rc.5
+node <QQTK>/maintenance/model-budget-probe.mjs --profile <PROFILE> --home <HOME> --provider <PROVIDER> --runtime-version 0.4.0-rc.1
 ```
 
 它拒绝缺少容量、非法容量、重复路由、超大响应和重定向。可先使用 DSH Models 页原生发现；其他协议或凭据方式使用原生发现并人工审核。探测结果须经管理员审核再应用，仅将差异字段添加到现有模型对象，不覆盖提供商、凭据或输入模态。无法发现容量时填写经复核的手动声明，source=reviewed-manual，不能随意补默认值。
@@ -214,7 +214,7 @@ node <QQTK>/maintenance/model-budget-probe.mjs --profile <PROFILE> --home <HOME>
 将配套 model-policy.json 放在目标 Profile，包含 schemaVersion=1、profile、testedRuntime、maxAgeDays（默认30，最多90）以及模型记录（provider/id/contextWindow/maxTokens/endpointSha256/source/observedAt）。策略不含密钥或明文服务地址。端点、模型集合、数值、目标运行时或 Profile 名称改变，均须重新复核；证据过期须重新探测或人工核实，不应只修改日期。
 
 ```sh
-node <QQTK>/maintenance/model-budget-check.mjs --profile <PROFILE> --runtime-version 0.3.0-rc.5
+node <QQTK>/maintenance/model-budget-check.mjs --profile <PROFILE> --runtime-version 0.4.0-rc.1
 ```
 
 pin-check 的 pre-switch/post-switch 已调用此门禁；模型定义存在但缺少策略或预算时失败。候选与实际 Profile 的策略 profile 字段应各自匹配目录名。检查全程只读，不发网络请求、不安装插件、不修改配置。没有声明自定义模型的官方内置目录无需此实例策略。
