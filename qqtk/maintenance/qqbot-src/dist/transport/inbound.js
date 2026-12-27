@@ -5,20 +5,22 @@ import { QQ_SCOPES } from "./qq-text-adapter.js";
 const short = value => typeof value === 'string' && value.length > 0 && value.length <= 256 ? value : undefined;
 const ref = value => typeof value === 'string' && value.length > 0 && value.length <= 4096 && !/[\u0000-\u001f]/.test(value) ? value : undefined;
 /**
- * 一个 QQ 附件的描述：类型、名称、大小，语音的 ASR 文本（模型可见内容的来源），
+ * 一个 QQ 附件的描述：类型、名称、大小，语音的文字（模型可见内容的来源；本机转写优先，
+ * 没有时用 QQ 事件自带的 ASR 文本），
  * 以及可信资源引用——附件中间件下载到 media 目录的本地文件，否则是 QQ 事件给出的
  * 平台 URL。资源引用只来自 QQ 事件与本 Adapter 的下载，不来自模型。
  */
 function qqAttachment({ contentType, filename, size, url, asr }, downloaded) {
     const kind = classifyContentType(contentType);
-    const local = kind === 'voice' ? undefined : ref(downloaded?.localPath);
+    const local = ref(downloaded?.localPath);
+    const words = [downloaded?.transcript, asr].find(text => typeof text === 'string' && text.trim());
     const remote = ref(url);
     return {
         kind,
         ...(short(filename) ? { name: filename } : {}),
         ...(short(contentType) ? { contentType } : {}),
         ...(Number.isSafeInteger(size) && size >= 0 ? { size } : {}),
-        ...(typeof asr === 'string' && asr.trim() ? { transcript: asr.trim() } : {}),
+        ...(words ? { transcript: words.trim() } : {}),
         ...(local ? { resource: { type: 'local', path: local } } : remote ? { resource: { type: 'remote', url: remote } } : {}),
     };
 }
@@ -253,14 +255,14 @@ function buildDynamicCtx(attachments, quote) {
             }
             lines.push(`- ${renderMediaLine(att.kind, att.name, localOf(att), urlOf(att), att.size)}`);
         }
-        // 语音：有 ASR 文本才带文本，否则只带链接（纯文本模型无法消费音频）
+        // 语音：有文字就带文字，否则带录音位置（纯文本模型无法消费音频）
         if (voices.length > 0) {
             const asrTexts = voices.map(a => a.transcript).filter(Boolean);
             if (asrTexts.length > 0) {
                 lines.push(`- ASR: ${asrTexts.join(' | ')}`);
             }
             else {
-                const urls = voices.map(urlOf).filter(Boolean);
+                const urls = voices.map(a => localOf(a) ?? urlOf(a)).filter(Boolean);
                 if (urls.length > 0)
                     lines.push(`- Voice: ${urls.join(', ')}`);
             }

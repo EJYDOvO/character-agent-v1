@@ -30,7 +30,7 @@ const CORE=['lifecycle','roles','character-manager','macos-switch'],EVERY=Object
 const RULES={
  'packages/character-identity/':[...CORE,'schedule-restart','communication'],'packages/character-qq-adapter/':[...CORE,'communication'],
  'packages/character-memory-core/':[...CORE,'semantic','inspector'],'packages/character-memory-tools/':[...CORE,'workers'],'packages/memory-semantic/':['semantic'],'packages/memory-inspector/':['inspector','character-manager'],
- 'packages/long-tasks/':[...CORE,'schedule-restart'],'packages/character-attention/':CORE,
+ 'packages/long-tasks/':[...CORE,'schedule-restart'],'packages/character-attention/':CORE,'packages/character-media/':['setup','communication'],
  'packages/character-work/':[...CORE,'workers'],'packages/character-definition/':[...CORE,'workers'],'packages/character-manager/':CORE,
  'packages/character-console/':['web-console'],'packages/interaction-policy/':['interaction','communication'],
  'qqtk/':[...CORE,'interaction','communication'],'qqtk/maintenance/':[...CORE,'setup'],

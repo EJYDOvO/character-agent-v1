@@ -118,6 +118,11 @@ test('manager off keeps the current build', () => {
   for (const file of ['card.yaml', 'reminder.md']) assert(work.protect.includes(join(template, file)), file + ' cannot be reached by a folder grant');
   assert.equal(built.plugin('qq-character', 'character-work-tools').name, 'dsh-character-work/tools.mjs');
   assert.equal(built.plugin('qq-character', 'character-attention-tools').name, 'dsh-character-attention/tools.mjs');
+  // Voices are recognised on this computer: the Host's cloud recogniser is not among the rows.
+  assert.deepEqual(built.host('character-media'), {id: 'character-media', name: 'dsh-character-media', config: {cache: {expression: "dshHomePath('cache', 'media')"}}});
+  assert.equal(built.plugin('qq-character', 'character-media-tools').name, 'dsh-character-media/tools.mjs'); assert.equal(built.plugin('qq-character', 'tool-document').name, '@deepseek-ai/dsh-tool-document');
+  assert.deepEqual(built.host('speech-to-text').config, {defaultProvider: 'sensevoice-local', autoOrder: ['sensevoice-local']});
+  assert.deepEqual(built.host('speech-to-text-sensevoice').config, {dataRoot: {expression: "dshHomePath('speech-to-text', 'sensevoice')"}}); assert(!built.text.includes('speech-to-text-deepseek'));
   // Without the manager the attention plugin gets the persona its Preset has.
   const attention = built.host('character-attention').config, own = built.plugin('qq-character', 'persona').config;
   assert.deepEqual(attention, {directory: `${install}/off-data`, persona: {prefix: own.prefix, suffix: own.suffix ?? '', reminder: attention.persona.reminder}}); assert.equal(typeof attention.persona.reminder, 'string');

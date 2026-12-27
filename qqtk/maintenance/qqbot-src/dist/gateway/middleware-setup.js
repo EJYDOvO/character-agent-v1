@@ -55,8 +55,12 @@ export function commandGate(router) {
  * one and a later one of the same name) the same file. One download per
  * attachment, in order; a skipped or failed one has no entry and only that one
  * is lost.
+ *
+ * A voice message is fetched only when something on this computer can listen to
+ * it (`transcriber`: ready() and transcribe(path)). Its own words then replace
+ * QQ's recognition; when that fails or hears nothing, QQ's text stays.
  */
-export function attachmentDownloads(config, logger) {
+export function attachmentDownloads(config, logger, transcriber = () => undefined) {
     // Upstream download logs contain filenames, local paths and raw errors.
     const downloadLog = {
         debug: () => logger.debug?.('QQ attachment download state changed'),
@@ -74,8 +78,28 @@ export function attachmentDownloads(config, logger) {
         }
         return out;
     };
+    const voices = async list => {
+        const out = [];
+        for (const [attachment, raw] of (list ?? []).entries()) {
+            // QQ keeps voices as SILK and offers the same recording as WAV.
+            if (typeof raw.voice_wav_url !== 'string' || !raw.voice_wav_url) continue;
+            try {
+                const listener = transcriber();
+                if (!listener?.ready()) break;
+                const url = raw.voice_wav_url.startsWith('//') ? 'https:' + raw.voice_wav_url : raw.voice_wav_url;
+                const [file] = await downloadMediaAttachments([{ content_type: 'file', filename: 'voice.wav', size: 0, url }], config.media, downloadLog);
+                if (!file) continue;
+                const entry = { localPath: file.localPath, attachment };
+                out.push(entry);
+                entry.transcript = await listener.transcribe(file.localPath);
+            }
+            catch (err) { logger.warn('im-qqbot: voice was not transcribed here'); }
+        }
+        return out;
+    };
     return async (ctx, next) => {
-        ctx.state.downloadedFiles = await each(ctx.message.attachments?.map(a => ({ ...a, filename: a.filename ?? '' })));
+        const own = ctx.message.attachments;
+        ctx.state.downloadedFiles = [...await each(own?.map(a => ({ ...a, filename: a.filename ?? '' }))), ...await voices(own)];
         // Quoted attachments in the raw attachment shape (voice and URL-less ones are skipped by the download).
         const quoted = ctx.state.quote?.attachments;
         if (quoted?.length) ctx.state.downloadedQuoteFiles = await each(quoted.map(a => ({ content_type: a.contentType ?? '', filename: a.filename ?? '', size: 0, url: a.url })));
@@ -223,7 +247,7 @@ export function setupMiddlewares(bot, config, manager, logger, conversation, rep
         preferMsgElements: true,
     }));
     // 11.5. 附件下载（file 附件下载到本地，供 @提及 / 工具访问）
-    bot.use(attachmentDownloads(config, logger));
+    bot.use(attachmentDownloads(config, logger, () => manager.ctx?.get('voiceTranscriber')));
     // 12. 上下文组装（将 history + quote + sender 组成 envelope）
     bot.use(envelopeFormatter({
         historyLimit: config.historyLimit,

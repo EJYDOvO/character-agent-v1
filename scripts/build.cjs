@@ -39,7 +39,9 @@ async function main(){
  const workerIds=selectedWorkerIds(settings.specialistWorkers,settings.communityWorkerPresets,{characterPresetId:settings.presetId,rootPresetIds:[creator.config.id]});
  const externalIds=new Set(communityWorkerIds(settings.communityWorkerPresets,{characterPresetId:settings.presetId,rootPresetIds:[creator.config.id]}));
  character.config.plugins.push({id:'character-memory-tools',name:'dsh-character-memory-tools/character.mjs',config:{workerPresets:workerIds,communityWorkerPresets:settings.communityWorkerPresets,characterPresetId:settings.presetId,...(card?.reminder?{reminder:card.reminder}:{})}});
- character.config.plugins.push({id:'character-work-tools',name:'dsh-character-work/tools.mjs'},{id:'character-attention-tools',name:'dsh-character-attention/tools.mjs'});
+ character.config.plugins.push({id:'character-work-tools',name:'dsh-character-work/tools.mjs'},{id:'character-attention-tools',name:'dsh-character-attention/tools.mjs'},{id:'character-media-tools',name:'dsh-character-media/tools.mjs'},
+  // The Creator Preset lacks the tools that the Office skill speaks of; they appear once that skill is loaded.
+  {id:'tool-document',name:'@deepseek-ai/dsh-tool-document'});
  if(!workerSupported)throw Error('Installed DSH lacks independent native Worker presets');
  configureWorkers(character,settings.specialistWorkers,settings.communityWorkerPresets);
  // Optional roles: Owner keeps this exact composition (and Persona); contact/guest
@@ -50,6 +52,13 @@ async function main(){
   const config=manager?(({hangOnText,...live})=>live)(options({hangOnModelFile:settings.dataDirectory+'/hangon-model.json',...settings.interaction,compiledFile:current+'/compiled.json'})):options({hangOnModelFile:settings.dataDirectory+'/hangon-model.json',...settings.interaction,...(card.reminder?{styleReminder:card.reminder}:{})});
   character.config.plugins.push({id:'interaction-policy',name:'dsh-interaction-policy',isolate:{interactionPolicy:true},config});}
  if(settings.roles){const {rolePresets}=await import('../packages/character-definition/role-presets.mjs');presets=rolePresets({owner:character,...(manager?{publicPersonaRow:personaRow('public')}:{publicPersona:fs.readFileSync(settings.roles.publicPersonaFile,'utf8').replace(/^\uFEFF/,'').trim()}),legacyOwner:settings.roles.legacyOwnerPreset});}
+ // The Host's own dictation (the rows of dsh-experimental-voice-input-bundle) without its cloud
+ // recogniser: voices are written down on this computer or not at all. Nothing is downloaded
+ // until the Owner asks for the model on the Web settings page.
+ const speech=name=>'@deepseek-ai/dsh-'+name,speechRows=[
+ {id:'speech-to-text',name:speech('experimental-speech-to-text'),config:{defaultProvider:'sensevoice-local',autoOrder:['sensevoice-local']}},
+ {id:'speech-to-text-sensevoice',name:speech('experimental-speech-to-text-sensevoice'),disabled:new Expression("process.platform === 'win32' && process.arch === 'arm64'"),config:{dataRoot:new Expression("dshHomePath('speech-to-text', 'sensevoice')")}},
+ {id:'api-speech-to-text',name:speech('experimental-api-speech-to-text')},{id:'ui-voice-input',name:speech('experimental-client-ui-voice-input')}];
  const host=[{id:'agent-io',name:'dsh-agent-io',config:{}},{id:'conversation-manager',name:'dsh-conversation-manager',config:{stateFile:settings.dataDirectory+'/conversations.json'}},...(roleHost?[{id:'identity-access',name:'dsh-identity-access',config:roleHost.identityAccess}]:[]),{id:'character-identity',name:'dsh-character-identity',config:{presetId:settings.presetId,bindingFile:settings.dataDirectory+'/binding.json',stateFile:settings.dataDirectory+'/coordination.sqlite',...roleHost?.characterIdentity}},
  {id:'character-memory-core',name:'dsh-character-memory-core',config:{database:settings.dataDirectory+'/memory.sqlite',autoCapture:true,...(manager?{sharedDatabase:manager.root+'/account/shared-memory.sqlite'}:{})}},
  require('./semantic-settings.cjs').semanticRow(settings.semanticRecall),
@@ -57,6 +66,7 @@ async function main(){
  {id:'im-qqbot',name:'dsh-character-qq-adapter',config:{preset:settings.presetId,access:{c2cMode:'allowlist',c2cAllow:[],groupMode:'disabled',groupAllow:[]},...roleHost?.qq}},
  {id:'character-console',name:'dsh-character-console',config:{directory:settings.dataDirectory,...(manager?{root:manager.root}:{}),rolePresets:roleHost?roleHost.characterIdentity.roles.presets:[]}},
  {id:'character-attention',name:'dsh-character-attention',config:{directory:settings.dataDirectory,...(manager?{compiledFile:current+'/compiled.json',contactTimes:manager.root+'/account/attention-contacts.json'}:{persona:{prefix:card.prefix,suffix:card.suffix??'',reminder:card.reminder??''}})}},
+ {id:'character-media',name:'dsh-character-media',config:{cache:new Expression("dshHomePath('cache', 'media')")}},...speechRows,
  // Folder grants never reach the installation, this source, the skills or the card.
  {id:'character-work',name:'dsh-character-work',config:{directory:settings.dataDirectory,protect:[install,root,settings.skillsDirectory,...(manager?[]:[settings.card.cardPath,settings.card.systemRulesPath,settings.card.reminderPath])].filter(Boolean)}},
  ...(manager?[{id:'character-manager',name:'dsh-character-manager',config:{root:manager.root,maintenanceDirectory:manager.root+'/maintenance',featuresFile:install.replaceAll('\\','/')+'/maintenance/features.json',profileFile:manager.root+'/profiles/desktop/cordis.patch.yml'}}]:[]),...workerIds.filter(id=>!externalIds.has(id)).map(workerPreset),executorPreset(),...presets];
