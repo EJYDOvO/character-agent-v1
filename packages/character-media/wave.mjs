@@ -52,9 +52,16 @@ export function writeWave(samples, rate = RATE) {
   return out;
 }
 
+/** Where to cut before `limit`: after the quietest tenth of a second in the last third, so that no word is halved. */
+function quietCut(samples, from, limit) {
+  const frame = RATE / 10; let best = limit, least = Infinity;
+  for (let end = limit; end - frame >= from + (limit - from) * 2 / 3; end -= frame) { let sum = 0; for (let i = end - frame; i < end; i++) sum += samples[i] ** 2; if (sum < least) { least = sum; best = end; } }
+  return best;
+}
+
 /** @returns {{start: number, audio: Buffer}[]} pieces of at most `seconds`, each a recording of its own */
 export function speechPieces(bytes, seconds = 120) {
   const samples = resample(readWave(bytes)), size = seconds * RATE, out = [];
-  for (let at = 0; at < samples.length; at += size) out.push({start: at / RATE, audio: writeWave(samples.subarray(at, at + size))});
+  for (let at = 0; at < samples.length;) { const end = at + size >= samples.length ? samples.length : quietCut(samples, at, at + size); out.push({start: at / RATE, audio: writeWave(samples.subarray(at, end))}); at = end; }
   return out;
 }

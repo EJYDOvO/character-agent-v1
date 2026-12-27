@@ -79,7 +79,7 @@ test('subtitles come first; without them, without a model and without sound the 
   const cues = [{start: 0, text: '开场'}, {start: 200, text: '结论'}], own = media({inspect: async () => ({duration: 300, audio: true, video: true, subtitles: [{index: 2}]}), fileSubtitles: async () => cues}), text = await own.read({from: '3:00'});
   assert(text.includes('来自：文件里的字幕') && text.includes('[03:20] 结论') && !text.includes('开场')); assert.deepEqual(own.asked, []);
   const unread = await media({inspect: async () => ({duration: 300, audio: true, video: true, subtitles: [{index: 2}]}), fileSubtitles: async () => { throw Error('bad track'); }}).read({}); assert(unread.includes('没读到：文件里的字幕读不出来') && unread.includes('说了一句话'), 'the sound is used then');
-  const deaf = await media({}, {ready: () => false}).read({pictures: ['0:10']}); assert(deaf.includes('读了：没有读到文字') && deaf.includes('语音识别还没准备好') && deaf.includes('[画面 00:10] /work/pictures/10.jpg'));
+  const deaf = await media({}, {ready: () => false}).read({pictures: ['0:10']}); assert(deaf.includes('读了：没有读到文字') && deaf.includes('语音识别也还没准备好') && deaf.includes('建议：告诉用户') && deaf.includes('[画面 00:10] /work/pictures/10.jpg'));
   assert((await media({inspect: async () => ({duration: 9, audio: false, video: true, subtitles: []})}).read({})).includes('没有声音，也没有字幕'));
   assert((await media({}, {ready: () => true, pieces: async () => []}).read({})).includes('没有听到说话'));
 });

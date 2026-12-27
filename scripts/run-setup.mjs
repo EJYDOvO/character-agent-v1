@@ -91,6 +91,10 @@ try {
   const made = seen.documents; delete seen.documents;
   for (const part of ['共 2 页', '[第 1 页]\nRevenue grew 12 percent', '第 2 页没有文字']) assert(made.pdf.includes(part), made.pdf);
   for (const tool of ['document_render', 'document_convert', 'document_recalculate']) assert(!own.tools.includes(tool) && made.toolsAfterSkill.includes(tool), tool + ' comes with the Office skill');
+  const sample = /核对过：(.+\.pdf)$/m.exec(made.written)?.[1]; assert(sample && fs.existsSync(sample.replace(/pdf$/, 'docx')), 'a report as PDF and Word: ' + made.written);
+  for (const part of ['2 条结论都', '第 2 页没有文字', '材料 2（broken.pdf）缺：这个 PDF 打不开', '材料 3（talk.wav）缺：没有字幕，本机的语音识别也还没准备好']) assert(made.written.includes(part), made.written);
+  // To look at it: DSH_REPORT_SAMPLE names a folder.
+  if (process.env.DSH_REPORT_SAMPLE) for (const end of ['pdf', 'docx']) fs.copyFileSync(sample.replace(/pdf$/, end), path.join(process.env.DSH_REPORT_SAMPLE, 'sample.' + end));
   assert(made.python.startsWith(home + '/dsh-runtimes/'), 'the Office skill gets the Python of DSH, copied out of the signed app'); assert.match(made.convertedText, /Every claim has a source/);
   assert(own.tools.includes('voice_reply') && !seen.cordis.tools.includes('voice_reply'), 'only the character speaks'); assert.equal(own.tools.includes('take_screenshot'), process.platform === 'darwin'); assert(!seen.cordis.tools.includes('take_screenshot') && !seen['worker-executor'].tools.includes('take_screenshot'), 'only the character asks for a picture of the screen'); assert(own.tools.includes('read_material') && !seen.cordis.tools.includes('read_material') && !seen['worker-executor'].tools.includes('load_workspace_dependencies'), 'only the character reads material');
   console.log(JSON.stringify({given: Object.fromEntries(Object.entries(seen).map(([id, v]) => [id, {systemChars: v.system.length, tools: v.tools.length, skills: v.skills.length}]))}));
