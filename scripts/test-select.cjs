@@ -45,6 +45,8 @@ const RULES={
 };
 const ruleOf=file=>RULES[Object.keys(RULES).filter(p=>file.startsWith(p)).sort((a,b)=>b.length-a.length)[0]];
 // The harness: scripts and test helpers. Only the gates of these follow from the sources.
+// These name the files of the repository as data. A name in them is no test of that file.
+const INDEX=new Set(['scripts/test-select.cjs','tests/test-select.test.mjs']);
 const HARNESS=f=>/^(?:scripts|tests)\//.test(f)&&!TESTS.test(f);
 /** The files a gate names itself: its section of run-gate.cjs, its own script or its launcher for Windows. */
 function startOf(gate,read,known){
@@ -65,6 +67,7 @@ function reach(files,read){
  function refs(file){
   if(memo.has(file))return memo.get(file);
   const found=new Set();memo.set(file,found);if(!CODE.test(file))return found;
+  if(INDEX.has(file)){for(const f of INDEX)if(known.has(f))found.add(f);return found;}
   return namedIn(read(file),file,found);
  }
  function namedIn(text,file,found){

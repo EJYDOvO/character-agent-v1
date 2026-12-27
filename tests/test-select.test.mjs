@@ -27,6 +27,12 @@ test('a file no test reaches runs all; text and what only a native gate runs do 
   assert.deepEqual(select(named(['one'], files), graph, {widen: false}).tests, ['tests/direct.test.mjs']); assert.throws(() => named(['three'], files), /No such module: three/);
 });
 
+test('naming a file in the rules or in this test is no coverage: it still runs all', () => {
+  const extra = {...REPO, 'scripts/test-select.cjs': "RULES={'packages/three/':[],'scripts/lonely.cjs':[]}", 'packages/three/index.mjs': '', 'tests/test-select.test.mjs': "require('../scripts/test-select.cjs');pick('scripts/lonely.cjs','packages/three/index.mjs')"}, g = reach(Object.keys(extra), f => extra[f]);
+  for (const file of ['scripts/lonely.cjs', 'packages/three/index.mjs']) { const {all, tests} = select([file], g); assert.deepEqual([all, tests.length], [[file], 6], file); }
+  assert.deepEqual(names(select(['scripts/test-select.cjs'], g).tests), ['test-select']);
+});
+
 // ---- The real files of this repository.
 const root = path.resolve(import.meta.dirname, '..'), git = (dir, ...args) => execFileSync('git', args, {cwd: dir, encoding: 'utf8'});
 const own = git(root, 'ls-files', '-co', '--exclude-standard').trim().split('\n').filter(f => fs.existsSync(path.join(root, f))), real = reach(own, f => fs.readFileSync(path.join(root, f), 'utf8')), pick = (...changed) => select(changed, real);
@@ -49,6 +55,7 @@ test('permission, identity, storage, Schedule and the switch ask for the least s
 });
 
 test('no file of this repository but plain text is passed over in silence; one nobody knows is named', () => {
+  assert(real.get('tests/test-select.test.mjs').size < 5, 'this test does not vouch for the files it names');
   const silent = own.filter(f => { const {tests, qqtk, gates} = pick(f); return !tests.length && !qqtk && !gates.length; }); for (const f of silent) assert(/(?:\.md|LICENSE[^/]*|\.gitignore|\.png|\.jpe?g|\.svg|^licenses\/.*)$/.test(f), f);
   assert.deepEqual(own.filter(f => pick(f).manual.length), [], 'every file has a rule or belongs to a gate or a test'); for (const f of ['docs/STATUS.md', 'README.md', 'packages/character-work/README.md']) assert.deepEqual(pick(f), {tests: [], qqtk: false, all: [], gates: [], manual: []}, f);
   assert(pick('characters/template/rules.md').gates.length, 'the text of a character is no documentation');
