@@ -211,6 +211,13 @@ test('a refused topic is closed, now and for later', t => {
   assert.throws(() => w.add(service, {topic: '前任 近况'}), /不想/); assert.throws(() => w.start().act(w.agent, {action: 'add', topic: '前任', due_at: '2030-01-05T00:00:00Z'}), /不想/);
 });
 
+test('a refusal closes nothing of another character in the same record', t => {
+  const w = world(t), service = w.start(), mine = w.add(service, {topic: '前任'}).intent;
+  const saved = JSON.parse(fs.readFileSync(w.file, 'utf8')); saved.intents.push({...saved.intents[0], id: 'other', characterId: 'other'}); fs.writeFileSync(w.file, JSON.stringify(saved));
+  w.start().act(w.agent, {action: 'cancel', id: mine.id, revision: 1, never_again: true});
+  assert.deepEqual(JSON.parse(fs.readFileSync(w.file, 'utf8')).intents.map(i => [i.characterId === 'other', i.status]), [[false, 'cancelled'], [true, 'pending']]);
+});
+
 test('a change needs the current revision and starts the count anew', async t => {
   const w = world(t), service = w.start(), one = w.add(service, {due_at: '2030-01-02T23:30:00+08:00', note: '旧'}).intent; await w.to(service, '2030-01-02T15:31:00Z');
   const now = service.list()[0]; assert.equal(now.revision, 1, 'a check is not a change');

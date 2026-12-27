@@ -383,7 +383,9 @@ export class LongTasks {
   const unexecuted=run.executed!==false?undefined:run.status==='cancelled'?'已取消（本次触发尚未开始执行）':run.review==='session_budget'?`未执行：本次 Host 运行中的任务 Session 已达上限（${this.runSessionBudget}），Host 重启前本任务后续触发都不会执行，也不再逐次通知`:UNEXECUTED[run.review??run.reason]??'未执行，待检查';
   const labels={completed:'本轮执行结束（不等同于目标已独立验收）',needs_review:run.review==='no_result'?'执行结束，但没有可用的最终回复，待检查':'执行结束，工具报告异常，待检查',failed:'执行失败',interrupted:'执行中断，未自动重放',cancelled:'已取消'};
   const late=run.supplements?.filter(s=>s.state==='missed').length,notes=(late?`\n（有 ${late} 条补充没有赶上，本轮未处理）`:'')+(run.resultLength>KEPT?`\n（以上是开头部分，完整结果共 ${run.resultLength} 字，需要时可以让我取出来）`:'');
-  const result=await this.h.identity.notifyConversation(task.scope,{eventId:'long-task:'+run.id,kind,text:`[长期任务] ${run.title??task.title}\n${unexecuted??labels[run.status]}\n${run.result??''}`.slice(0,2900-notes.length)+notes});
+  // Handed over before a restart: its row stays as it is, also when this version would word it differently.
+  const eventId='long-task:'+run.id,earlier=this.h.identity.notificationStatus?.(task.scope,eventId);
+  const result=earlier?{status:earlier}:await this.h.identity.notifyConversation(task.scope,{eventId,kind,text:`[长期任务] ${run.title??task.title}\n${unexecuted??labels[run.status]}\n${run.result??''}`.slice(0,2900-notes.length)+notes});
   await this.h.runs.put(run.id,{...run,notification:result.status});
  }
  // DSH 0.2.2 view(): the entry, or a miss with `code`.
@@ -435,7 +437,7 @@ export class LongTasks {
    if(run.status==='running'){
     // The run's own Session: its per-run Session, or the historical task root.
     const log=await this.h.load(run.sessionId),end=(log.events??[]).find(e=>e.type==='turn/end'&&e.data.turn===run.turn);
-    const next={...run,...closeSupplements(run),status:end?.data.reason?.kind==='completed'?'needs_review':'interrupted',reason:'restart_recovery',endedAt:new Date().toISOString(),notification:'pending'};await this.h.runs.put(run.id,next);await this.notify(task,next);
+    const next={...run,...closeSupplements(run),status:task.state==='cancelled'?'cancelled':end?.data.reason?.kind==='completed'?'needs_review':'interrupted',reason:'restart_recovery',endedAt:new Date().toISOString(),notification:'pending'};await this.h.runs.put(run.id,next);await this.notify(task,next);
    }else if(run.notification==='pending')await this.notify(task,run);
   }
   if(orphans)this.h.warn?.(`${orphans} long task run(s) have no task in the ledger; left for inspection`);
