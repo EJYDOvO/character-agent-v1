@@ -20,19 +20,20 @@ const open = i => i.status === 'pending' || i.status === 'sending';
 export class Intents {
   constructor({file, characterId, now = Date.now}) {
     Object.assign(this, {file, characterId, now, broken: false});
-    this.state = {version: 1, lastInputAt: null, refusedTopics: [], settings: {mode: 'natural'}, intents: []};
+    this.state = {version: 1, lastInputAt: null, refusedTopics: [], settings: {mode: 'natural'}, nextTopicAt: null, activities: [], intents: []};
     try {
       const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (saved.version !== 1 || !Array.isArray(saved.intents) || !Array.isArray(saved.refusedTopics) || !saved.intents.every(valid)) throw Error('Unknown format');
-      this.state = {settings: this.state.settings, ...saved};
+      this.state = {...this.state, ...saved};
     } catch (error) { this.broken = error.code !== 'ENOENT'; }
   }
 
   list() { return this.state.intents.filter(i => i.characterId === this.characterId); }
   get(id) { return this.list().find(i => i.id === id); }
 
-  add({topic, note, dueAt, expiresAt, evidenceId}) {
-    const intent = {id: randomUUID(), characterId: this.characterId, evidenceId, createdAt: new Date(this.now()).toISOString(), ...this.#checked({topic, note, dueAt, expiresAt}), status: 'pending', ...FRESH, revision: 1};
+  /** own: thought of by the character itself, with what it looked up. */
+  add({topic, note, dueAt, expiresAt, evidenceId = null, own = false, query = null, found = []}) {
+    const intent = {id: randomUUID(), characterId: this.characterId, evidenceId, own, query, found, createdAt: new Date(this.now()).toISOString(), ...this.#checked({topic, note, dueAt, expiresAt}), status: 'pending', ...FRESH, revision: 1};
     if (this.list().filter(i => i.status === 'pending').length >= MAX_PENDING) throw Error(`At most ${MAX_PENDING} intents can wait at a time`);
     this.save({intents: [...this.state.intents, intent]});
     return intent;
