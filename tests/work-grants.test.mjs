@@ -51,6 +51,33 @@ test('approved once, the folder is writable until the grant ends', async t => {
   w.clock.now += 1; work.sync(agent); assert.deepEqual(writable(w), []);
 });
 
+const shownEnd = w => { const [, y, m, d, h, min, sec] = /到 (\d+)\/(\d+)\/(\d+) (\d+):(\d+):(\d+) 为止/.exec(w.asked.at(-1).reason).map(Number); return new Date(y, m - 1, d, h, min, sec).toISOString(); };
+
+test('a grant ends at the moment the Owner was shown, however long the answer took', async t => {
+  const w = world(t), work = w.start(), agent = w.agent('s1'), start = w.clock.now += 345; w.current.add('s1');
+  w.meanwhile = () => { w.clock.now += 50 * 60000; };
+  const result = await work.request(agent, {purpose: 'x', folders: [w.docs], hours: 1}, {});
+  assert.equal(result.expiresAt, shownEnd(w)); assert.equal(result.expiresAt, w.open().active()[0].expiresAt); assert(Date.parse(result.expiresAt) <= start + HOUR && Date.parse(result.expiresAt) > start + HOUR - 1000);
+  w.start(); w.clock.now = Date.parse(result.expiresAt) - 1; assert.equal(w.grants.active().length, 1, 'the same after a restart'); w.clock.now++; assert.deepEqual(w.grants.active(), []);
+  work.sync(agent); w.meanwhile = () => { w.clock.now += HOUR; }; const late = w.start();
+  await assert.rejects(late.request(agent, {purpose: 'x', folders: [w.docs], hours: 1}, {}), /already over/); assert.deepEqual(w.open().active(), []); assert.deepEqual(writable(w), []);
+});
+
+test('asked again: told the real end, asked only for more time, and one question at a time for a folder', async t => {
+  const w = world(t), work = w.start(), agent = w.agent('s1'), ask = (hours, folders = [w.docs]) => work.request(agent, {purpose: 'x', folders, ...(hours ? {hours} : {})}, {}); w.current.add('s1');
+  const first = await ask(2); w.clock.now += HOUR; const again = await ask(); assert.deepEqual([again.status, again.expiresAt], ['already_granted', first.expiresAt], 'not a new day'); assert.equal((await ask(1)).status, 'already_granted'); assert.equal(w.asked.length, 1);
+  const longer = await ask(5); assert.deepEqual([longer.status, w.asked.length, longer.expiresAt], ['granted', 2, shownEnd(w)]); assert.deepEqual(writable(w), [w.docs]);
+  const [only, ...more] = (await work.dispatch({operation: 'list'})).grants; assert.deepEqual([only.expiresAt, more], [longer.expiresAt, []], 'the longer one takes the place of the shorter one');
+  await work.dispatch({operation: 'revoke', id: only.id, revision: only.revision}); assert.deepEqual(writable(w), [], 'so taking it back closes the folder');
+  let answer; w.meanwhile = () => new Promise(resolve => { answer = resolve; }); const waiting = ask(1), second = await ask(3, [w.other, w.docs]); assert.equal(second.status, 'already_asked'); assert.equal(w.asked.length, 3);
+  answer(); assert.equal((await waiting).status, 'granted'); w.meanwhile = undefined; assert.equal((await ask(3, [w.other, w.docs])).status, 'granted', 'free again after the answer');
+});
+
+test('a grant given back while a new question is open stays given back unless the new one is approved', async t => {
+  const w = world(t), work = w.start(), agent = w.agent('s1'); w.current.add('s1'); await work.request(agent, {purpose: 'x', folders: [w.docs], hours: 1}, {});
+  w.meanwhile = () => work.release(agent, {}); w.answer = 'rejected'; assert.equal((await work.request(agent, {purpose: 'x', folders: [w.docs], hours: 9}, {})).status, 'rejected'); assert.deepEqual([writable(w), w.open().active()], [[], []]);
+});
+
 test('any other answer grants and stores nothing', async t => {
   const w = world(t), work = w.start(), agent = w.agent('s1'); w.current.add('s1');
   for (const answer of ['rejected', 'cancelled', 'unavailable']) {

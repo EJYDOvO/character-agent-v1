@@ -9,6 +9,9 @@ import {dirname} from 'node:path';
 export const SHARED_LIMIT = 50, SHARED_LENGTH = 300, CATEGORIES = {basic: '基本情况', preference: '长期偏好', work: '工作资料'};
 const COLUMNS = 'id,text,category,sourceCharacterId,sourceMemoryId,sourceRevision,sharedAt,revokedAt,expiresAt';
 const now = () => new Date().toISOString();
+// The Owner allowed certain words until a certain moment. Nothing that happens to the source memory may widen that.
+const same = (a, b) => { const [x, y] = [a, b].map(text => text.normalize('NFKC').trim().replace(/[。.！!]+$/u, '')); return x === y; };
+const earlier = (a, b) => (a && b ? (a < b ? a : b) : a ?? b ?? null);
 
 export class SharedFacts {
   #db;
@@ -24,11 +27,20 @@ export class SharedFacts {
   list([principal, , project]) {
     return this.#db.prepare(`SELECT ${COLUMNS} FROM shared_facts WHERE principal=? AND project=? AND revokedAt IS NULL AND (expiresAt IS NULL OR expiresAt>?) ORDER BY sharedAt DESC, id`).all(principal, project, now());
   }
+  /** The entry that already covers this memory as it is now. */
+  known(scope, memory) {
+    const fact = this.#mine(scope, memory.id), until = memory.expires_at ?? null;
+    return fact && fact.text === memory.statement && earlier(fact.expiresAt, until) === until ? fact : undefined;
+  }
+  /** Only with a fresh permission of the Owner for this very memory. */
   add(scope, memory, category) {
-    const [principal, character, project] = scope, list = this.list(scope), known = list.find(f => f.sourceCharacterId === character && f.sourceMemoryId === memory.id);
+    const [principal, character, project] = scope, known = this.known(scope, memory);
     if (known) return known;
     if (memory.statement.length > SHARED_LENGTH) throw Error(`A shared fact holds at most ${SHARED_LENGTH} characters`);
-    if (list.length >= SHARED_LIMIT) throw Error(`At most ${SHARED_LIMIT} facts can be shared; withdraw one first`);
+    this.#sweep(scope);
+    const old = this.#mine(scope, memory.id);
+    if (old) this.revoke(scope, old.id);
+    if (this.list(scope).length >= SHARED_LIMIT) throw Error(`At most ${SHARED_LIMIT} facts can be shared; withdraw one first`);
     const id = 'shared:' + randomUUID();
     this.#db.prepare(`INSERT INTO shared_facts(principal,project,${COLUMNS}) VALUES(?,?,?,?,?,?,?,?,?,NULL,?)`).run(principal, project, id, memory.statement, category, character, memory.id, memory.revision, now(), memory.expires_at ?? null);
     return this.list(scope).find(f => f.id === id);
@@ -42,18 +54,23 @@ export class SharedFacts {
   /** `source(id)` gives the memory as this character now holds it, null once it is no longer valid, undefined when unknown here. */
   settle(scope, source) {
     const [principal, character, project] = scope;
+    this.#sweep(scope);
     for (const fact of this.#db.prepare(`SELECT ${COLUMNS} FROM shared_facts WHERE principal=? AND project=? AND sourceCharacterId=? AND revokedAt IS NULL`).all(principal, project, character)) {
       const memory = source(fact.sourceMemoryId);
       if (memory === undefined) continue;
-      if (!memory || memory.statement !== fact.text) this.revoke(scope, fact.id);
-      else if ((memory.expires_at ?? null) !== fact.expiresAt) this.#db.prepare('UPDATE shared_facts SET expiresAt=? WHERE id=?').run(memory.expires_at ?? null, fact.id);
+      if (!memory || !same(memory.statement, fact.text)) this.revoke(scope, fact.id);
+      else if (earlier(memory.expires_at, fact.expiresAt) !== fact.expiresAt) this.#db.prepare('UPDATE shared_facts SET expiresAt=? WHERE id=?').run(memory.expires_at, fact.id);
     }
   }
-  /** The memory was merged into a near-identical one; the entry follows it. */
+  /** The memory was merged into another one. The entry follows only if that one says the same, with the words and the end the Owner allowed. */
   follow(scope, from, memory) {
-    const [, character] = scope, mine = this.list(scope).filter(f => f.sourceCharacterId === character), old = mine.find(f => f.sourceMemoryId === from);
-    if (!old || mine.some(f => f.sourceMemoryId === memory.id)) return;
-    this.#db.prepare('UPDATE shared_facts SET sourceMemoryId=?,sourceRevision=?,text=?,expiresAt=? WHERE id=?').run(memory.id, memory.revision, memory.statement, memory.expires_at ?? null, old.id);
+    this.#sweep(scope);
+    const old = this.#mine(scope, from);
+    if (!old || this.#mine(scope, memory.id) || !same(old.text, memory.statement)) return; // settled as withdrawn: its source is gone
+    this.#db.prepare('UPDATE shared_facts SET sourceMemoryId=?,sourceRevision=?,expiresAt=? WHERE id=?').run(memory.id, memory.revision, earlier(memory.expires_at, old.expiresAt), old.id);
   }
+  #mine(scope, memoryId) { return this.list(scope).find(f => f.sourceCharacterId === scope[1] && f.sourceMemoryId === memoryId); }
+  /** What has ended is withdrawn like anything else: its text is erased. */
+  #sweep([principal, , project]) { const at = now(); this.#db.prepare("UPDATE shared_facts SET revokedAt=?,text='' WHERE principal=? AND project=? AND revokedAt IS NULL AND expiresAt<=?").run(at, principal, project, at); }
   close() { this.#db.close(); }
 }

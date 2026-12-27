@@ -27,7 +27,7 @@ export function controller(memory,identity,{writable=false}={}){
   // This endpoint is admitted only for the authenticated native Host owner.
   // Its input is a new explicit management action, not a forged QQ event.
   const source={sessionId:c.sessionId,eventSeq:0,messageId:'inspector:'+randomUUID(),origin:'direct_user',channel:'memory-inspector',quote:operation==='correct'?statement:operation+':'+id,confirmedAt:new Date().toISOString()};
-  if(operation==='share'){if(memory.get(c,id).revision!==revision)throw Error('Revision conflict');return memory.share(c,id,{category,source});}
+  if(operation==='share')return memory.share(c,id,{category,source,revision});
   if(operation==='forget')return memory.forget(c,id,revision);
   if(operation==='correct')return memory.correct(c,id,statement,revision,source);
   if(operation==='confirm')return memory.confirm(c,id,revision,source);

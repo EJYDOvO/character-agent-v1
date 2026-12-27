@@ -17,13 +17,19 @@ export class WorkService {
    *   register: (session: object, folder: string) => () => void, tasks: WorkTasks, workspaceOf: (session: object) => string,
    *   memory: () => object | undefined, background: () => object | undefined}} parts  the last two are optional plugins, looked up when used
    */
-  constructor(parts) { Object.assign(this, parts); this.held = new Map(); }
+  constructor(parts) { Object.assign(this, parts); this.held = new Map(); this.asking = new Set(); }
 
   async request(agent, args, {callId, signal} = {}) {
     this.#owner(agent);
-    const plan = this.grants.plan(args), open = new Set(this.grants.writable());
-    if (plan.folders.every(folder => open.has(folder))) { this.sync(agent); return {status: 'already_granted', folders: plan.folders}; }
-    const until = new Date(this.grants.now() + plan.hours * 3600000).toLocaleString('zh-CN');
+    const plan = this.grants.plan(args), granted = this.grants.until(plan.folders);
+    // Shown to the second, so it is granted to the second.
+    const end = new Date(Math.floor((this.grants.now() + plan.hours * 3600000) / 1000) * 1000), expiresAt = end.toISOString();
+    if (granted && (args.hours === undefined || granted >= expiresAt)) { this.sync(agent); return {status: 'already_granted', folders: plan.folders, expiresAt: granted}; }
+    if (plan.folders.some(folder => this.asking.has(folder))) return {status: 'already_asked', folders: plan.folders, note: 'Owner 还没有回答上一次申请。等他回答，不要重复申请。'};
+    for (const folder of plan.folders) this.asking.add(folder);
+    try { return await this.#ask(agent, args, plan, end.toLocaleString('zh-CN'), expiresAt, {callId, signal}); } finally { for (const folder of plan.folders) this.asking.delete(folder); }
+  }
+  async #ask(agent, args, plan, until, expiresAt, {callId, signal}) {
     const reason = `允许角色写入下面的文件夹（包括里面的全部内容），到 ${until} 为止：\n${plan.folders.join('\n')}\n用途：${plan.purpose}`;
     const outcome = await this.approval.request({agent, toolName: 'work_grant', ...(callId === undefined ? {} : {callId}), reason, ...(signal ? {signal} : {})});
     if (outcome !== 'allowed-once') return {status: outcome, folders: plan.folders, note: '没有得到授权。停下来告诉用户，不要改用其他办法写入；用户再次要求时才重新申请。'};
@@ -31,7 +37,7 @@ export class WorkService {
     this.#owner(agent);
     const again = this.grants.plan(args);
     if (JSON.stringify(again.folders) !== JSON.stringify(plan.folders)) throw Error('A folder changed while waiting for approval; nothing was granted');
-    const grant = this.grants.add(args);
+    const grant = this.grants.add(args, expiresAt);
     this.sync(agent);
     return {status: 'granted', folders: plan.folders, expiresAt: grant.expiresAt};
   }

@@ -298,6 +298,7 @@ export class LayeredMemory extends MemoryStore {
     if(['direct_user','verified_tool'].includes(source?.origin)&&!source.originalSessionId)this.admit(ctx,{...source,text:source.text??source.quote??candidate.statement});
     const p=this.policy(ctx),e=this.db.prepare('SELECT status FROM experiences WHERE scope=? AND source_key=?').get(p.key,sourceKey(source));if(e&&e.status!=='active')throw Error('Retired evidence cannot regenerate memory');
     if(this.blocked(JSON.parse(p.key),validateStatement(candidate.statement),source))throw Error('Retired root-scope memory cannot be resurrected');
+    if(source.toolEventSeq!==undefined&&this.#told(ctx,candidate.statement,source))throw Error('这是共享资料，所有角色本来就能看到，不要另存一份');
     const row=this.#revive(super.remember(ctx,candidate,source),this.db.prepare('SELECT at FROM experiences WHERE scope=? AND source_key=?').get(p.key,sourceKey(source))?.at);this.#link(ctx,row,source);this.#markConflict(ctx,row);this.#clearProjection(ctx);return row;
   });}
   // ---- Lessons from work. Only the Host calls these, with a run whose result was checked (character-work/review.mjs).
@@ -332,16 +333,25 @@ export class LayeredMemory extends MemoryStore {
   }
   /** Facts every character of this Owner knows, newest first. */
   sharedFacts(ctx){if(!this.#shared)return [];this.#settleShared(ctx);return this.#shared.list(JSON.parse(this.policy(ctx).key));}
-  /** Whether the message `source` is among the evidence of this memory. */
-  supports(ctx,id,source){const {row}=this.#resolve(ctx,id),p=this.policy(ctx);return this.#valid(row,ctx)&&!!this.db.prepare("SELECT 1 FROM memory_evidence l JOIN experiences e ON e.id=l.evidence_id WHERE l.memory_id=? AND e.scope=? AND e.source_key=? AND e.status='active'").get(id,p.key,sourceKey(source));}
-  /** Let every character know one memory. `source` is the Owner's own request, checked by the Host. */
-  share(ctx,id,{category,source}={}){
+  // A fact another character shared: a private copy of it would outlive its withdrawal. When the Owner says it here too, it is this character's own.
+  #told(ctx,statement,source){
+    const {key}=this.policy(ctx),own=JSON.parse(key)[1],heard=this.db.prepare('SELECT body FROM experiences WHERE scope=? AND source_key=?').get(key,sourceKey(source))?.body.toLowerCase()??'';
+    return this.sharedFacts(ctx).some(f=>{const words=selectiveRecallTerms(f.text.slice(0,200));return f.sourceCharacterId!==own&&similarity(f.text,statement)>=0.6&&words.filter(w=>heard.includes(w)).length<words.length/2;});
+  }
+  /** Whether this memory, at this revision, may be shared at all; `known` is the entry that already covers it. */
+  shareable(ctx,id,{category,revision}={}){
     const p=this.policy(ctx,'write');if(!this.#shared)throw Error('Sharing between characters is not enabled');
-    this.evidence(ctx,source);if(source.origin!=='direct_user')throw Error('Only the Owner can share a memory');
     if(!Object.hasOwn(CATEGORIES,category??''))throw Error('Unknown shared category');
-    const {row,purpose}=this.#resolve(ctx,id);if(!this.#valid(row,ctx))throw Error('Invalidated or expired memory cannot be shared');
+    const {row,purpose}=this.#resolve(ctx,id);if(revision!==undefined&&row.revision!==revision)throw Error('Revision conflict: read the memory again');
+    if(!this.#valid(row,ctx))throw Error('Invalidated or expired memory cannot be shared');
     if(!['general','user'].includes(purpose))throw Error('A '+purpose+' memory belongs to this character alone');
-    this.#settleShared(ctx);return this.#shared.add(JSON.parse(p.key),row,category);
+    this.#settleShared(ctx);return {memory:this.#public(row),known:this.#shared.known(JSON.parse(p.key),row)};
+  }
+  /** Let every character know one memory. `source` is the Owner's own permission for this revision, checked by the Host. */
+  share(ctx,id,{category,source,revision}={}){
+    const {memory}=this.shareable(ctx,id,{category,revision});
+    this.evidence(ctx,source);if(source.origin!=='direct_user')throw Error('Only the Owner can share a memory');
+    return this.#shared.add(JSON.parse(this.policy(ctx).key),memory,category);
   }
   /** Any character of the same Owner can withdraw a shared fact; the source memory itself stays. */
   unshare(ctx,id){const p=this.policy(ctx,'write');if(!this.#shared)throw Error('Sharing between characters is not enabled');return this.#shared.revoke(JSON.parse(p.key),id);}

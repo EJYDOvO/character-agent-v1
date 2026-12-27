@@ -39,12 +39,26 @@ export class Grants {
     return {purpose: text, folders: real, hours};
   }
 
-  add(request) {
-    const {purpose, folders, hours} = this.plan(request), at = this.now();
+  /** Until when every one of these folders may be written without asking again; undefined when one may not. */
+  until(folders) {
+    const open = new Set(this.writable()), ends = folders.map(folder => this.active().filter(g => g.roots.some(r => r.path === folder)).map(g => g.expiresAt).sort().at(-1));
+    return folders.every(folder => open.has(folder)) ? ends.sort()[0] : undefined;
+  }
+
+  /** expiresAt: the end the Owner was shown. It counts, not the moment of the answer. */
+  add(request, expiresAt) {
+    const {purpose, folders, hours} = this.plan(request), at = this.now(), end = expiresAt ?? new Date(at + hours * 3600000).toISOString();
+    if (Date.parse(end) <= at) throw Error('The time asked for is already over; nothing was granted');
     if (this.active().length >= MAX_ACTIVE) throw Error('Too many folder grants in force; release some first');
     const grant = {id: randomUUID(), characterId: this.characterId, purpose, roots: folders.map(folder => ({path: folder, access: 'write'})),
-      approvedBy: 'owner', approvedAt: new Date(at).toISOString(), expiresAt: new Date(at + hours * 3600000).toISOString(), revokedAt: null, revision: 1};
-    this.#save([...this.records, grant]);
+      approvedBy: 'owner', approvedAt: new Date(at).toISOString(), expiresAt: end, revokedAt: null, revision: 1};
+    // One grant for a folder where the new one covers the old: taking it back then really closes the folder.
+    const live = new Set(this.active()), covered = r => folders.includes(r.path);
+    this.#save([...this.records.map(g => {
+      if (!live.has(g) || g.expiresAt > end || !g.roots.some(covered)) return g;
+      const roots = g.roots.filter(r => !covered(r));
+      return {...g, ...(roots.length ? {roots} : {revokedAt: grant.approvedAt}), revision: g.revision + 1};
+    }), grant]);
     return grant;
   }
 
