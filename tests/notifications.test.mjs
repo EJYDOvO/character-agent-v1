@@ -34,7 +34,7 @@ test('ambiguous send is unknown and is never blindly retried',async()=>{const f=
 test('restart sends pending exactly once and quarantines interrupted sending',async()=>{let f=fixture();const directory=f.directory;f.service.attach(f.runtime);await f.runtime.manager.getOrCreate('c2c','owner','owner',{scope:'c2c',targetId:'owner'});const conversation=f.service.forSession('session').conversationId;f.dispose();const db=new DatabaseSync(join(directory,'state.sqlite'));for(const status of ['pending','sending'])db.prepare('INSERT INTO outbox VALUES(?,?,?,?,?,?)').run(status,'task_completed',conversation,'[测试] '+status,status,new Date().toISOString());db.close();f=fixture(directory);try{f.service.attach(f.runtime);await new Promise(r=>setImmediate(r));await f.runtime.manager.getOrCreate('c2c','owner','owner',{scope:'c2c',targetId:'owner'});const rows=f.service.inspect(f.service.forSession('session'));assert.equal(rows.find(r=>r.id==='pending').status,'sent');assert.equal(rows.find(r=>r.id==='sending').status,'unknown');assert.equal(f.calls.length,1);}finally{f.dispose();}});
 test('detach while restore awaits cannot issue a trusted capability',async()=>{const f=fixture();let resolve;const original=f.runtime.manager.getOrCreate;f.runtime.manager.getOrCreate=()=>new Promise(r=>resolve=r);const detach=f.service.attach(f.runtime);try{const pending=f.runtime.manager.getOrCreate('c2c','owner','owner',{scope:'c2c',targetId:'owner'});detach();resolve(await original.call(f.runtime.manager));await assert.rejects(pending,/detached/);assert.throws(()=>f.service.forSession('session'),/not bound/);}finally{f.dispose();}});
 test('explicit correction admission retains Owner validation and raw evidence, then revokes on detach',async()=>{
- const f=fixture(),evidence=[];f.service.onIngress((_h,e)=>evidence.push(e));const detach=f.service.attach(f.runtime),admit=f.runtime.manager.admitInteractionInput;
+ const f=fixture(),evidence=[],heard=[];f.service.onIngress((_h,e)=>evidence.push(e));f.service.onOwnerInput(time=>heard.push(time));const detach=f.service.attach(f.runtime),admit=f.runtime.manager.admitInteractionInput;
  try{
   await assert.rejects(()=>admit({message:{kind:'c2c',senderId:'other',content:'更正：假来源'}}),/Owner/);
   const record=await admit({message:{kind:'c2c',senderId:'owner',messageId:'correction-1',content:'更正：保留原文件'},state:{injected:'错误内容'}});
@@ -42,6 +42,8 @@ test('explicit correction admission retains Owner validation and raw evidence, t
   assert.throws(()=>capture(record,{platform:'forged'}),/Untrusted/);
   capture(record,{platform:'qq-official',adapter:'qq-official-gateway',accountId:'app',conversation:{type:'direct',id:'owner'},sender:{id:'owner'},message:{id:'correction-1',text:'更正：保留原文件'}});
   assert.equal(evidence.length,1);assert.equal(evidence[0].text,'更正：保留原文件');assert.equal(evidence[0].origin,'direct_user');
+  capture(record,{platform:'qq-official',adapter:'qq-official-gateway',accountId:'app',conversation:{type:'direct',id:'owner'},sender:{id:'owner'},message:{id:'picture-1',text:''}});
+  assert.equal(evidence.length,1,'a picture without words is no evidence');assert.equal(heard.length,2,'but the Owner did write');
   detach();assert.equal(f.runtime.manager.admitInput,undefined);assert.throws(()=>capture(record,{}),/detached/);assert.equal(f.runtime.manager.admitInteractionInput,undefined);await assert.rejects(()=>admit({message:{kind:'c2c',senderId:'owner'}}),/detached/);
  }finally{f.dispose();}
 });

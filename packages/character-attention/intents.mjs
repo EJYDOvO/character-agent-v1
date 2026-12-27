@@ -14,6 +14,11 @@ export function moment(text, name) {
 }
 
 export const clean = text => text.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').trim();
+function topicOf(value) {
+  const text = typeof value === 'string' ? clean(value) : '';
+  if (!text || text.length > MAX_TOPIC) throw Error(`topic must be 1 to ${MAX_TOPIC} characters`);
+  return text;
+}
 // Not over yet: waiting for its time, or a message on its way.
 const open = i => i.status === 'pending' || i.status === 'sending';
 
@@ -46,13 +51,15 @@ export class Intents {
     return this.put({...old, ...next, ...FRESH, revision: old.revision + 1});
   }
 
-  cancel(id, revision, {neverAgain = false} = {}) {
-    const intent = this.#open(id, revision), hit = i => i.id === id || (neverAgain && i.characterId === this.characterId && i.status === 'pending' && sameTopic(i.topic, intent.topic));
+  cancel(id, revision) { const intent = this.#open(id, revision); return this.put({...intent, status: 'cancelled', revision: intent.revision + 1}); }
+
+  /** The Owner does not want to be asked about this: whatever waits with this topic ends, what was sent stays on record. */
+  refuse(text) {
+    const topic = topicOf(text), hit = i => i.characterId === this.characterId && i.status === 'pending' && sameTopic(i.topic, topic);
     this.save({
       intents: this.state.intents.map(i => (hit(i) ? {...i, status: 'cancelled', revision: i.revision + 1} : i)),
-      ...(neverAgain ? {refusedTopics: [...new Set([...this.state.refusedTopics, intent.topic])].slice(-MAX_REFUSED)} : {}),
+      refusedTopics: [...new Set([...this.state.refusedTopics, topic])].slice(-MAX_REFUSED),
     });
-    return this.get(id);
   }
 
   /** Stores the outcome of a check, or a changed intent. */
@@ -68,18 +75,21 @@ export class Intents {
     this.state = next;
   }
 
-  #open(id, revision) {
+  /** The intent as it was shown; ended ones too. */
+  current(id, revision) {
     const intent = this.get(id);
     if (!intent) throw Error('No such intent');
-    if (intent.status !== 'pending') throw Error('This intent has ended');
     if (intent.revision !== revision) throw Error('Revision conflict: read the intents again');
     return intent;
   }
+  #open(id, revision) {
+    if (this.get(id) && this.get(id).status !== 'pending') throw Error('This intent has ended');
+    return this.current(id, revision);
+  }
 
   #checked({topic, note = '', dueAt, expiresAt}, {moved = true} = {}) {
-    const text = typeof topic === 'string' ? clean(topic) : '', now = this.now();
+    const text = topicOf(topic), now = this.now();
     if (typeof note !== 'string' || clean(note).length > MAX_NOTE) throw Error(`note must be at most ${MAX_NOTE} characters`);
-    if (!text || text.length > MAX_TOPIC) throw Error(`topic must be 1 to ${MAX_TOPIC} characters`);
     if (this.state.refusedTopics.some(refused => sameTopic(refused, text))) throw Error('Owner 说过不想被问起这个话题');
     const due = moment(dueAt, 'due_at'), end = expiresAt === undefined ? due + DAY : moment(expiresAt, 'expires_at');
     if (moved && (due <= now || due > now + MAX_AHEAD)) throw Error('due_at must lie in the next 90 days');

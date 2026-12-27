@@ -49,7 +49,7 @@ export function apply(ctx,config) {
  const diagnostics={emit(component,event,fields){try{const view=runtime?.diagnostics??ctx.get?.('agentIO')?.diagnostics?.scope(diagnosticContext);view?.emit(component,event,{conversation:diagnosticContext.conversation,...fields});}catch{}}};
  const outbox=createOutbox({db,key:resolve(config.stateFile),logger:ctx.logger,diagnostics});
  const successfulAuthorization=successSampler();
- let runtime,detach,closed=false,auditing,proactive,gatewayEpoch=0,connection={state:'detached',at:null};const listeners=new Set(),bound=new Set(),inputs=new Map();
+ let runtime,detach,closed=false,auditing,proactive,gatewayEpoch=0,connection={state:'detached',at:null};const listeners=new Set(),spoken=new Set(),bound=new Set(),inputs=new Map();
  function isCurrentId(id){
   if(closed||!runtime||!gatewayValid(runtime))return false;
   const manager=runtime.manager,record=[...manager.records()].find(r=>r.scope==='c2c'&&r.peerId===binding.ownerId&&r.sessionId===id);
@@ -168,6 +168,8 @@ export function apply(ctx,config) {
   latestInput(trusted){authorize(trusted,'read');return inputs.get(trusted.sessionId);},
   route(trusted){authorize(trusted,'read');const manager=runtime.manager,state=manager.ownershipState(manager.sessionKey('c2c',binding.ownerId));return {conversation:trusted.conversationId,session:state.sessionId,generation:state.generation,automaticRotation:runtime.config.sessionLifecycle?.enabled===true,scheduleTarget:'original_session',blockers:state.blocker?[state.blocker]:[]};},
   onIngress(fn){listeners.add(fn);return()=>listeners.delete(fn);},
+  // Every message the Owner sends, a picture without words too: only that it came, and when.
+  onOwnerInput(fn){spoken.add(fn);return()=>spoken.delete(fn);},
   attach(value){
    if(closed||runtime)throw Error('Duplicate Character QQ gateway');validateGateway(value.config);
    if(value.platform!==undefined&&(value.platform!=='qq-official'||value.adapter!=='qq-official-gateway'||value.accountId!==binding.appId))throw Error('Foreign Gateway identity');
@@ -213,6 +215,7 @@ export function apply(ctx,config) {
     if(input.conversation.id!==binding.ownerId||input.sender?.id!==binding.ownerId)throw Error('Untrusted Owner input');
     if(!manager.isCurrentSession(record))throw Error('Superseded QQ input');
     const trusted=forSession(record.sessionId),msg=input.message;
+    for(const fn of spoken)try{fn(Date.now());}catch{ctx.logger?.warn('Owner input time not recorded');}
     if(typeof msg?.text==='string'&&msg.text.trim()&&msg.id){
      const evidence=Object.freeze({sessionId:record.sessionId,eventSeq:record.agent.session.seq,origin:'direct_user',receivedAt:Date.now(),messageId:msg.id,text:msg.text.slice(0,8000)});
      inputs.set(record.sessionId,evidence);

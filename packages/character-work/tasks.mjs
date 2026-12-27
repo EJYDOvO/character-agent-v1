@@ -72,7 +72,7 @@ export class WorkTasks {
       throw error;
     }
     // Stopped, or its folder taken back, while it was starting: it must not go on unseen.
-    if (run.stopping || this.closing || !this.roots(task.childSessionId)) {
+    if (!this.roots(task.childSessionId)) {
       run.stopping = true;
       void run.dispose().catch(() => {});
       throw Error('任务在启动时被停止，或产出文件夹的授权已经收回');

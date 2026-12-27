@@ -30,12 +30,13 @@ export function sameTopic(a, b) {
 }
 
 /**
- * @param {{status: string, topic: string, dueAt: string, expiresAt: string}} intent
+ * @param {{status: string, topic: string, own?: boolean, dueAt: string, expiresAt: string}} intent
  * @param {{now: number, timeZone: string, quiet: {from: string, to: string} | null, lastInputAt: number | null, contacts: number[],
  *   refusedTopics: string[], dailyLimit: number, minIntervalMs: number, quietAfterTalkMs: number, maxUnanswered: number,
- *   silent?: boolean, busy?: boolean, refusedAt?: number}} context
+ *   silent?: boolean, busy?: boolean, refusedAt?: number, ownTopics?: boolean}} context
  *   contacts: when the Owner was contacted before; lastInputAt: when the Owner last wrote;
- *   silent: the Owner wants no contacts; busy: the character is working; refusedAt: when QQ last refused one
+ *   silent: the Owner wants no contacts; busy: the character is working; refusedAt: when QQ last refused one;
+ *   ownTopics: false when the character may not bring up topics of its own
  * @returns {{allow: boolean, reason: string, retryAt?: number}} no retryAt: this intent is over
  */
 export function evaluate(intent, context) {
@@ -43,6 +44,7 @@ export function evaluate(intent, context) {
   if (intent.status !== 'pending') return no('not_pending');
   if (now >= Date.parse(intent.expiresAt)) return no('expired');
   if (context.refusedTopics.some(topic => sameTopic(topic, intent.topic))) return no('topic_refused');
+  if (intent.own && context.ownTopics === false) return no('topics_off');
   if (now < Date.parse(intent.dueAt)) return no('not_due', Date.parse(intent.dueAt));
   // Changing the setting clears the wait.
   if (context.silent) return no('silent', now + 15 * MINUTE);

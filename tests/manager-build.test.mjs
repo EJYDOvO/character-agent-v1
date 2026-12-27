@@ -142,7 +142,7 @@ test('manager on wires the runtime persona', () => {
     profileFile: `${DATA}/profiles/desktop/cordis.patch.yml`,
   }});
   assert.deepEqual(built.host('character-console').config, {directory: current, root: DATA, rolePresets: []});
-  assert.equal(built.host('character-work').config.directory, current); assert.deepEqual(built.host('character-attention').config, {directory: current, compiledFile: current + '/compiled.json'});
+  assert.equal(built.host('character-work').config.directory, current); assert.deepEqual(built.host('character-attention').config, {directory: current, compiledFile: current + '/compiled.json', contactTimes: `${DATA}/account/attention-contacts.json`});
   assert.equal(built.manifest.card, null);
   assert.equal(built.manifest.characterId, null);
   assert.equal(built.manifest.characterManager, true);
