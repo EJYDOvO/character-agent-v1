@@ -183,7 +183,7 @@ test('tool errors and turn errors use the same ordered path with their own event
 });
 test('a tool failure is mentioned only when the Turn ends without it being put right, in plain words',async()=>{
  const said=async run=>{const g=gateway();g.ev.turn();run(g.ev);await tick();const early=g.bot.sent.length;g.ev.end();await tick();assert.equal(early,0,'nothing while the character may still put it right');return g.bot.sent.map(s=>s.content);};
- const a={args:{file_path:'/Users/x/a.md'}},b={args:{file_path:'C:\\x\\b.md'}};
+ const a={args:{file_path:'/work/x/a.md'}},b={args:{file_path:'C:\\x\\b.md'}};
  assert.deepEqual(await said(ev=>{ev.tool('write','FS_SANDBOX_DENIED',1,a);ev.tool('write','SANDBOX_ESCALATION_INVALID_ARGUMENT',1,a);ev.tool('write',undefined,1,a);}),[],'put right by the character');
  assert.deepEqual(await said(ev=>{ev.tool('write','FS_SANDBOX_DENIED',1,a);ev.tool('edit',undefined,1,a);}),[],'the file was changed in the end');
  assert.deepEqual(await said(ev=>{ev.tool('write',undefined,1,a);ev.tool('write','FS_SANDBOX_DENIED',1,a);}),['⚠️ 这一步没有做成\n写文件 `a.md`：没有权限访问这个位置'],'an earlier success does not hide a later failure');
