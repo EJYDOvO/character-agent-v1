@@ -7,6 +7,7 @@ import path from 'node:path';
 import {Hearing} from './hearing.mjs';
 import {Materials} from './materials.mjs';
 import {bundledPython, programs} from './programs.mjs';
+import {Reports} from './report.mjs';
 import {Screen} from './screen.mjs';
 import {Speaking} from './speaking.mjs';
 import {Videos} from './video.mjs';
@@ -22,7 +23,7 @@ export const inject = ['subprocess', 'sandboxPolicy', 'approval'];
 export function apply(ctx, {cache, voices, directory, voice = {}} = {}) {
   for (const [key, value] of Object.entries({cache, voices, directory})) if (typeof value !== 'string' || !path.isAbsolute(value)) throw Error('Invalid character media option: ' + key);
   for (const folder of [cache, voices]) fs.mkdirSync(folder, {recursive: true, mode: 0o700});
-  const hearing = new Hearing({speech: () => ctx.get('speechToText')}), run = programs(ctx.subprocess), videos = new Videos({run, cache});
+  const hearing = new Hearing({speech: () => ctx.get('speechToText')}), run = programs(ctx.subprocess), videos = new Videos({run, cache}), python = bundledPython();
   void videos.tidy();
   // What a crash left behind.
   for (const left of fs.readdirSync(voices)) if (/\.(wav|txt)$/.test(left)) fs.rmSync(path.join(voices, left), {force: true});
@@ -35,7 +36,7 @@ export function apply(ctx, {cache, voices, directory, voice = {}} = {}) {
   ctx.provide('voiceTranscriber', hearing);
   ctx.provide('characterMedia', {
     screen: process.platform === 'darwin' ? new Screen({run, approval: ctx.approval, isCurrent: agent => ctx.get('characterIdentity')?.isCurrentAgent(agent) === true}) : undefined,
-    hearing, speaking, materials: new Materials({run, videos, hearing, python: bundledPython()}),
+    hearing, speaking, materials: new Materials({run, videos, hearing, python}), reports: new Reports({run, python, office: () => ctx.get('officeKit'), log}),
     workspaceOf: session => ctx.sandboxPolicy.resolve({session}).workspaceRoot,
   });
 }

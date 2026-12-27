@@ -22,13 +22,13 @@ export class Hearing {
 
   /**
    * @param {string | Uint8Array} recording a WAV file or its bytes, at any rate
-   * @returns {Promise<{start: number, text: string}[]>} what is said, by piece of at most two minutes; `start` in seconds
+   * @returns {Promise<{start: number, text: string}[]>} what is said, by piece of at most `seconds`; `start` in seconds
    */
-  async pieces(recording, {signal, timeoutMs = this.timeoutMs} = {}) {
+  async pieces(recording, {signal, timeoutMs = this.timeoutMs, seconds} = {}) {
     const speech = this.speech(), local = this.#local();
     if (!local || !this.ready()) throw Error('No local speech recognition');
     const bytes = typeof recording === 'string' ? await fs.readFile(recording, {signal}) : recording, out = [];
-    for (const {start, audio} of speechPieces(bytes)) {
+    for (const {start, audio} of speechPieces(bytes, seconds)) {
       const limit = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]);
       const {text} = await speech.transcribe(speech.resolve({audio, providerId: local.id, language: 'auto'}), limit);
       if (text.trim()) out.push({start, text: text.trim()});

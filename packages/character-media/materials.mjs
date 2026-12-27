@@ -47,7 +47,8 @@ export class Materials {
     return report({
       材料: `${path.basename(file)}（PDF，共 ${total} 页）`, 来自: 'PDF 里的文字',
       读了: `第 ${first}–${last} 页` + (last < Math.min(number(to, total), total) ? `；还没读第 ${last + 1}–${total} 页，接着读用 from="${last + 1}"` : ''),
-      没读到: [bad && `第 ${bad} 页损坏`, empty && `第 ${empty} 页没有文字，可能是扫描件或图片，可以加载 office 技能后用 document_render 看`, cut && `第 ${cut} 页太长，只有前面一部分`].filter(Boolean).join('；'),
+      没读到: [bad && `第 ${bad} 页损坏`, empty && `第 ${empty} 页没有文字，可能是扫描件或图片`, cut && `第 ${cut} 页太长，只有前面一部分`].filter(Boolean).join('；'),
+      建议: empty ? '没有文字的页，可以加载 office 技能后用 document_render 看' : '',
     }, pages.filter(p => p.text).map(p => `[第 ${p.page} 页]\n${p.text}`));
   }
 
@@ -55,7 +56,7 @@ export class Materials {
     const start = from === undefined ? 0 : secondsOf(from), whole = Number(duration) > 0 ? Number(duration) : undefined;
     if (whole && start >= whole) throw Error(`这个材料只有 ${clock(whole)} 长`);
     const end = Math.min(to === undefined ? Infinity : secondsOf(to), whole ?? Infinity); if (end <= start) throw Error('to 要晚于 from');
-    const lost = [], out = []; let at = start, origins, used = 0;
+    const lost = [], out = []; let at = start, origins, advice = '', used = 0;
     // Room for one more paragraph; the rest is for the next call.
     const add = ({start: when, text}) => { if (used && used + text.length > LIMIT) return false; used += text.length; out.push(`[${clock(when)}] ${text}`); return true; };
     const found = page ? await this.videos.pageSubtitles(page, {signal}) : subtitles.length ? {cues: await this.videos.fileSubtitles(file, subtitles, {signal}).catch(error => { signal?.throwIfAborted(); lost.push('文件里的字幕读不出来'); return []; }), source: '文件里的字幕'} : undefined;
@@ -63,16 +64,16 @@ export class Materials {
       origins = found.source; at = end;
       for (const p of paragraphs(found.cues.filter(c => c.start >= start && c.start < end))) if (!add(p)) { at = p.start; break; }
     } else if (!audio) lost.push('没有声音，也没有字幕');
-    else if (!this.hearing.ready()) lost.push('没有字幕，而本机的语音识别还没准备好，所以声音里的内容没有读到。Owner 可以在 DSH 网页的语音输入设置里下载识别模型');
+    else if (!this.hearing.ready()) { lost.push('没有字幕，本机的语音识别也还没准备好，所以声音里的内容没有读到'); advice = '告诉用户：可以在 DSH 网页的语音输入设置里下载识别模型'; }
     else {
       origins = '本机转写的声音，可能有错字';
       const sound = file ?? await this.videos.pageAudio(page, {signal}), stop = Math.min(end, start + SPAN), deadline = this.now() + PATIENCE_MS, silent = [];
       while (at < stop && this.now() < deadline) {
         const next = Math.min(at + 120, stop), heard = [];
-        try { heard.push(...await this.hearing.pieces(await this.videos.sound(sound, at, next, {signal}), {signal, timeoutMs: 120000})); }
+        try { heard.push(...await this.hearing.pieces(await this.videos.sound(sound, at, next, {signal}), {signal, timeoutMs: 120000, seconds: 30})); }
         catch (error) { signal?.throwIfAborted(); lost.push(`${clock(at)}–${clock(next)} 没有转写出来`); }
         if (!heard.length) silent.push(at);
-        if (heard.length && !add({start: at, text: heard.map(h => h.text).join(' ')})) break;
+        const left = heard.find(h => !add({start: at + h.start, text: h.text})); if (left) { at += left.start; break; }
         at = next;
       }
       if (!out.length && !lost.length && silent.length) lost.push('这一段里没有听到说话');
@@ -85,7 +86,7 @@ export class Materials {
     return report({
       材料: `${title ?? '未命名'}（${whole ? '长 ' + clock(whole) : '长度未知'}）`, 位置: origin, 来自: origins ?? '',
       读了: origins ? `${clock(start)}–${clock(Math.min(at, end, whole ?? at))}` + (at < end ? `；后面还没读，接着读用 from="${clock(at)}"` : '') : '没有读到文字',
-      没读到: lost.join('；'), 画面: pictures.length ? '用 read_image 打开下面的图片文件' : '',
+      没读到: lost.join('；'), 建议: advice, 画面: pictures.length ? '用 read_image 打开下面的图片文件' : '',
     }, out);
   }
 }

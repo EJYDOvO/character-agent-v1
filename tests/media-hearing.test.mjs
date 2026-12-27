@@ -64,6 +64,10 @@ test('without the service or the model there is nothing to ask', async () => {
   const service = speech({phase: 'unprepared'});
   await assert.rejects(new Hearing({speech: () => service}).transcribe(writeWave(tone(16000, 1))), /No local speech/); assert.equal(service.heard.length, 0);
 });
+test('a recording is cut where it is quiet, and nothing is lost', () => {
+  const samples = Float32Array.from({length: 16000 * 25}, (_, i) => (i >= 16000 * 8 && i < 16000 * 8.5 ? 0 : Math.sin(i / 5) / 2)), pieces = speechPieces(writeWave(samples), 10);
+  assert(pieces[1].start > 8 && pieces[1].start <= 8.5, 'in the pause: ' + pieces[1].start); assert(pieces.every(p => p.audio.length <= 44 + 320000)); assert.equal(pieces.reduce((sum, p) => sum + (p.audio.length - 44) / 2, 0), samples.length);
+});
 test('a long recording is heard in pieces that keep their time; silence says nothing', async () => {
   let n = 0; const service = speech({answer: () => ['第一段', '  ', '第三段'][n++]});
   const pieces = await new Hearing({speech: () => service}).pieces(writeWave(new Float32Array(16000 * 250)));

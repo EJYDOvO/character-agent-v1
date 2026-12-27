@@ -7,6 +7,7 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {toolNames} from './host-tools.mjs';
 import {pdf} from './fixtures/media.mjs';
+import {writeWave} from '../packages/character-media/wave.mjs';
 
 // What the model would call for a document. Straight to each tool: the Owner Preset
 // refuses the Host's tool pipeline outside its bound QQ conversation.
@@ -19,7 +20,13 @@ async function documents(ctx, agent, cwd) {
   const toolsAfterSkill = toolNames(ctx, agent).sort(), {python} = await call('load_workspace_dependencies', {});
   execFileSync(python, ['-c', "import docx,sys;d=docx.Document();d.add_heading('Report');d.add_paragraph('Every claim has a source');d.save(sys.argv[1])", path.join(cwd, 'report.docx')]);
   const converted = await call('document_convert', {input: path.join(cwd, 'report.docx'), format: 'pdf'});
-  return {pdf: read, toolsAfterSkill, python, convertedText: await call('read_material', {source: converted.file})};
+  // The report of a job with three materials: one is damaged, one is a recording that nothing here can write down yet.
+  fs.writeFileSync(path.join(cwd, 'broken.pdf'), pdf(['x']).subarray(0, 60)); fs.writeFileSync(path.join(cwd, 'talk.wav'), writeWave(new Float32Array(32000)));
+  const log = [], note = async source => { let text, isError = false; try { text = await call('read_material', {source}); } catch (error) { text = 'Error: ' + error.message; isError = true; } const callId = 'r' + log.length; log.push({type: 'tool/call', data: {turn: 1, callId, name: 'read_material', arguments: JSON.stringify({source})}}, {type: 'tool/result', data: {turn: 1, message: {source: {callId}, content: [{type: 'text', text}], isError}}}); };
+  for (const source of ['paper.pdf', 'broken.pdf', 'talk.wav']) await note(source);
+  const written = await ctx.get('characterMedia').reports.write({seq: log.length, eventAt: seq => log[seq]}, {title: '第一季度经营情况', materials: ['paper.pdf', 'broken.pdf', 'talk.wav'], points: [
+    {section: '收入', text: '收入比上一季度增长百分之十二，是本季度最明显的变化。', sources: [{material: 1, quote: 'Revenue grew 12 percent'}]}, {section: '收入', text: '推断：如果趋势不变，下一季度仍会增长。', sources: [{material: 1, quote: 'grew 12 percent'}]}]}, {workspace: cwd, signal: AbortSignal.timeout(90000)});
+  return {written, pdf: read, toolsAfterSkill, python, convertedText: await call('read_material', {source: converted.file})};
 }
 
 export const name = 'setup-probe';
