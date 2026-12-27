@@ -73,6 +73,13 @@ test('asked again: told the real end, asked only for more time, and one question
   answer(); assert.equal((await waiting).status, 'granted'); w.meanwhile = undefined; assert.equal((await ask(3, [w.other, w.docs])).status, 'granted', 'free again after the answer');
 });
 
+test('several folders: one that is not granted is asked for, the earliest end is told, and a longer grant is not cut short', async t => {
+  const w = world(t), work = w.start(), agent = w.agent('s1'), ask = (folders, hours) => work.request(agent, {purpose: 'x', folders, ...(hours ? {hours} : {})}, {}); w.current.add('s1');
+  const long = await ask([w.docs], 10); assert.equal((await ask([w.docs, w.other], 1)).status, 'granted', 'asked, although one of them is open'); assert.equal(w.asked.length, 2);
+  const both = await ask([w.docs, w.other]); assert.deepEqual([both.status, both.expiresAt], ['already_granted', shownEnd(w)]); w.clock.now += HOUR; work.sync(agent); assert.deepEqual(writable(w), [w.docs], 'the longer one goes on'); assert.equal((await ask([w.docs])).expiresAt, long.expiresAt);
+  assert.equal((await ask([w.docs, w.other])).status, 'granted'); assert.equal(w.asked.length, 3, 'open for one of two is not open for both');
+});
+
 test('a grant given back while a new question is open stays given back unless the new one is approved', async t => {
   const w = world(t), work = w.start(), agent = w.agent('s1'); w.current.add('s1'); await work.request(agent, {purpose: 'x', folders: [w.docs], hours: 1}, {});
   w.meanwhile = () => work.release(agent, {}); w.answer = 'rejected'; assert.equal((await work.request(agent, {purpose: 'x', folders: [w.docs], hours: 9}, {})).status, 'rejected'); assert.deepEqual([writable(w), w.open().active()], [[], []]);

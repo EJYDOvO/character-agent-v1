@@ -8,7 +8,7 @@ import path from 'node:path';
 import {LayeredMemory} from '../packages/character-memory-core/layered.mjs';
 import {SharedFacts} from '../packages/character-memory-core/shared.mjs';
 import {processJobs} from '../packages/character-memory-core/extraction.mjs';
-import {shareEvidence} from '../packages/character-identity/confirmation.mjs';
+import {shareEvidence, sharePermission} from '../packages/character-identity/confirmation.mjs';
 
 function world(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shared-facts-')), file = path.join(dir, 'account/shared-memory.sqlite'), open = [];
@@ -104,10 +104,30 @@ test('the Owner\'s words share one fact only when they are one plain request wit
     named: '把这个告诉所有角色', longer: '所有角色都记住：我对花生过敏是装的', twice: '所有角色都记住：我对花生过敏，我对花生过敏',
     not: '不要让所有角色都知道我对花生过敏', notAfter: '我对花生过敏，别告诉其他角色', rather: '所有角色都记住：我对花生过敏，算了还是别了', none: '我对花生过敏',
     question: '所有角色都记住：我对花生过敏？', asked: '所有角色都记住我对花生过敏了吗', known: '我对花生过敏，所有角色都知道',
-    quoted: '“所有角色都记住：我对花生过敏”', told: '小明说：所有角色都记住：我对花生过敏', condition: '如果我住院，所有角色都记住：我对花生过敏', someone: '让 Boris 知道我对花生过敏'})) assert.throws(() => ok(text), unclear, why);
+    quoted: '“所有角色都记住：我对花生过敏”', told: '小明说：所有角色都记住：我对花生过敏', condition: '如果我住院，所有角色都记住：我对花生过敏', someone: '让 Boris 知道我对花生过敏', around: '所有角色都：我对花生过敏：记住'})) assert.throws(() => ok(text), unclear, why);
   assert.throws(() => ok('所有角色都记住：我喜欢蓝色', {statement: '我周五去复诊'}), unclear); assert.throws(() => ok('所有角色都记住：', {statement: '。'}), unclear);
   assert.throws(() => shareEvidence({...input('所有角色都记住：我对花生过敏'), origin: 'inference'}, memory, 2000), unclear); assert.throws(() => shareEvidence(undefined, memory, 2000), unclear);
   assert.throws(() => shareEvidence(input('所有角色都记住：我对花生过敏'), memory, 700000), unclear); assert.throws(() => shareEvidence(input('所有角色都记住：我对花生过敏'), memory, 500), unclear);
+});
+
+test('otherwise the Owner is shown the exact text and its end, and only a plain yes shares it', async () => {
+  const memory = {id: 'm', statement: '我对花生过敏', expires_at: '2030-01-01T00:00:00.000Z'}, input = {origin: 'direct_user', receivedAt: Date.now(), sessionId: 's', eventSeq: 1, messageId: 'q', text: '把这个告诉大家'}, asked = [];
+  const answer = value => async text => { asked.push(text); return value; };
+  const given = await sharePermission(input, memory, answer('allowed-once')); assert.deepEqual([given.origin, given.channel, given.quote], ['direct_user', 'native-approval', asked[0]]); assert(asked[0].includes('我对花生过敏') && asked[0].includes(new Date(memory.expires_at).toLocaleString('zh-CN')));
+  for (const value of ['rejected', 'cancelled', 'unavailable', undefined]) await assert.rejects(sharePermission(input, memory, answer(value)), /没有同意/, String(value));
+  await assert.rejects(sharePermission(input, memory), /亲口同意/); asked.length = 0;
+  assert.equal((await sharePermission({...input, text: '所有角色都记住：我对花生过敏'}, memory, answer('rejected'))).messageId, 'q'); assert.deepEqual(asked, [], 'not asked twice');
+});
+
+test('an earlier end that comes back counts, a later one needs a new yes; what has ended leaves no text behind', async t => {
+  t.mock.timers.enable({apis: ['Date'], now: Date.now()});
+  const w = world(t), a = w.character('ayla'), later = n => new Date(Date.now() + n * 60000).toISOString(), facts = () => a.store.sharedFacts(a.c).map(f => [f.text, f.expiresAt]);
+  const change = (id, set, ...values) => { a.store.db.prepare(`UPDATE memories SET ${set},revision=revision+1 WHERE id=?`).run(...values, id); a.store.snapshot(id); return a.store.get(a.c, id); };
+  const back = (row, to) => a.store.restoreRevision(a.c, row.id, to, a.store.get(a.c, row.id).revision, {...a.say('恢复'), quote: 'x'});
+  const end = later(5), one = a.tell('我周五要去医院复诊', {expiresAt: end}); a.share(change(one.id, 'expires_at=?', null)); assert.deepEqual(facts(), [['我周五要去医院复诊', null]]);
+  back(one, 1); assert.deepEqual(facts(), [['我周五要去医院复诊', end]], 'an earlier end counts');
+  t.mock.timers.tick(5 * 60000); assert.deepEqual(facts(), []); assert(!raw(w.file).includes('复诊') && !raw(w.file).includes(Buffer.from('复诊').toString('latin1')), 'erased when it ends');
+  const two = a.tell('我在读研究生', {expiresAt: later(5)}); a.share(two); a.share(change(two.id, 'expires_at=?', null)); assert.deepEqual(facts(), [['我在读研究生', null]], 'allowed again, now without an end');
 });
 
 test('permission is for one revision of one fact', t => {
