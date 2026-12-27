@@ -111,7 +111,7 @@ export class WorkService {
   /** The two records of runs, the Executor's and that of the background tasks, behind one interface. */
   #ledgers() {
     const {tasks} = this, background = this.background?.();
-    return [{reviewable: (_agent, id) => tasks.reviewable(id), finished: () => tasks.finished(), names: () => tasks.names?.() ?? [], spent: () => tasks.spent(), unsettled: () => tasks.unsettled?.() ?? [],
+    return [{reviewable: (_agent, id) => tasks.reviewable(id), finished: () => tasks.finished(), spent: () => tasks.spent(), unsettled: () => tasks.unsettled?.() ?? [],
       setVerification: (_agent, id, ...rest) => tasks.setVerification(id, ...rest), setExperience: (_agent, id, ...rest) => tasks.setExperience(id, ...rest)}, ...(background ? [background] : [])];
   }
   #memory(agent) {

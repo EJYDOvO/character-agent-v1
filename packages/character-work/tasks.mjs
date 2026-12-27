@@ -143,8 +143,6 @@ export class WorkTasks {
   }
   /** Every kept run that went through, with the verdict on it. */
   finished() { return this.list().filter(t => t.status === 'finished').map(({id, title, endedAt, verification, judged}) => ({id, title, endedAt, verification, judged})); }
-  /** The title of every kept task, whatever became of it. */
-  names() { return this.list().map(t => t.title); }
   /** The Owner's messages used up by tasks that are no longer kept. */
   spent() { return this.spentKeys; }
   /** The verdict, the messages it took and what memory still has to do: one write, or nothing (review.mjs). */

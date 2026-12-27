@@ -13,7 +13,7 @@ const INTENT = {pending: '等待', sending: '正在发', sent: '已经问过你'
 const PHASE = {starting: '正在启动', running: '进行中', settling: '正在整理结果'};
 const HANDED = {running: '进行中', finished: '已结束', failed: '失败', cancelled: '已停止', interrupted: '已中断'};
 const RUNS = {background: '后台任务', executor: '执行者'};
-const CHECKED = {passed: '核对通过', failed: '核对未通过'}, ACCEPTED = {passed: '你已验收通过', failed: '你判定未通过'};
+const CHECKED = {passed: '核对通过', failed: '核对未通过', unverified: '结论已撤回'}, ACCEPTED = {passed: '你已验收通过', failed: '你判定未通过', unverified: '你撤回了结论'};
 const MODE = {silent: '静默：不主动联系', low: '低频：每天最多 1 次', natural: '自然：每天最多 2 次', active: '活跃：每天最多 4 次', custom: '自定义'};
 const TOPICS = {off: '不找，只问记下的事', think: '偶尔想一个，不联网', search: '偶尔想一个，可以搜索公开网页'}, LOOKED = {topic: '想到一个话题', none: '没有合适的', failed: '没有成功'};
 const WHY = {silent: '现在是静默', topics_off: '已设为不自己找话题', busy: '它正在忙', model_later: '它想晚点再问', model_failed: '模型没有给出答案，稍后再试', not_delivered: '当时发不出去，稍后再试', platform_refused: 'QQ 最近没有接受主动消息，停一天', quiet_hours: '在休息时段', recent_conversation: '刚聊过', unanswered: '前几次还没有回应', daily_limit: '当天次数已满', min_interval: '离上次太近'};

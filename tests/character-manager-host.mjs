@@ -86,7 +86,7 @@ export function apply(ctx,config){
    const tool=async(name,args)=>{const {agent}=record('mock-owner');return JSON.parse(await ctx.tools.get('character_'+name,agent).execute(args,{agent,signal:AbortSignal.timeout(5000)}));};
 
    // The Owner's verdict through the real ingress; the tool runs on what the Host kept of that very message.
-   const judge=async(message,outcome)=>{await say('mock-owner',message.content,message);const {agent}=record('mock-owner');return JSON.parse(await ctx.tools.get('work_review',agent).execute({run:message.run,outcome,evidence:'x'},{agent,signal:AbortSignal.timeout(5000)}));};
+   const judge=async(message,outcome)=>{await say('mock-owner',message.content,message);const {agent}=record('mock-owner');return JSON.parse(await ctx.tools.get('work_review',agent).execute({run:message.run,outcome,by:'owner'},{agent,signal:AbortSignal.timeout(5000)}));};
 
    // Folder grants: real tool calls in real turns, the native approval and the native sandbox.
    const approvals=[],shares=[];let shareAnswer='rejected';ctx.on('approval/request',(req,next)=>{if(req.toolName==='character_share'){shares.push(req.reason);return Promise.resolve(shareAnswer);}if(req.toolName!=='work_grant')return next();approvals.push(req.reason);return Promise.resolve('allowed-once');},{prepend:true});
@@ -202,9 +202,9 @@ export function apply(ctx,config){
     const reminder=await ctx.schedule.create({title:'A reminder',prompt:REMINDER_PROMPT,timing:{kind:'after',after_seconds:60},target:{kind:'session',sessionId:ownerSession}},ownerSession);
     const sample=await executor.busy('验收样例');await sample.end();const run=ctx.get('characterWork').tasks.list().find(t=>t.title==='验收样例'),yes={run:run.id,content:run.title+'：通过',messageId:'verdict-yes',timestamp:new Date().toISOString()};
     const passed=(await judge(yes,'passed')).verification;assert.deepEqual([passed.by,passed.message.messageId,passed.message.sentAt],['owner','verdict-yes',yes.timestamp],'the platform\'s own id and time');
-    // Both verdicts in one message: nothing is stored, and the message is not used up.
-    for(const outcome of ['passed','failed'])await assert.rejects(judge({...yes,content:run.title+'：通过，整理发票：不通过',messageId:'verdict-mixed',timestamp:new Date().toISOString()},outcome),/一条一条/);assert.deepEqual(ctx.get('characterWork').tasks.get(run.id).judged.length,1);
-    assert.equal((await judge({...yes,content:run.title+'：不通过',messageId:'verdict-no',timestamp:new Date().toISOString()},'failed')).verification.outcome,'failed');
+    // In any words: what the character understood, kept in the words that came through the ingress. The plain form cannot be turned.
+    await assert.rejects(judge({...yes,content:run.title+'：不通过',messageId:'verdict-turned',timestamp:new Date().toISOString()},'passed'),/相反/);
+    const no=await judge({...yes,content:'看完了，日期不对，重做吧',messageId:'verdict-no',timestamp:new Date().toISOString()},'failed');assert.deepEqual([no.verification.outcome,no.verification.evidence],['failed','看完了，日期不对，重做吧']);assert.match(no.tell,/已记为不通过，原来是通过/);
     fs.writeFileSync(phaseFile,JSON.stringify({yes,ownerSession,contactSession,visitorDerived,visitorSession,quietDerived,friend,stranger,reminder:reminder.id,dueAt:Date.now()+60000}));
     report.checks.push('Switch setup: A memory remembered and recalled; A reminder due in 60 s on the Owner Session');
     report.ok=true;return;
@@ -245,7 +245,7 @@ export function apply(ctx,config){
     assert(visitorRequest.body.includes('VISITOR_A_HISTORY_MARK'),'the explicit Session retains A’s history');
     assert.equal(await canWrite('return',granted),true,'the grant is in force again after two restarts');assert.equal(approvals.length,0,'without another approval');
     const lessons=async()=>(await tool('recall',{query:'整理门禁文件'})).filter(r=>r.statement.startsWith('草稿先改名再定稿')),checked=ctx.get('characterWork').tasks.list().find(t=>t.verification?.by==='character');
-    assert.equal((await lessons()).length,1,'kept through two restarts');assert.match(await use('work_review',{run:checked.id,outcome:'failed',evidence:'FINAL'}),/failed/);assert.equal((await lessons()).length,0,'the verdict changed');
+    assert.equal((await lessons()).length,1,'kept through two restarts');assert.match(await use('work_review',{run:checked.id,by:'character',outcome:'failed',evidence:'FINAL'}),/failed/);assert.equal((await lessons()).length,0,'the verdict changed');
     scenario('workExperience','Work experience: a lesson needs a checked run with evidence from its files, survives restarts, stays with A and goes when the verdict changes');
     // A new Host process has forgotten which messages QQ delivered; the record of the run has not.
     await assert.rejects(judge(previous.yes,'passed'),/以前用过/);const kept=ctx.get('characterWork').tasks.get(previous.yes.run);assert.deepEqual([kept.verification.outcome,kept.judged.length],['failed',2]);

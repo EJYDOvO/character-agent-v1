@@ -159,7 +159,7 @@ test('two runs of one name and one "passed" of the Owner: one verdict, whatever 
   const service = of => new WorkService({tasks: of, identity: {forSession: () => ({}), latestInput: () => ({...input})},
     // A second ledger that answers slowly: calls made at once meet while they wait for it.
     background: () => ({reviewable: async () => undefined, finished: () => new Promise(r => setTimeout(r, 5, []))}), memory: () => ({settleVerdict: (_owner, run, taught) => { lessons.push(run.id); return taught.map(() => ({id: 'l'})); }})});
-  const say = (of, id, outcome = 'passed') => of.review(agent, {run: id, outcome, evidence: input.text, lesson: '先看日期', scope: '会议'}), verdicts = of => ids.map(id => of.get(id).verification?.by), one = service(tasks);
+  const say = (of, id, outcome = 'passed') => of.review(agent, {run: id, outcome, by: 'owner', evidence: input.text, lesson: '先看日期', scope: '会议'}), verdicts = of => ids.map(id => of.get(id).verification?.by), one = service(tasks);
   // Not stored: nothing is used up, and the same words count once the disk is back.
   const away = w.data + '-away'; fs.renameSync(w.data, away); await assert.rejects(say(one, ids[1]), /ENOENT/); fs.renameSync(away, w.data); assert.deepEqual(verdicts(tasks), [undefined, undefined]); lessons.length = 0;
   const seen = await Promise.allSettled([say(one, ids[0]), say(one, ids[1]), say(one, ids[0]), say(one, ids[1])]); assert.deepEqual(seen.map(r => r.status), ['rejected', 'fulfilled', 'rejected', 'fulfilled']);
@@ -169,7 +169,7 @@ test('two runs of one name and one "passed" of the Owner: one verdict, whatever 
   Object.assign(input, {sessionId: 's2', messageId: 'm2', text: '验收没通过'}); assert.equal((await say(again, ids[0], 'failed')).verification.message.sessionId, 's2'); assert.deepEqual(verdicts(later), ['owner', 'owner']);
   // The character's own check, asked for while the Owner's word is still being stored, does not replace it.
   const third = await w.give(later); w.put(path.join(third.output, 'list.md'), '共 12 条日程'); await w.end(w.runs[2]); w.clock.now += 1000; Object.assign(input, {messageId: 'm3', text: '整理会议：不通过', receivedAt: Date.now()});
-  const word = again.review(agent, {run: third.id, outcome: 'failed', evidence: 'x'}); Object.assign(input, {messageId: 'm4', text: '先这样'}); await assert.rejects(again.review(agent, {run: third.id, outcome: 'passed', evidence: '共 12 条日程'}), /只有 Owner/); await word; assert.deepEqual([later.get(third.id).verification.outcome, later.get(third.id).verification.by], ['failed', 'owner']);
+  const word = again.review(agent, {run: third.id, outcome: 'failed', evidence: 'x'}); Object.assign(input, {messageId: 'm4', text: '先这样'}); await assert.rejects(again.review(agent, {run: third.id, outcome: 'passed', by: 'character', evidence: '共 12 条日程'}), /只有 Owner/); await word; assert.deepEqual([later.get(third.id).verification.outcome, later.get(third.id).verification.by], ['failed', 'owner']);
 });
 
 // ---- When the record of tasks cannot be written.
