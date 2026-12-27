@@ -8,6 +8,7 @@ import {toolNames} from './host-tools.mjs';
 const sdk=hostAsar()+'/dsh/node_modules/@deepseek-ai/';
 const {LlmAdapter,createUserMessage}=await import(pathToFileURL(sdk+'dsh-llm/lib/index.js').href);
 const {defineTool}=await import(pathToFileURL(sdk+'dsh-tools/lib/index.js').href);
+const {HarnessError}=await import(pathToFileURL(sdk+'dsh-error/lib/index.js').href);
 export const name='interaction-host-probe';export const inject=['agents','agentPresets','llm','tools','agentIO'];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 export function apply(ctx,config){
@@ -25,7 +26,10 @@ export function apply(ctx,config){
   }
   const users=request.messages.filter(m=>m.role==='user'&&m.source?.kind==='user'),text=JSON.stringify(users.at(-1)?.content??[]);
   // Only a tool result for the latest input counts; earlier cases stay in history.
-  if(text.includes('tool-case')&&!request.messages.slice(request.messages.lastIndexOf(users.at(-1))).some(m=>m.role==='tool')){
+  const results=request.messages.slice(request.messages.lastIndexOf(users.at(-1))).filter(m=>m.role==='tool').length;
+  if(text.includes('flaky-case')&&results<(text.includes('put right')?2:1)){
+   yield {type:'tool-call-delta',index:0,id:'flaky-'+randomUUID(),name:'interaction_flaky',argumentsDelta:JSON.stringify({ok:results>0})};
+  }else if(text.includes('tool-case')&&!request.messages.slice(request.messages.lastIndexOf(users.at(-1))).some(m=>m.role==='tool')){
    yield {type:'text-delta',index:0,text:'嗯，我先检查。'};
    yield {type:'tool-call-delta',index:1,id:'fixture-call',name:'interaction_fixture',argumentsDelta:'{}'};
   }else{
@@ -37,6 +41,7 @@ export function apply(ctx,config){
  }}
  ctx.llm.registerAdapter(['interaction-fixture'],new Provider());
  ctx.tools.register(defineTool({name:'interaction_fixture',description:'Isolated synthetic tool',parameters:{},output:{schema:{type:'string'},render:(_a,v)=>[{type:'text',text:v}]},async execute(_a,{signal}){toolStarted=true;const aborted=()=>toolAborted=true;signal.addEventListener('abort',aborted,{once:true});try{await toolGate;return 'fixture-result';}finally{signal.removeEventListener('abort',aborted);}}}));
+ ctx.tools.register(defineTool({name:'interaction_flaky',description:'Isolated synthetic tool that can fail',parameters:{ok:{type:'boolean'}},output:{schema:{type:'string'},render:(_a,v)=>[{type:'text',text:v}]},async execute({ok}){if(!ok)throw new HarnessError('fixture failure','TOOL_TIMEOUT');return 'flaky-result';}}));
  ctx.effect(()=>{const timer=setTimeout(()=>void run(),700);return()=>clearTimeout(timer);});
  async function run(){const handles=[],report={ok:false,runId:config.runId,host:config.version,provider:'deterministic-fixture',qqNetwork:false,checks:[]};let resolver,releaseOutbound,releaseInteractionAdapter,conversation;
   try{
@@ -119,6 +124,10 @@ export function apply(ctx,config){
    a.followup(createUserMessage({content:[{type:'text',text:'slow-case native Web input'}],source:{kind:'user'}}));await a.whenIdle();await p.idle();
    assert.equal(sent.length,beforeWeb.sent);assert.equal(bubbles.length,beforeWeb.bubbles);
    report.checks.push('Unregistered native user input on the same Agent does not deliver to QQ');
+   let quiet=sent.length;await send('flaky-case put right');assert.deepEqual(sent.slice(quiet).map(x=>x.t),[],'the character put it right: nothing is said');
+   quiet=sent.length;const spoken=bubbles.length;await send('flaky-case');assert.equal(bubbles.length,spoken+1,'the reply is delivered');
+   assert.deepEqual(sent.slice(quiet).map(x=>x.t),['⚠️ 这一步没有做成\n`interaction_flaky`：等待超时'],'a real failed result is explained once, after the Turn');assert.match(sent.at(-1).id,/^qq:.+:\d+:tool$/);
+   report.checks.push('A native tool failure is mentioned once, in plain words, only when the Turn ends without it being put right');
    a.followup(input('tool-case'));
    const until=Date.now()+10000;while(!toolStarted&&Date.now()<until)await sleep(10);assert(toolStarted,'Native tool did not dispatch');
    assert.equal(p.revise(createUserMessage({content:[{type:'text',text:'更正：请保留检查结果。'}],source:{kind:'user'}})),'steered');

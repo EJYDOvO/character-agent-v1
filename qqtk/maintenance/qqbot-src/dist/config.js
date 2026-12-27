@@ -46,7 +46,7 @@ export const ConfigSchema = Schema.object({
         groupMode: 'open',
         groupAllow: [],
     }).description('访问控制'),
-    showToolResults: Schema.boolean().default(false).description('是否展示工具调用成功结果（错误始终展示）'),
+    showToolResults: Schema.boolean().default(false).description('是否展示工具调用成功结果（没做成的步骤在本轮结束时说明）'),
     debug: Schema.boolean().default(false),
     deliveryDiagnostics: Schema.boolean().default(false).description('本机限量投递关联日志；不保存正文、原始标识或凭据'),
     media: Schema.object({

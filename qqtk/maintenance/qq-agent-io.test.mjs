@@ -79,11 +79,12 @@ function gateway({io=createAgentIO(),appId='app-a',policy,streaming=false,limit=
   turn:(turn=1)=>native('turn/start',{turn}),
   reply:(text,turn=1,extra={})=>native('assistant/message',{turn,step:1,message:{role:'assistant',content:[{type:'text',text}]},stream:[],...extra}),
   chunk:(text,turn=1)=>native('assistant/chunk',{turn,step:1,chunk:{type:'text-delta',text}}),
-  tool:(name,error,turn=1)=>{const callId='call-'+(++call);native('tool/call',{turn,step:1,callId,name,arguments:'{}'});return native('tool/result',{turn,step:1,message:{role:'tool',source:{callId},content:[]},...(error?{error:{name:'Error',code:error}}:{})});},
+  tool:(name,error,turn=1,{args={},isError}={})=>{const callId='call-'+(++call);native('tool/call',{turn,step:1,callId,name,arguments:JSON.stringify(args)});return native('tool/result',{turn,step:1,message:{role:'tool',source:{callId},content:[],...(isError?{isError}:{})},...(error?{error:{name:'Error',code:error}}:{})});},
   end:(reason={kind:'completed'},turn=1)=>native('turn/end',{turn,reason}),
  };
  return {io,bot,logs,record,sessions,agents,manager,conversation,emit,ev,cleanups,diagnostics,sender,config,session,handler};
 }
+const MISSING='⚠️ 这一步没有做成\n读文件：找不到这个文件或文件夹';
 const warns=g=>g.logs.filter(([level])=>level!=='debug');
 test('a plain Agent reply without Interaction reaches QQ once through the Unified I/O, with a stable event id',async()=>{
  const io=createAgentIO(),calls=[];const spy={...io,sendMessage:r=>{calls.push(r);return io.sendMessage(r);}};
@@ -94,11 +95,11 @@ test('a plain Agent reply without Interaction reaches QQ once through the Unifie
 });
 test('a repeated native event or a second settlement of the same message is sent once; equal text from another event is sent again',async()=>{
  const g=gateway();g.ev.turn();const first=g.ev.reply('好的');g.emit(first);g.emit({...first});
- const tool=g.ev.tool('read','denied');g.emit({type:'tool/call',seq:tool.seq-1,data:{turn:1,step:1,callId:tool.data.message.source.callId,name:'read',arguments:'{}'}});g.emit(tool);await tick();
- assert.deepEqual(g.bot.sent.map(s=>s.content),['好的','工具 read 失败']);
- assert.equal(g.logs.filter(([,m])=>/duplicate suppressed/.test(m)).length,3);
+ const tool=g.ev.tool('read','ENOENT');g.emit({type:'tool/call',seq:tool.seq-1,data:{turn:1,step:1,callId:tool.data.message.source.callId,name:'read',arguments:'{}'}});g.emit(tool);const end=g.ev.end();g.emit(end);await tick();
+ assert.deepEqual(g.bot.sent.map(s=>s.content),['好的',MISSING]);
+ assert.equal(g.logs.filter(([,m])=>/duplicate suppressed/.test(m)).length,2);
  g.ev.reply('好的');await tick();
- assert.deepEqual(g.bot.sent.map(s=>s.content),['好的','工具 read 失败','好的'],'a different event is a different legitimate message');
+ assert.deepEqual(g.bot.sent.map(s=>s.content),['好的',MISSING,'好的'],'a different event is a different legitimate message');
  // After the first send finished, a late duplicate still gets the earlier outcome.
  g.emit(first);await tick();assert.equal(g.bot.sent.length,3);
 });
@@ -119,8 +120,8 @@ test('/stop inside one Session cancels its queued output and late output of that
  assert.deepEqual(g.bot.sent.map(s=>s.content),['一'.repeat(40)],'the part already at QQ is not withdrawn; nothing else of Turn 1');
  g.ev.reply('被打断的半句',1,{interrupted:true});g.ev.end({kind:'interrupted'},1);g.ev.tool('read','late',1);await tick();
  assert.equal(g.bot.sent.length,1,'interrupted partial and late Turn 1 output are not delivered');
- assert.deepEqual(warns(g).map(([,m])=>m),['im-qqbot: sendMarkdown partial (cancelled)','im-qqbot: sendMarkdown not-sent (cancelled)','im-qqbot: sendToolResult not-sent (cancelled)']);
- g.ev.turn(2);g.ev.reply('第二轮',2);await tick();
+ assert.deepEqual(warns(g).map(([,m])=>m),['im-qqbot: sendMarkdown partial (cancelled)','im-qqbot: sendMarkdown not-sent (cancelled)']);
+ g.ev.turn(2);g.ev.reply('第二轮',2);g.ev.end(undefined,2);await tick();
  assert.deepEqual(g.bot.sent.map(s=>s.content),['一'.repeat(40),'第二轮'],'same Session, new Turn');
 });
 test('capacity overflow: output queued in an old Turn is still cancelled by /stop after many newer Turns',async()=>{
@@ -177,8 +178,20 @@ test('with the installed markdown chunker, parts stay within the limit and rebui
  assert.equal(parts.join('').replaceAll('\n',''),text.replaceAll('\n',''));assert(parts.some(p=>p.includes(table)),'a short table is never split across parts');
 });
 test('tool errors and turn errors use the same ordered path with their own event ids',async()=>{
- const g=gateway();g.ev.turn();g.ev.tool('read','denied');g.ev.end({kind:'error',error:{code:'MODEL_ERROR',message:'fixture'}});await tick();
- assert.deepEqual(g.bot.sent.map(s=>s.content),['工具 read 失败','⚠️ 本轮异常结束\n`MODEL_ERROR`: fixture']);
+ const g=gateway();g.ev.turn();g.ev.tool('read','ENOENT');g.ev.end({kind:'error',error:{code:'MODEL_ERROR',message:'fixture'}});await tick();
+ assert.deepEqual(g.bot.sent.map(s=>s.content),[MISSING,'⚠️ 本轮异常结束\n`MODEL_ERROR`: fixture']);
+});
+test('a tool failure is mentioned only when the Turn ends without it being put right, in plain words',async()=>{
+ const said=async run=>{const g=gateway();g.ev.turn();run(g.ev);await tick();const early=g.bot.sent.length;g.ev.end();await tick();assert.equal(early,0,'nothing while the character may still put it right');return g.bot.sent.map(s=>s.content);};
+ const a={args:{file_path:'/work/x/a.md'}},b={args:{file_path:'C:\\x\\b.md'}};
+ assert.deepEqual(await said(ev=>{ev.tool('write','FS_SANDBOX_DENIED',1,a);ev.tool('write','SANDBOX_ESCALATION_INVALID_ARGUMENT',1,a);ev.tool('write',undefined,1,a);}),[],'put right by the character');
+ assert.deepEqual(await said(ev=>{ev.tool('write','FS_SANDBOX_DENIED',1,a);ev.tool('edit',undefined,1,a);}),[],'the file was changed in the end');
+ assert.deepEqual(await said(ev=>{ev.tool('write',undefined,1,a);ev.tool('write','FS_SANDBOX_DENIED',1,a);}),['⚠️ 这一步没有做成\n写文件 `a.md`：没有权限访问这个位置'],'an earlier success does not hide a later failure');
+ assert.deepEqual(await said(ev=>{ev.tool('write','FS_SANDBOX_DENIED',1,a);ev.tool('write',undefined,1,{...a,isError:true});}),['⚠️ 这一步没有做成\n写文件 `a.md`：没有权限访问这个位置'],'a refusal is not a success');
+ assert.deepEqual(await said(ev=>{ev.tool('write','SANDBOX_ESCALATION_REJECTED',1,a);ev.tool('write','X_NEW',1,b);ev.tool('web_fetch','WEB_FETCH_TIMEOUT');ev.tool('schedule_create');}),
+  ['⚠️ 这一步没有做成\n写文件 `a.md`：你没有批准\n写文件 `b.md`：工具出错（X_NEW）\n`web_fetch`：等待超时'],'one message for all; other work does not settle them');
+ const g=gateway();g.ev.turn();g.ev.tool('read','ENOENT');g.ev.end({kind:'aborted'});g.ev.turn(2);g.ev.end(undefined,2);await tick();assert.deepEqual([g.bot.sent,warns(g)],[[],[]],'not after /stop, and not in the next Turn');
+ g.ev.turn(3);g.ev.end({kind:'aborted'},3);g.ev.tool('bash','LATE',3);g.ev.turn(4);g.ev.tool('read','ENOENT',4);g.ev.end(undefined,4);await tick();assert.deepEqual(g.bot.sent.map(s=>s.content),[MISSING],'a late failure of a stopped Turn neither shows nor hides the next one');
 });
 test('order holds across a rejection, an unknown outcome and a partial; nothing is resent',async()=>{
  const g=gateway({limit:50});g.bot.failures.push(new ApiError(400));g.ev.reply('被拒');
@@ -212,8 +225,8 @@ test('with Interaction bound, every bubble, hang-on line and tool error is a log
  await t.sendText('新输入的气泡',bubble({input:'in-2',reply:2}));
  await t.sendText('还在处理中，稍等一下。',bubble({kind:'status',reply:2,bubble:2,input:'in-2',transient:true}));
  await t.sendText('没有归属的气泡',bubble({reply:3}));
- g.ev.tool('read','denied',1);await tick();
- assert.deepEqual(g.bot.sent.map(s=>[s.content,s.msgId]),[['旧任务的气泡','m1'],['新输入的气泡','m2'],['还在处理中，稍等一下。','m2'],['没有归属的气泡','m2'],['工具 read 失败','m2']],'each bubble answers the reply target of its own input');
+ g.ev.tool('read','ENOENT',1);g.ev.end();await tick();
+ assert.deepEqual(g.bot.sent.map(s=>[s.content,s.msgId]),[['旧任务的气泡','m1'],['新输入的气泡','m2'],['还在处理中，稍等一下。','m2'],['没有归属的气泡','m2'],[MISSING,'m2']],'each bubble answers the reply target of its own input');
  assert.match(calls.at(-1).id,/^qq:s1:\d+:tool$/,'a tool error keeps its native event id');assert.match(calls[3].id,/:2\.2:status$/);
  assert.equal(calls.length,6,'one I/O request per hand-over, nothing on another path');assert.deepEqual(warns(g),[]);
 });
