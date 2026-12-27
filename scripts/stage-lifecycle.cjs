@@ -22,7 +22,7 @@ const qq=home+'/qq-fixture';fs.cpSync(toolkit+'/node_modules/@tencent-connect/ds
 fs.writeFileSync(qq+'/package.json',JSON.stringify({type:'module'}));
 creator.id='preset-qq-character';creator.config.id='qq-character';creator.config.plugins.find(p=>p.id==='persona').config.prefix='Synthetic Character. No private Persona.';
 const nativeSubagent=process.argv.includes('--native-subagent');
-if(!nativeSubagent)creator.config.plugins.find(p=>p.id==='delegation').config.find(p=>p.id==='tool-subagent').name=local('packages/character-memory-tools/subagent.mjs');
+if(!nativeSubagent)require('./official-creator.cjs').delegationRows(creator).find(p=>p.id==='tool-subagent').name=local('packages/character-memory-tools/subagent.mjs');
 fs.writeFileSync(home+'/binding.json',JSON.stringify({appId:'fixture-app',ownerId:'fixture-owner',characterId:'fixture-character',projectId:'fixture-project'}));
 const rows=[{id:'session-title-llm',disabled:true},{id:'llm-pi-ai',disabled:true},{id:'agent-default-model',config:{provider:'task-fixture',model:'fixture'}},{insert:[creator,
  {id:'identity',name:local('packages/character-identity/index.mjs'),config:{presetId:'qq-character',bindingFile:home+'/binding.json',stateFile:home+'/coordination.sqlite',memoryMode:'character'}},

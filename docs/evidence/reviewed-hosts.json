@@ -35,6 +35,13 @@
       "executableSha256": "73ab3c418b91966b3de61511b56c74127127cb6c279c20220664172d8b09aae0",
       "appAsarSha256": "d3f3f7c4c953d81be1fe860cae81a8092a3d44536a5d8c99e0616def30036cf9",
       "appAsarUnpackedTreeSha256": "a9205b272f3a1d8e79b749dd752bd8a3c0be6bd153734f8592098631631dd95f"
+    },
+    {
+      "version": "0.4.0-rc.1",
+      "platform": "darwin",
+      "executableSha256": "986b66cea38d5912637dfeb22a61a677e2c52bfae8e7390c55d7bb9fb044b281",
+      "appAsarSha256": "3df38dc9b5eb5fd27ea56d1ba717ead25df3bddac53868b2055bdf530fb4c0d9",
+      "appAsarUnpackedTreeSha256": "7166384dc0909c466e69936be9fcb5273fcbe395b460e7f55ecdda313c023d54"
     }
   ]
 }

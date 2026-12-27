@@ -29,7 +29,7 @@ for(const mode of ['on','off']){
  const yaml=require('js-yaml');
  const schema=yaml.JSON_SCHEMA.extend(new yaml.Type('tag:yaml.org,2002:js',{kind:'scalar',construct:value=>({expression:value})}));
  const character=yaml.load(patch,{schema})[0].insert.find(row=>row.config?.id==='fixture-character');
- const spawn=character.config.plugins.find(p=>p.id==='delegation').config.find(p=>p.id==='tool-subagent');
+ const spawn=require('./official-creator.cjs').delegationRows(character).find(p=>p.id==='tool-subagent');
  assert.equal(spawn.name,'dsh-character-memory-tools/subagent.mjs');
  assert.deepEqual(spawn.config.allowedAgentPresets,manifest.workerPresets);
  assert.deepEqual(character.config.plugins.find(p=>p.id==='character-memory-tools').config.communityWorkerPresets,community);

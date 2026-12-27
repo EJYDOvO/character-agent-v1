@@ -48,7 +48,7 @@ export function apply(ctx,config){
  ctx.llm.registerAdapter(['character-manager-fixture'],new Fixture());
  // Cold resumes per Session: every attempt (prepended) and those Identity let through (see lifecycle-host).
  const resumes={attempted:new Map(),accepted:new Map()},count=(map,id)=>map.get(id)??0;
- ctx.on('agent/created',({agent,source})=>{if(source==='resume')resumes.attempted.set(agent.id,count(resumes.attempted,agent.id)+1);},true);
+ ctx.on('agent/created',({agent,source})=>{if(source==='resume')resumes.attempted.set(agent.id,count(resumes.attempted,agent.id)+1);},{prepend:true});
  ctx.on('agent/created',({agent,source})=>{if(source==='resume')resumes.accepted.set(agent.id,count(resumes.accepted,agent.id)+1);});
  ctx.effect(()=>{const timer=setTimeout(()=>void run(),1200);return()=>clearTimeout(timer);});
  async function run(){
@@ -83,7 +83,7 @@ export function apply(ctx,config){
    const tool=async(name,args)=>{const {agent}=record('mock-owner');return JSON.parse(await ctx.tools.get('character_'+name,agent).execute(args,{agent,signal:AbortSignal.timeout(5000)}));};
 
    // Folder grants: real tool calls in real turns, the native approval and the native sandbox.
-   const approvals=[];ctx.on('approval/request',(req,next)=>{if(req.toolName!=='work_grant')return next();approvals.push(req.reason);return Promise.resolve('allowed-once');},true);
+   const approvals=[];ctx.on('approval/request',(req,next)=>{if(req.toolName!=='work_grant')return next();approvals.push(req.reason);return Promise.resolve('allowed-once');},{prepend:true});
    const use=async(name,args)=>{const id=`call-${phase}-${++n}`;await say('mock-owner',`CALL ${id} ${JSON.stringify({name,args})}`);
     const event=record('mock-owner').agent.session.snapshotEvents().find(e=>e.type==='tool/result'&&JSON.stringify(e.data).includes(id));assert(event,name+' answered');return JSON.stringify(event.data);};
    const {granted,other}=config.outside;

@@ -22,7 +22,7 @@ export function apply(ctx,config){
  // This listener is registered after Identity's, so a refused resume never
  // reaches it: an entry in `accepted` is a resume that passed the boundary.
  const resumes={attempted:new Map(),accepted:new Map()},count=(map,id)=>map.get(id)??0;
- ctx.on('agent/created',({agent,source})=>{if(source==='resume')resumes.attempted.set(agent.id,count(resumes.attempted,agent.id)+1);},true);
+ ctx.on('agent/created',({agent,source})=>{if(source==='resume')resumes.attempted.set(agent.id,count(resumes.attempted,agent.id)+1);},{prepend:true});
  ctx.on('agent/created',({agent,source})=>{if(source==='resume')resumes.accepted.set(agent.id,count(resumes.accepted,agent.id)+1);});
  ctx.effect(()=>{const timer=setTimeout(()=>void run(),1000);return()=>clearTimeout(timer);});
  async function run(){

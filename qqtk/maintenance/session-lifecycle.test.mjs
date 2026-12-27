@@ -15,12 +15,12 @@ function factory(home,clock,durable=new Map()){
  const Prefs=vm.runInNewContext(source('model/prefs-store.js')+';PrefsStore;',sandbox);
  const live=new Map(),options=[],disposed=[];let creates=0;
  function handle(id,meta={agentPreset:'fixture'}){const agent={id,status:'idle',session:{header:{id,...meta},events:durable.get(id)?.events??[],get seq(){return this.events.length;},snapshotEvents(){return this.events;}},inbox:{hasPending:false},cancel(){this.cancelled=true;}};live.set(id,agent);return {agent,async dispose(){disposed.push(id);if(live.get(id)===agent)live.delete(id);}};}
- const agents={get:id=>live.get(id),async create(input){creates++;options.push(input);return handle(input.sessionId,input.meta);},async resume({resumeSessionId}){if(!durable.has(resumeSessionId))throw new SessionPersistenceNotFoundError(resumeSessionId);return handle(resumeSessionId);}};
+ const agents={get:id=>live.get(id),async create(input){if(input.seed||input.parentSource||input.meta?.isSeeded)throw Error('create() starts an empty Session');creates++;options.push(input);return handle(input.sessionId,input.meta);},async createFromData(data,input){creates++;options.push(input);return handle(data.id,data.meta);},async resume({resumeSessionId}){if(!durable.has(resumeSessionId))throw new SessionPersistenceNotFoundError(resumeSessionId);return handle(resumeSessionId);}};
  class ModelResolver{constructor(_ctx,config){this.prefs=new Prefs(undefined,path.join(home,"qqbot","model-prefs.json"));this.config=config;}getEffectiveRoute(k){return this.prefs.getOverride(k)??{provider:'fixture-provider',model:'fixture-model'};}getResumeRoute(k){return this.getEffectiveRoute(k);}getPreset(k){return this.prefs.getPreset(k);}getSessionId(k){return this.prefs.getSessionId(k);}setSessionId(k,v){this.prefs.setSessionId(k,v);}}
  class Clock extends Date{static now(){return clock.now;}}
  const timers=new Set(),IdleEvictor=vm.runInNewContext(source('session/idle-evictor.js')+';IdleEvictor;',{Date:Clock,setInterval:fn=>{timers.add(fn);return fn;},clearInterval:t=>timers.delete(t)});
  const Manager=vm.runInNewContext(source('session/session-manager.js')+';SessionManager;',{ModelResolver,IdleEvictor,SessionPersistenceNotFoundError,SessionId:x=>x,buildForkSeed:(rows,boundary)=>structuredClone(rows.slice(0,boundary+1)),createHash,randomUUID,deriveSessionId,Date:Clock,structuredClone,process:{cwd:()=>home}});
- const events=new Map();let reminders=[];const ctx={on(n,fn){events.set(n,fn);return()=>events.delete(n);},get(name){if(name==='agentPresets')return {async resolve(id){if(id==='broken')throw Error('broken preset');return {id:id??'fixture'};},async mount(){}};if(name==='sessionPersistence')return {async open(id,access){assert.equal(access,'read');if(!durable.has(id))throw new SessionPersistenceNotFoundError(id);return {header:durable.get(id).meta,read:async()=>({events:durable.get(id).events}),close:async()=>{}};}};if(name==='schedule')return {async catalog(){return reminders;}};if(name==='sessions')return {async flush(session){durable.set(session.header.id,{meta:{agentPreset:session.header.agentPreset},events:structuredClone(session.events)});return true;}};}};
+ const events=new Map();let reminders=[];const ctx={on(n,fn){events.set(n,fn);return()=>events.delete(n);},get(name){if(name==='agentPresets')return {async resolve(id){if(id==='broken')throw Error('broken preset');return {id:id??'fixture'};},async mount(){}};if(name==='sessionPersistence')return {async open(id,access){assert.equal(access,'read');if(!durable.has(id))throw new SessionPersistenceNotFoundError(id);return {header:durable.get(id).meta,read:async()=>({events:durable.get(id).events}),close:async()=>{}};}};if(name==='schedule')return {async catalog(){return reminders;}};if(name==='sessionData')return {async create(id,meta,source){return {id,meta,source};}};if(name==='sessions')return {async flush(session){durable.set(session.header.id,{meta:{agentPreset:session.header.agentPreset},events:structuredClone(session.events)});return true;}};}};
  const config={appId:'fixture-app',preset:'fixture',cwd:home,sessionIdleTimeout:1,sessionLifecycle:{enabled:true,freshOnHostRestart:true,inactivityMs:43200000}};let manager;config.adapter={key:(scope,peer)=>'qqbot:'+config.appId+':'+scope+':'+peer,lifecycleScope:scope=>scope==='c2c',acceptActivity:(scope,peer,sender,id)=>peer===sender,isUserInput:t=>!!t?.msgId,inputId:t=>t?.msgId,waitingForUser:r=>manager.hitl?.waiting(r)===true};manager=new Manager(ctx,agents,config,{info(){},warn(){},debug(){}});
  const get=id=>manager.getOrCreate('c2c','owner','owner',{scope:'c2c',targetId:'owner',msgId:id});
  return {manager,get,config,events,live,durable,options,disposed,creates:()=>creates,setReminders:rows=>reminders=rows};
@@ -101,7 +101,7 @@ test('model switch inherits the persisted Alpha.2 source prefix and keeps the ro
  const f=fixture(),record=await f.get('first'),id=record.sessionId;
  const history={seq:0,type:'user/message',data:{text:'keep me'}};
  record.agent.session.events.push(history);
- const originalGet=f.manager.ctx.get,originalCreate=f.manager.agents.create,creates=f.creates();
+ const originalGet=f.manager.ctx.get,originalCreate=f.manager.agents.createFromData,creates=f.creates();
  let persisted=false;
  f.manager.ctx.get=name=>name==='sessions'?{async flush(session){
   if(session.header.id===id&&!persisted)return false;
@@ -113,15 +113,25 @@ test('model switch inherits the persisted Alpha.2 source prefix and keeps the ro
   assert.equal(f.manager.currentSessionId(record.sessionKey),id);
   assert(f.manager.isCurrentSession(record));
   persisted=true;
-  f.manager.agents.create=async input=>{
+  f.manager.agents.createFromData=async(data,input)=>{
    assert.deepEqual(f.durable.get(id)?.events,[history]);
-   assert.deepEqual({...input.parentSource},{sessionId:id,endSeq:1});
-   assert.deepEqual(input.seed,[history]);assert.equal(input.inheritedEventCount,1);
-   return originalCreate(input);
+   assert.deepEqual({...data.source.parentSource},{sessionId:id,endSeq:1});
+   assert.deepEqual(data.source.seed,[history]);assert.equal(data.source.inheritedEventCount,1);
+   assert.equal(data.meta.parentSession,id);assert.equal(data.meta.isSeeded,true);assert.equal(data.meta.agentPreset,'fixture');
+   assert.equal(input.mode,'create');assert.equal(input.agentOptions.model,'next');assert.equal(typeof input.setup,'function');
+   return originalCreate(data,input);
   };
   await f.manager.setModelOverride('c2c','owner',{provider:'p',model:'next'});
   assert.notEqual(record.sessionId,id);
  }finally{await f.manager.disposeAll();}
+});
+test('a Host without Session data, or one that cannot store the copy, keeps the route',async()=>{
+ for(const [data,why] of [[undefined,/Session data service unavailable/],[{create:async()=>{throw Error('disk full');}},/disk full/]]){
+  const f=fixture(),record=await f.get('first'),id=record.sessionId,get=f.manager.ctx.get;f.manager.ctx.get=name=>name==='sessionData'?data:get(name);
+  try{await assert.rejects(()=>f.manager.setModelOverride('c2c','owner',{provider:'p',model:'next'}),why);
+   assert.equal(f.manager.currentSessionId(record.sessionKey),id);assert(f.manager.isCurrentSession(record));assert.equal(f.disposed.length,0);
+  }finally{await f.manager.disposeAll();}
+ }
 });
 test('event appended during Alpha.2 model fork preserves the original route and destroys the candidate',async()=>{
  const f=fixture(),record=await f.get('first'),parent=record.agent.session,id=record.sessionId;

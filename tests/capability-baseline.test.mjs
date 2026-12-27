@@ -58,6 +58,15 @@ test('a reviewed loss is accepted only when the comparison crosses the version t
  const order=['0.2.2-rc.1','0.2.3-alpha.2','0.3.0-alpha.10','0.3.0-rc.4','0.3.0-rc.5','0.3.0-rc.10','0.3.0','0.3.1-rc.1'];
  for(let i=1;i<order.length;i++)assert.equal(compareVersions(order[i-1],order[i]),-1,order[i]);
 });
+test('the 0.4 delegation layout is accepted as reviewed, and nothing else in its place',()=>{
+ const at=(item,change,to='0.4.0-rc.1')=>classify('static.creator.delegation',item,change,{from:'0.3.0-rc.5',to}).class;
+ const rows=maxDepth=>JSON.stringify([{id:'tool-subagent-control',name:'@deepseek-ai/dsh-tool-subagent-control',config:{interrupt:false}},
+  {id:'tool-subagent',name:'@deepseek-ai/dsh-tool-subagent',config:{provider:'spawn',toolName:'subagent',modelSelection:true,modelDiscovery:true,...maxDepth}},
+  {id:'tool-subagent-fork',name:'@deepseek-ai/dsh-tool-subagent',config:{provider:'fork',toolName:'subagent_fork'}}]);
+ assert.equal(at(rows(),'added'),'native');assert.equal(at(rows({maxDepth:9}),'added'),'regression');assert.equal(at(rows(),'added','0.3.1'),'regression');
+ const tool=(name,from)=>classify('probe.creatorTools',name,'removed',{from,to:'0.4.0'}).class;
+ assert.equal(tool('workflow','0.3.0-rc.5'),'native');assert.equal(tool('workflow','0.4.0-rc.1'),'regression');assert.equal(tool('subagent','0.3.0-rc.5'),'regression');
+});
 test('a removed Host package is native only when neither repository imports it',()=>{
  assert.equal(classify('static.packages','dsh-tool-office','removed').class,'native');
  // dsh-tools and dsh-llm: Character. dsh-session and dsh-session-persistence: QQTK, without DSH_QQTK_PROJECT.

@@ -16,7 +16,7 @@ const schema=yaml.DEFAULT_SCHEMA.extend([new yaml.Type('tag:yaml.org,2002:js',{k
  if(workerProbe&&(realModel||modules))throw Error('--workers uses its own deterministic native Host fixture');
  const specialists=extras||workerProbe?['worker-review']:[],community=workerProbe?['worker-community',{id:'root-planner-worker',alias:'external-planner'}]:[];
  const workerIds=selectedWorkerIds(specialists,community);configureWorkers(character,specialists,community);
- character.config.plugins.find(p=>p.id==='delegation').config.find(p=>p.id==='tool-subagent').name=local('packages/character-memory-tools/subagent.mjs');
+ require('./official-creator.cjs').delegationRows(character).find(p=>p.id==='tool-subagent').name=local('packages/character-memory-tools/subagent.mjs');
  // The Workers gate also proves the card style reminder reaches the Root request on a real Host; its braces prove interpolation stays off.
  const reminder=workerProbe?'Fixture reminder {{not_a_variable}}: 保持简短。':undefined;
  character.config.plugins.push({id:'memory-tools',name:local('packages/character-memory-tools/character.mjs'),config:{workerPresets:workerIds,communityWorkerPresets:community,...(reminder?{reminder}:{})}});

@@ -22,8 +22,9 @@ export function executorPreset(){
 }
 export function configureWorkers(character,specialists=[],community=[]){
  const ids=selectedWorkerIds(specialists,community,{characterPresetId:character.config.id??'qq-character'});
- const delegation=character.config.plugins.find(p=>p.id==='delegation');
- const spawn=delegation?.config.find(p=>p.id==='tool-subagent'&&p.config?.provider==='spawn');
+ // DSH 0.3 keeps the row in a group "delegation", DSH 0.4 directly in the preset.
+ const {plugins}=character.config,rows=[...(plugins.find(p=>p.id==='delegation')?.config??[]),...plugins];
+ const spawn=rows.find(p=>p.id==='tool-subagent'&&p.config?.provider==='spawn');
  if(!spawn)throw Error('Official Creator Spawn composition changed; review required');
  spawn.name='dsh-character-memory-tools/subagent.mjs';
  spawn.config={...spawn.config,agentPreset:'worker-general',allowedAgentPresets:ids,maxDepth:1};

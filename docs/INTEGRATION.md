@@ -123,6 +123,16 @@ node scripts/capability-baseline.cjs --baseline <旧宿主> --candidate <新宿�
 
 `DSH_RESOURCES_DIR` 指向其他宿主时，校验和门禁直接报错。外部 MCP 的实际调用和桌面操作不在该脚本覆盖范围内。
 
+## 0.4.0-rc.1 兼容情况
+
+固定宿主仍是 0.3.0-rc.5。同一份代码已在 macOS 隔离环境中用签名的 0.4.0-rc.1 跑通全部原生门禁；真实 QQ、真实模型和 Windows 没有测。
+
+- 官方 Creator 去掉了 `delegation` 分组和工作流工具，`official-creator.cjs` 两种布局都认。
+- `ctx.agents.create()` 只能建空会话。换模型时带历史建会话，改用两个版本都有的 `sessionData.create()` 加 `createFromData()`。
+- 官方 Creator 新增 `progress-updates`，要求模型在多步任务中先发一两句进展。换宿主时要决定角色是否保留它。
+- 定时任务存储从第 2 版变成第 3 版。0.4 写过之后，0.3.0-rc.5 会拒绝启动。回退时恢复升级前的 `storages/schedule.json` 即可启动，0.4 期间的会话历史仍可读；0.4 期间新建或改过的定时任务会丢，已提醒过的一次性任务可能再提醒一次。
+- 换宿主时还要改：`native-host-pin.json`、`qqtk/versions.json`、`plugin-policy.json`，以及 `audit-qq-schedules.mjs` 的版本和存储格式检查。
+
 ## RC.4 / RC.5 会话数据与回滚
 
 RC.5 相对 RC.4 只调整 pwsh 参数与终端结果显示，会话格式不变。RC.4 沿用 JSONL 后端、Schedule v2 与现有 D1 数据路径，会话文件为 `session.v4.jsonl.zstd`。RC.4 新增多种消息来源与会话来源（如 `side`、`rewind`），Alpha.2 能否读取由 RC.4 写过的会话未验证，宿主回退按候选数据另行检查，并保留切换前快照。切换子 Agent 模型时，RC.4 先按目标模型的 `contextWindow` 检查上下文，未声明容量则拒绝切换后的回合。
