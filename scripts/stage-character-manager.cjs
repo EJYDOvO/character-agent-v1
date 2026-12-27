@@ -74,7 +74,7 @@ async function phase1(){
  inserted.splice(inserted.indexOf(row('character-identity'))+1,0,{id:'character-manager',name:local('packages/character-manager/index.mjs'),config:{root:data,maintenanceDirectory:data+'/maintenance',featuresFile:data+'/maintenance/features.json'}},
   {id:'character-console',name:local('packages/character-console/index.mjs'),config:{directory:current,root:data,rolePresets:['character-contact','character-guest']}},
   // The gate runs at any hour and right after a conversation.
-  {id:'character-attention',name:local('packages/character-attention/index.mjs'),config:{directory:current,compiledFile:current+'/compiled.json',rules:{quiet:null,quietAfterTalkMs:0,minIntervalMs:0}}},
+  {id:'character-attention',name:local('packages/character-attention/index.mjs'),config:{directory:current,compiledFile:current+'/compiled.json',rules:{quiet:null,quietAfterTalkMs:0,minIntervalMs:0,topicAfterTalkMs:0}}},
   {id:'character-work',name:local('packages/character-work/index.mjs'),config:{directory:current,protect:[project]}});
  // Folders the native sandbox refuses until the Owner grants them: outside this Home, its workspace and /tmp.
  const outside=require('./test-home.cjs').newHome('work-outside'),granted=outside+'/granted',other=outside+'/other';fs.mkdirSync(granted);fs.mkdirSync(other);fs.symlinkSync(other,granted+'/way-out','junction');

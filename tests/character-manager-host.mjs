@@ -21,7 +21,7 @@ const MEMORY='A_PRIVATE_MEMORY_MARK 只属于 Ayla 的记忆';
 const SHARED='SHARED_FACT_MARK 我对花生过敏',WITHDRAWN='WITHDRAWN_FACT_MARK 我住在杭州';
 export function apply(ctx,config){
  // Every model request: the system prompt, the whole request and how many tools it offered.
- const requests=[],contacts=[],called=new Set();
+ const requests=[],contacts=[],ideas=[],called=new Set();
  class Fixture extends LlmAdapter{
  async resolveModel(provider,model){return {provider,id:model,name:model,inputModalities:['text','image'],context:{contextWindow:1000000}};}
  async *stream(request){
@@ -41,6 +41,7 @@ export function apply(ctx,config){
   }
   // The proactive decision: a call without Session or tools; it answers in the agreed form.
   if(request.messages.at(-1)?.source?.kind==='attention-contact'){contacts.push({system:typeof request.system==='string'?request.system:JSON.stringify(request.system??request.messages[0]),body:JSON.stringify(request),tools:(request.tools??[]).length});yield {type:'text-delta',index:0,text:'{"action":"send","text":"PROACTIVE_MARK_'+contacts.length+' 面试怎么样？"}'};yield {type:'finish',reason:{kind:'stop'}};return;}
+  if(request.messages.at(-1)?.source?.kind==='attention-topic'){ideas.push({body:JSON.stringify(request),tools:(request.tools??[]).length});yield {type:'text-delta',index:0,text:'{"action":"topic","topic":"植物园","note":"新开","query":"植物园 开园"}'};yield {type:'finish',reason:{kind:'stop'}};return;}
   requests.push({system:[...active.values()].join('\n'),notices,body:JSON.stringify(request),tools:(request.tools??[]).length});
   // `CALL {"name":…,"args":…}` in a message makes the model call that tool once.
   const call=request.messages.filter(m=>m.role==='user').flatMap(m=>m.content??[]).map(b=>/^CALL (\S+) (\{.*\})$/s.exec(b.text??'')).filter(Boolean).at(-1);
@@ -214,6 +215,14 @@ export function apply(ctx,config){
     assert.equal(late().length,1,'the missed reminder arrives');assert.match(late()[0],/^\[提醒(到期|已错过，原定 .+)\]\n/); // marked from two minutes on; this Host may be back sooner
     await say('mock-owner','hello again');const facts=(await tool('recall',{query:''})).filter(r=>r.shared).map(r=>r.statement);
     assert.deepEqual(facts,[SHARED],'back at A: what B withdrew stays withdrawn');
+    // A topic of its own: the Host's web service (stand-in answer), then the same way out as any contact.
+    const web=ctx.get('web'),searched=[],asked=requests.length;assert.equal(typeof web?.search,'function','the Host has a web service');web.search=async request=>{searched.push(request);return {sources:[{url:'https://example.org/garden',title:'FOUND_MARK',snippet:'周末开放'}],truncated:false};};
+    const plan=topics=>{attention.dispatch({operation:'settings',mode:'active',topics,quietFrom:'00:00',quietTo:'00:00'});attention.intents.save({nextTopicAt:new Date(0).toISOString()});};
+    plan('off');await attention.check();assert.equal(ideas.length,0,'turned off: the model is not asked');
+    plan('search');for(let i=0;i<50&&intent('植物园')?.status!=='sent';i++){await attention.check();await sleep(100);}
+    assert.deepEqual([ideas.length,searched,intent('植物园').status,requests.length],[1,[{query:'植物园 开园',maxResults:5}],'sent',asked],JSON.stringify(intent('植物园')));
+    assert(ideas[0].body.includes('HOT_PREFIX_MARK')&&ideas[0].body.includes('hello again'));assert(!ideas[0].body.includes('B_CARD_MARK'));assert.equal(ideas[0].tools,0);assert(contacts.at(-1).body.includes('FOUND_MARK'));assert.equal(bot.sent.filter(t=>t.includes('PROACTIVE_MARK')).length,2);
+    scenario('ownTopic','A topic of its own: off asks nothing; on asks the model once, searches the web service once and sends one message through the same checks');
     const quietTurn=await say('mock-quiet','QUIET_RETURN_MARK');
     const request=quietTurn.requests.find(r=>r.body.includes('QUIET_RETURN_MARK'));
     assert(request,'the Guest reaches the model after switching back');

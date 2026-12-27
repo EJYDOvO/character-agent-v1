@@ -1,28 +1,31 @@
 // From a stored intent to at most one message: the rules, then the model, then
 // the rules again when Identity's Outbox hands the message over. Every step is
 // stored before it is taken, so an interrupted one is settled, never repeated.
-import {evaluate, minuteOf} from './policy.mjs';
-import {localTime} from './contact.mjs';
+import {evaluate, minuteOf, sameTopic} from './policy.mjs';
+import {localTime} from './model.mjs';
 
 const MINUTE = 60000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const RETRY_MS = 15 * MINUTE, MAX_ASKED = 8, TOLD_MS = 3 * DAY, TOLD = 3;
 /** Starting points; real use decides later. */
-export const RULES = {timeZone: undefined, quiet: {from: '23:00', to: '08:00'}, dailyLimit: 2, minIntervalMs: 4 * HOUR, quietAfterTalkMs: 30 * MINUTE, maxUnanswered: 2};
+export const RULES = {timeZone: undefined, quiet: {from: '23:00', to: '08:00'}, dailyLimit: 2, minIntervalMs: 4 * HOUR, quietAfterTalkMs: 30 * MINUTE, maxUnanswered: 2, topicAfterTalkMs: 2 * HOUR};
 // Presets of the same few numbers, nothing else. `custom` has the Owner's own.
 const MODES = {silent: {dailyLimit: 0, minIntervalMs: 0}, low: {dailyLimit: 1, minIntervalMs: 20 * HOUR}, natural: {dailyLimit: 2, minIntervalMs: 4 * HOUR}, active: {dailyLimit: 4, minIntervalMs: 2 * HOUR}, custom: {}};
+// Looking for a topic of its own: a day apart at no fixed hour, and only around a recent conversation.
+const TOPICS = ['off', 'think', 'search'], TOPIC_AWAY_MS = 3 * DAY, TOPIC_VALID_MS = 12 * HOUR, KEEP_ACTIVITIES = 10;
 const ENDS = {expired: 'expired', topic_refused: 'dropped'};
 const refuse = () => { throw Error('Invalid request'); };
-const view = i => ({id: i.id, revision: i.revision, topic: i.topic, note: i.note ?? '', dueAt: i.dueAt, expiresAt: i.expiresAt, status: i.status, attempts: i.attempts, lastReason: i.lastReason, checkedAt: i.checkedAt, text: i.status === 'sent' ? i.text : null, sentAt: i.status === 'sent' ? i.sentAt : null});
+const view = i => ({id: i.id, revision: i.revision, topic: i.topic, note: i.note ?? '', dueAt: i.dueAt, expiresAt: i.expiresAt, status: i.status, attempts: i.attempts, lastReason: i.lastReason, checkedAt: i.checkedAt, text: i.status === 'sent' ? i.text : null, sentAt: i.status === 'sent' ? i.sentAt : null,
+  own: i.own === true, query: i.query ?? null, found: (i.found ?? []).map(({title, url}) => ({title, url}))});
 
 export class AttentionService {
   #port; #running; #stop = new AbortController();
   /**
    * @param {{intents: import('./intents.mjs').Intents, rules: object, identity: {forSession: Function, latestInput: Function},
-   *   open: (allowed: (eventId: string) => boolean) => object, decide: Function, busy: () => boolean}} parts
+   *   open: (allowed: (eventId: string) => boolean) => object, decide: Function, explore: Function, busy: () => boolean, random?: () => number}} parts
    *   rules: configured changes; open: Identity's `proactive`
    */
-  constructor({intents, rules, identity, open, decide, busy}) {
-    Object.assign(this, {intents, rules, identity, decide, busy, lastInputAt: intents.state.lastInputAt});
+  constructor({intents, rules, identity, open, decide, explore, busy, random = Math.random}) {
+    Object.assign(this, {intents, rules, identity, decide, explore, busy, random, lastInputAt: intents.state.lastInputAt});
     this.#port = open(eventId => this.#allowed(eventId));
   }
 
@@ -32,6 +35,7 @@ export class AttentionService {
   heard(time) { this.lastInputAt = Math.max(time, this.lastInputAt ?? 0); }
 
   get #settings() { return this.intents.state.settings; }
+  get #topics() { return this.#settings.topics ?? 'think'; }
   #rules() {
     const {mode, quiet, dailyLimit, minIntervalMs} = this.#settings;
     // Configured rules stand above a preset, the Owner's own settings above both.
@@ -66,6 +70,32 @@ export class AttentionService {
       if (result.allow) { await this.#contact(looked); return; } // the others meet the new state in the next round
       this.intents.put({...looked, status: ENDS[result.reason] ?? 'pending'});
     }
+    await this.#lookForTopic();
+  }
+
+  /** Quiet time: at most one question to the model a day. What it finds becomes an intent. */
+  async #lookForTopic() {
+    const now = this.intents.now(), topics = this.#topics, {nextTopicAt} = this.intents.state, plan = ms => this.intents.save({nextTopicAt: new Date(ms).toISOString()});
+    if (topics === 'off') return;
+    if (!nextTopicAt) { plan(now + HOUR + this.random() * 6 * HOUR); return; }
+    const silence = now - (this.lastInputAt ?? 0);
+    if (now < Date.parse(nextTopicAt) || silence > TOPIC_AWAY_MS || silence < this.#rules().topicAfterTalkMs) return;
+    // There is something to talk about already.
+    if (this.intents.list().some(i => i.status === 'pending' && Date.parse(i.dueAt) < now + DAY)) return;
+    const result = this.#judge({topic: '', dueAt: new Date(now).toISOString(), expiresAt: new Date(now + 1).toISOString()});
+    if (result.reason === 'quiet_hours') plan(result.retryAt + this.random() * 6 * HOUR); // not every day at its very end
+    if (!result.allow) return;
+    plan(now + (20 + this.random() * 8) * HOUR); // stored first: a failure waits as well
+    const own = this.intents.list().filter(i => i.own), {refusedTopics} = this.intents.state;
+    const note = entry => this.intents.save({activities: [...this.intents.state.activities, {at: new Date(now).toISOString(), topic: null, ...entry}].slice(-KEEP_ACTIVITIES)});
+    try {
+      const idea = await this.explore({web: topics === 'search', past: own.slice(-KEEP_ACTIVITIES).map(i => i.topic), refused: refusedTopics}, this.#stop.signal);
+      if (this.#stop.signal.aborted || this.#topics === 'off') return;
+      if (!idea || [...own.map(i => i.topic), ...this.intents.state.refusedTopics].some(topic => sameTopic(topic, idea.topic))) { note({result: 'none'}); return; }
+      const from = this.intents.now();
+      this.intents.add({...idea, own: true, dueAt: new Date(from + 1000).toISOString(), expiresAt: new Date(from + TOPIC_VALID_MS).toISOString()});
+      note({result: 'topic', topic: idea.topic});
+    } catch { if (!this.#stop.signal.aborted) note({result: 'failed'}); }
   }
 
   async #contact(intent) {
@@ -106,7 +136,7 @@ export class AttentionService {
   }
 
   /** The model's one tool. */
-  act(agent, {action, id, revision, topic, note, due_at: dueAt, expires_at: expiresAt, never_again: neverAgain, mode}) {
+  act(agent, {action, id, revision, topic, note, due_at: dueAt, expires_at: expiresAt, never_again: neverAgain, mode, topics}) {
     const owner = this.identity.forSession(agent.session.header.id), asked = () => {
       const input = this.identity.latestInput(owner);
       if (input?.origin !== 'direct_user') throw Error('This needs a message of the Owner');
@@ -117,8 +147,10 @@ export class AttentionService {
     if (action === 'change') return {intent: view(this.intents.change(id, revision, {topic, note, dueAt, expiresAt}))};
     if (action === 'cancel') return {intent: view(this.intents.cancel(id, revision, {neverAgain: neverAgain === true}))};
     if (action === 'mode') {
-      if (!Object.hasOwn(MODES, mode) || mode === 'custom') throw Error('Unknown mode');
-      asked(); this.#set({...this.#settings, mode}); return {mode};
+      if (mode === undefined ? topics === undefined : !Object.hasOwn(MODES, mode) || mode === 'custom') throw Error('Unknown mode');
+      if (topics === 'search') throw Error('Only the Owner can turn on web search, on the page');
+      if (topics !== undefined && !TOPICS.includes(topics)) throw Error('Unknown topics');
+      asked(); this.#set({...this.#settings, ...(mode ? {mode} : {}), ...(topics ? {topics} : {})}); return {mode: this.#settings.mode, topics: this.#topics};
     }
     throw Error('Unknown action');
   }
@@ -129,7 +161,7 @@ export class AttentionService {
   }
   #shown() {
     const {quiet, dailyLimit, minIntervalMs} = this.#rules();
-    return {mode: this.#settings.mode, quietFrom: quiet?.from ?? '00:00', quietTo: quiet?.to ?? '00:00', dailyLimit, minIntervalHours: minIntervalMs / HOUR};
+    return {mode: this.#settings.mode, topics: this.#topics, quietFrom: quiet?.from ?? '00:00', quietTo: quiet?.to ?? '00:00', dailyLimit, minIntervalHours: minIntervalMs / HOUR};
   }
 
   /** The Owner page's operations. */
@@ -139,14 +171,14 @@ export class AttentionService {
     if (operation === 'cancel' && keys === 'id,revision' && typeof args.id === 'string' && Number.isInteger(args.revision)) this.intents.cancel(args.id, args.revision);
     else if (operation === 'settings') this.#set(settingsOf(args, keys));
     else if (operation !== 'list' || keys) refuse();
-    return {unreadable: this.intents.broken, settings: this.#shown(), intents: this.list()};
+    return {unreadable: this.intents.broken, settings: this.#shown(), intents: this.list(), activities: this.intents.state.activities};
   }
 }
 
-function settingsOf({mode, quietFrom, quietTo, dailyLimit, minIntervalHours}, keys) {
+function settingsOf({mode, topics, quietFrom, quietTo, dailyLimit, minIntervalHours}, keys) {
   const custom = mode === 'custom', whole = (value, from, to) => Number.isInteger(value) && value >= from && value <= to;
-  if (typeof mode !== 'string' || !Object.hasOwn(MODES, mode) || keys !== (custom ? 'dailyLimit,minIntervalHours,mode,quietFrom,quietTo' : 'mode,quietFrom,quietTo')) refuse();
+  if (typeof mode !== 'string' || !Object.hasOwn(MODES, mode) || keys !== (custom ? 'dailyLimit,minIntervalHours,mode,quietFrom,quietTo,topics' : 'mode,quietFrom,quietTo,topics') || !TOPICS.includes(topics)) refuse();
   try { minuteOf(quietFrom); minuteOf(quietTo); } catch { refuse(); }
   if (custom && !(whole(dailyLimit, 1, 20) && whole(minIntervalHours, 0, 72))) refuse();
-  return {mode, quiet: {from: quietFrom, to: quietTo}, ...(custom ? {dailyLimit, minIntervalMs: minIntervalHours * HOUR} : {})};
+  return {mode, topics, quiet: {from: quietFrom, to: quietTo}, ...(custom ? {dailyLimit, minIntervalMs: minIntervalHours * HOUR} : {})};
 }

@@ -185,12 +185,12 @@ test('the task view lists the folders the character may write and withdraws one 
 });
 
 test('the task view shows what the character wants to ask about and what it sent, and cancels after a second click', async () => {
-  const settings = {mode: 'natural', quietFrom: '23:00', quietTo: '08:00', dailyLimit: 2, minIntervalHours: 4};
-  const intent = (id, over) => ({id, revision: 2, topic: '话题' + id, note: '', text: null, sentAt: null, status: 'pending', dueAt: '2026-12-27T07:00:00Z', expiresAt: '2026-12-28T07:00:00Z', attempts: 0, lastReason: null, checkedAt: null, ...over});
-  let intents = [intent('late', {dueAt: '2026-12-29T07:00:00Z', topic: EVIL}), intent('soon', {attempts: 1, lastReason: 'quiet_hours', checkedAt: '2026-12-27T07:00:00Z'}), ...Array.from({length: 12}, (_, i) => intent('old' + i, {status: 'sent', lastReason: i ? 'ok' : 'unknown', text: '问候' + i + EVIL, sentAt: '2026-12-20T07:00:00Z', checkedAt: '2026-12-20T07:00:00Z'}))], unreadable = false;
-  const api = {list: () => ({unreadable, settings, intents}), cancel: () => { intents = []; return {unreadable, settings, intents}; }};
+  const settings = {mode: 'natural', topics: 'think', quietFrom: '23:00', quietTo: '08:00', dailyLimit: 2, minIntervalHours: 4}, activities = [{at: '2026-12-20T07:00:00Z', result: 'none', topic: null}, {at: '2026-12-21T07:00:00Z', result: 'topic', topic: EVIL}];
+  const intent = (id, over) => ({id, revision: 2, own: false, query: null, found: [], topic: '话题' + id, note: '', text: null, sentAt: null, status: 'pending', dueAt: '2026-12-27T07:00:00Z', expiresAt: '2026-12-28T07:00:00Z', attempts: 0, lastReason: null, checkedAt: null, ...over});
+  let intents = [intent('late', {dueAt: '2026-12-29T07:00:00Z', topic: EVIL, own: true, query: '植物园' + EVIL, found: [{title: '标题' + EVIL, url: 'https://example.org/a'}]}), intent('soon', {attempts: 1, lastReason: 'quiet_hours', checkedAt: '2026-12-27T07:00:00Z'}), ...Array.from({length: 12}, (_, i) => intent('old' + i, {status: 'sent', lastReason: i ? 'ok' : 'unknown', text: '问候' + i + EVIL, sentAt: '2026-12-20T07:00:00Z', checkedAt: '2026-12-20T07:00:00Z'}))], unreadable = false;
+  const api = {list: () => ({unreadable, settings, intents, activities}), cancel: () => { intents = []; return {unreadable, settings, intents, activities: []}; }};
   const p = await page({'/character-attention/api': api}); await p.nav('任务');
-  const text = p.text(); for (const want of [EVIL, '自然：每天最多 2 次', '在休息时段', '已经问过你', '话题old11', '问候11' + EVIL]) assert(text.includes(want), want);
+  const text = p.text(); for (const want of [EVIL, '自然：每天最多 2 次', '在休息时段', '已经问过你', '话题old11', '问候11' + EVIL, '它自己想到的', '搜索过：植物园' + EVIL, '标题' + EVIL + ' https://example.org/a', '没有合适的', '想到一个话题，' + EVIL]) assert(text.includes(want), want);
   assert(text.indexOf('话题soon') < text.lastIndexOf(EVIL), 'the nearest first'); assert(!text.includes('话题old1 ') && !text.includes('话题old0'), 'only the last ten that ended');
   await p.click('不用关心'); assert(!p.calls.some(c => c.operation === 'cancel')); await p.click('确定不用');
   assert.deepEqual(p.calls.filter(c => c.operation === 'cancel'), [{path: '/character-attention/api', operation: 'cancel', id: 'soon', revision: 2}]); assert(p.text().includes('还没有。聊到以后的安排时'));
@@ -198,11 +198,11 @@ test('the task view shows what the character wants to ask about and what it sent
 });
 
 test('how often the character may write is saved from the task view, with its own numbers only when chosen', async () => {
-  const settings = {mode: 'natural', quietFrom: '23:00', quietTo: '08:00', dailyLimit: 2, minIntervalHours: 4};
-  const p = await page({'/character-attention/api': {list: () => ({unreadable: false, settings, intents: []}), settings: request => { if (request.quietFrom === '01:00') throw Error('Invalid request'); return {}; }}}); await p.nav('任务');
+  const settings = {mode: 'natural', topics: 'think', quietFrom: '23:00', quietTo: '08:00', dailyLimit: 2, minIntervalHours: 4};
+  const p = await page({'/character-attention/api': {list: () => ({unreadable: false, settings, intents: [], activities: []}), settings: request => { if (request.quietFrom === '01:00') throw Error('Invalid request'); return {}; }}}); await p.nav('任务');
   const control = label => p.document.body.all(n => n.attributes['aria-label'] === label)[0], form = () => p.document.body.all(n => n.tagName === 'form')[0], saved = () => p.calls.filter(c => c.operation === 'settings').at(-1);
   assert.deepEqual(['休息开始', '休息结束', '每天最多几次', '至少间隔几小时'].map(l => control(l).value), ['23:00', '08:00', '2', '4']);
-  control('主动联系').value = 'low'; await form().fire('submit'); assert.deepEqual(saved(), {path: '/character-attention/api', operation: 'settings', mode: 'low', quietFrom: '23:00', quietTo: '08:00'}); assert.match(p.notice(), /已保存/);
-  control('主动联系').value = 'custom'; await control('主动联系').fire('change'); control('每天最多几次').value = '3'; await form().fire('submit');
-  assert.deepEqual(saved(), {path: '/character-attention/api', operation: 'settings', mode: 'custom', quietFrom: '23:00', quietTo: '08:00', dailyLimit: 3, minIntervalHours: 4});
+  assert(p.text().includes('可能另外计费')); control('自己找话题').value = 'think'; control('主动联系').value = 'low'; await form().fire('submit'); assert.deepEqual(saved(), {path: '/character-attention/api', operation: 'settings', mode: 'low', topics: 'think', quietFrom: '23:00', quietTo: '08:00'}); assert.match(p.notice(), /已保存/);
+  control('自己找话题').value = 'search'; control('主动联系').value = 'custom'; await control('主动联系').fire('change'); control('每天最多几次').value = '3'; await form().fire('submit');
+  assert.deepEqual(saved(), {path: '/character-attention/api', operation: 'settings', mode: 'custom', topics: 'search', quietFrom: '23:00', quietTo: '08:00', dailyLimit: 3, minIntervalHours: 4});
 });

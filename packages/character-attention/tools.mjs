@@ -13,7 +13,7 @@ export function apply(ctx) {
     inner.effect(() => inner.systemPrompt.context({name: 'character:contacts', order: 82, interpolate: false, text: ({agent} = {}) => attention.context(agent)}));
     inner.tools.register(defineTool({
       name: 'character_attention',
-      description: '记下以后值得主动关心用户的事，例如用户说“明天下午面试”，就记在面试结束后问一句。到时会按频率和休息时段决定，由你当时再判断要不要发消息，所以不要向用户承诺一定会问。用户要求准时提醒时用定时提醒，不用这个。事情取消或已经聊过就 cancel；用户说不想被问起时，cancel 并设 never_again。用户说以后少找他、多找他或别主动找他时，用 mode。',
+      description: '记下以后值得主动关心用户的事，例如用户说“明天下午面试”，就记在面试结束后问一句。到时会按频率和休息时段决定，由你当时再判断要不要发消息，所以不要向用户承诺一定会问。用户要求准时提醒时用定时提醒，不用这个。事情取消或已经聊过就 cancel；用户说不想被问起时，cancel 并设 never_again。用户说以后少找他、多找他或别主动找他时，用 mode；说不要自己找话题时，用 mode 并设 topics 为 off。',
       parameters: {
         action: {type: 'string', required: true, enum: ['add', 'list', 'change', 'cancel', 'mode']},
         topic: {type: 'string', description: '话题，几个字，如“面试”。add 必填'},
@@ -24,6 +24,7 @@ export function apply(ctx) {
         revision: {type: 'integer', description: 'change 和 cancel 必填，来自 list 或上次结果'},
         never_again: {type: 'boolean', description: '只用于 cancel：以后也不再记录这个话题'},
         mode: {type: 'string', enum: ['silent', 'low', 'natural', 'active'], description: '只用于 mode，按用户的要求设：silent 不主动联系，low 每天最多 1 次，natural 2 次，active 4 次。提醒和任务通知不受影响'},
+        topics: {type: 'string', enum: ['off', 'think'], description: '只用于 mode：off 只问记下的事；think 空闲时也可以自己想一个话题'},
       },
       output: {schema: {type: 'string'}, render: (_args, value) => [{type: 'text', text: value}]},
       async execute(args, execution) {

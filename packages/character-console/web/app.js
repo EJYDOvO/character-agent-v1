@@ -14,9 +14,10 @@ const HANDED = {running: '进行中', finished: '已结束', failed: '失败', c
 const RUNS = {background: '后台任务', executor: '执行者'};
 const CHECKED = {passed: '核对通过', failed: '核对未通过'};
 const MODE = {silent: '静默：不主动联系', low: '低频：每天最多 1 次', natural: '自然：每天最多 2 次', active: '活跃：每天最多 4 次', custom: '自定义'};
+const TOPICS = {off: '不找，只问记下的事', think: '偶尔想一个，不联网', search: '偶尔想一个，可以搜索公开网页'}, LOOKED = {topic: '想到一个话题', none: '没有合适的', failed: '没有成功'};
 const WHY = {silent: '现在是静默', busy: '它正在忙', model_later: '它想晚点再问', model_failed: '模型没有给出答案，稍后再试', not_delivered: '当时发不出去，稍后再试', platform_refused: 'QQ 最近没有接受主动消息，停一天', quiet_hours: '在休息时段', recent_conversation: '刚聊过', unanswered: '前几次还没有回应', daily_limit: '当天次数已满', min_interval: '离上次太近'};
 const USE = {chat: '聊天', task: '长期任务', visitor: '其他账号', other: '未归属'};
-const PURPOSE = {'memory-extraction': '记忆整理', 'memory-consolidation': '记忆整理', 'attention-contact': '主动联系', 'interaction-hang-on': '提示和插话判断', 'interaction-judge': '提示和插话判断'};
+const PURPOSE = {'memory-extraction': '记忆整理', 'memory-consolidation': '记忆整理', 'attention-contact': '主动联系', 'attention-topic': '自己找话题', 'interaction-hang-on': '提示和插话判断', 'interaction-judge': '提示和插话判断'};
 const LAYERS = [['l1', 'L1 经历'], ['l2', 'L2 长期'], ['l3', 'L3 核心']];
 const CATEGORY = {basic: '基本情况', preference: '长期偏好', work: '工作资料'};
 const MEMORY_WORDS = {interaction: '互动经历', task_result: '任务结果', semantic: '语义事实', episodic: '经历记忆', procedural: '操作方法', active: '有效', confirmed: '已确认', supported: '有证据支持', uncertain: '待确认',
@@ -117,9 +118,11 @@ export function start({document, fetch, setInterval, clearInterval}) {
         const box = el('div', {}), open = intent.status === 'pending';
         return el('article', {class: 'item'}, el('div', {class: 'row'}, el('h3', {}, intent.topic), el('span', {class: 'tag'}, word(INTENT, intent.status))),
           el('div', {class: 'row'}, muted(`${time(intent.dueAt)} 起，${time(intent.expiresAt)} 前有效`), open && button('不用关心', () => askThen(box, '取消后角色不再关心这件事。', [['确定不用', 'cancel', {id: intent.id, revision: intent.revision}]], {path: ATTENTION, view: 'tasks'}))),
-          intent.note && el('p', {class: 'text'}, intent.note), intent.text && el('p', {class: 'text'}, `${time(intent.sentAt)}：${intent.text}${intent.lastReason === 'unknown' ? '（回执不明，可能没有收到）' : ''}`),
+          intent.own && el('span', {class: 'tag'}, '它自己想到的'), intent.note && el('p', {class: 'text'}, intent.note), intent.query && el('p', {class: 'muted'}, `搜索过：${intent.query}`), intent.found.map(f => el('p', {class: 'muted'}, `${f.title} ${f.url}`)),
+          intent.text && el('p', {class: 'text'}, `${time(intent.sentAt)}：${intent.text}${intent.lastReason === 'unknown' ? '（回执不明，可能没有收到）' : ''}`),
           intent.checkedAt && open && muted(`${time(intent.checkedAt)} 看过：${word(WHY, intent.lastReason)}`), box);
-      })];
+      }),
+      !list.unreadable && list.activities.length > 0 && [el('h3', {}, '自己找话题的记录'), list.activities.slice(-5).reverse().map(a => el('p', {class: 'muted'}, `${time(a.at)}：${word(LOOKED, a.result)}${a.topic ? `，${a.topic}` : ''}`))]];
   }
 
   // Shown and saved together; the numbers count only with `custom`.
@@ -128,16 +131,18 @@ export function start({document, fetch, setInterval, clearInterval}) {
     const amount = (label, value, min, max) => el('input', {type: 'number', 'aria-label': label, value: String(value), min: String(min), max: String(max), step: '1', required: true});
     const from = clock('休息开始', now.quietFrom), to = clock('休息结束', now.quietTo), daily = amount('每天最多几次', now.dailyLimit || 2, 1, 20), hours = amount('至少间隔几小时', now.minIntervalHours, 0, 72);
     const own = el('span', {class: 'row', hidden: now.mode !== 'custom'}, field('每天最多', daily), field('至少隔几小时', hours));
+    const topics = el('select', {'aria-label': '自己找话题'}, Object.entries(TOPICS).map(([value, label]) => el('option', {value, selected: value === now.topics}, label)));
     const mode = el('select', {'aria-label': '主动联系', onchange: () => { own.hidden = mode.value !== 'custom'; }}, Object.entries(MODE).map(([value, label]) => el('option', {value, selected: value === now.mode}, label)));
     const save = async event => {
       event.preventDefault();
       try {
-        await call(ATTENTION, 'settings', {mode: mode.value, quietFrom: from.value, quietTo: to.value, ...(mode.value === 'custom' ? {dailyLimit: Number(daily.value), minIntervalHours: Number(hours.value)} : {})});
+        await call(ATTENTION, 'settings', {mode: mode.value, topics: topics.value, quietFrom: from.value, quietTo: to.value, ...(mode.value === 'custom' ? {dailyLimit: Number(daily.value), minIntervalHours: Number(hours.value)} : {})});
         asking = false; await open('tasks'); notice('已保存。');
       } catch (error) { notice(error.message); }
     };
-    return el('form', {class: 'item', onsubmit: save, onchange: () => { asking = true; }}, el('div', {class: 'row'}, field('主动联系', mode), own), el('div', {class: 'row'}, field('休息', from), field('到', to), el('button', {type: 'submit'}, '保存')),
-      el('p', {class: 'muted'}, '到时角色还会再判断一次该不该问，不一定会发。两次没有回应就停到你下次说话。提醒和任务通知不受这里影响。'));
+    return el('form', {class: 'item', onsubmit: save, onchange: () => { asking = true; }}, el('div', {class: 'row'}, field('主动联系', mode), own), el('div', {class: 'row'}, field('自己找话题', topics)), el('div', {class: 'row'}, field('休息', from), field('到', to), el('button', {type: 'submit'}, '保存')),
+      el('p', {class: 'muted'}, '到时角色还会再判断一次该不该问，不一定会发。两次没有回应就停到你下次说话。提醒和任务通知不受这里影响。'),
+      el('p', {class: 'muted'}, '找话题大约一天一次，会用一点模型用量。搜索词会发给 DSH 设置的搜索服务，可能另外计费。'));
   }
 
   // Folders the Owner lets the character write. Withdrawing is the only change made here.
