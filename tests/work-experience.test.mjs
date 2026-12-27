@@ -88,7 +88,7 @@ test('the Owner\'s message is a verdict only when it is one, on this run', async
     const l = ledger(), v = (await go(l, {outcome, evidence}, {input: said(` ${text} `)})).verification; assert.deepEqual([v.outcome, v.by, v.evidence, l.saved.length], [outcome, 'owner', text, 1], evidence);
   }
   await refuses({}, {evidence: '用户回复“整理会议：通过”'}, said('我看到文件了')); await refuses({}, {evidence: '用户回复“整理会议：通过”'}, undefined);
-  assert.equal(verdictOf('整理会议：通过', '整理'), undefined, 'a title that only begins the same');
+  assert.equal(verdictOf('整理会议：通过', ['整理']).outcome, undefined, 'a title that only begins the same');
 });
 
 test('with several runs waiting, the message has to name the one it means', async () => {
@@ -161,18 +161,18 @@ test('the time a message was written: the platform names it, never later than it
 // ---- Verdicts, used messages and lessons together, over real files, with either record of runs.
 const SCOPE = {principalId: 'owner', characterId: 'ayla', projectId: 'p', conversationId: 'qq-c'}, HOUR = 3600000, ago = ms => new Date(Date.now() - ms).toISOString();
 /** Runs r1 (整理会议, 3 h ago), r2 (整理会议, 2 h ago) and r3 (整理发票, 1 h ago), all finished. restart() is a new Host process; `disk` holds what it finds. */
-function office(t, kind) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'work-verdicts-')), file = path.join(dir, 'work-tasks.json'), runs = [['r1', '整理会议', 3], ['r2', '整理会议', 2], ['r3', '整理发票', 1]];
+function office(t, kind, extra = []) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'work-verdicts-')), file = path.join(dir, 'work-tasks.json'), runs = [['r1', '整理会议', 3], ['r2', '整理会议', 2], ['r3', '整理发票', 1], ...extra], inFile = id => kind === 'Executor' || (kind === 'both' && id !== 'r3'), WRONG = '有 3 个文件没有读到';
   const agent = {id: 'owner', session: {header: {id: 's'}, seq: 50}}, c = {...SCOPE, sessionId: 's'}, disk = {tasks: new Map(), runs: new Map()}; let n = 0;
-  if (kind === 'Executor') fs.writeFileSync(file, JSON.stringify({version: 1, tasks: runs.map(([id, title, h]) => ({id, characterId: 'ayla', childSessionId: 'c' + id, title, output: dir, workspace: dir, status: 'finished', startedAt: ago(h * HOUR), endedAt: ago(h * HOUR), expiresAt: ago(0), inputs: [], report: '', files: []}))}));
-  else for (const [id, title, h] of runs) { disk.tasks.set('t' + title, {id: 't' + title, title, delivery: 'new', state: 'cancelled', scope: SCOPE}); disk.runs.set(id, {id, taskId: 't' + title, sessionId: 'x' + id, status: 'completed', endedAt: ago(h * HOUR), result: '', notification: 'sent'}); }
+  if (kind !== 'Long Tasks') fs.writeFileSync(file, JSON.stringify({version: 1, tasks: runs.filter(([id]) => inFile(id)).map(([id, title, h, status = 'finished']) => ({id, characterId: 'ayla', childSessionId: 'c' + id, title, output: dir, workspace: dir, status, startedAt: ago(h * HOUR), endedAt: ago(h * HOUR), expiresAt: ago(0), inputs: [], report: WRONG, files: []}))}));
+  for (const [id, title, h, status = 'finished'] of runs.filter(([id]) => !inFile(id))) { disk.tasks.set('t' + title, {id: 't' + title, title, delivery: 'new', state: 'cancelled', scope: SCOPE}); disk.runs.set(id, {id, taskId: 't' + title, sessionId: 'x' + id, status: status === 'finished' ? 'completed' : status, endedAt: ago(h * HOUR), result: WRONG, notification: 'sent'}); }
   const table = map => ({get: id => structuredClone(map.get(id)), entries: () => structuredClone([...map]), put: async (id, value) => { if (w.full) throw Object.assign(Error('disk full'), {code: 'ENOSPC'}); map.set(id, structuredClone(value)); }});
   const w = {dir, file, agent, c, disk, full: false, warned: [],
     restart() {
       w.store?.close(); w.store = new LayeredMemory(path.join(dir, 'm.sqlite'), () => ({principalId: 'owner', namespaceId: 'ayla', projectId: 'p', agentId: 'qq', memoryMode: 'off'}));
       const identity = {forSession: () => c, isCurrentAgent: a => a === agent, latestInput: () => w.input, authorize: () => SCOPE, validateConversation: () => SCOPE, conversationScope: () => SCOPE};
       const none = {list: () => [], reviewable: () => undefined, finished: () => [], spent: () => [], recheck() {}};
-      w.tasks = kind === 'Executor' ? new WorkTasks({file, characterId: 'ayla', home: dir, protect: [], writable: () => []}) : none;
+      w.tasks = kind !== 'Long Tasks' ? new WorkTasks({file, characterId: 'ayla', home: dir, protect: [], writable: () => []}) : none;
       w.long = kind === 'Executor' ? undefined : new LongTasks({tasks: table(disk.tasks), runs: table(disk.runs), startedAt: 0, identity, agents: {get: id => (id === 'owner' ? agent : undefined)}, schedule: {catalog: async () => [], view: async () => ({}), history: async () => ({records: []})}, load: async () => ({events: []}), canCreateSessions: () => true, warn() {}}, {cwd: dir});
       w.work = new WorkService({tasks: w.tasks, identity, grants: {writable: () => []}, memory: () => w.store, background: () => w.long, warn: text => w.warned.push(text)}); w.store.followVerdicts(() => w.work.unsettled());
       return w.long?.recover();
@@ -180,9 +180,9 @@ function office(t, kind) {
     /** A new message of the Owner; again(it): the platform delivers it once more, perhaps into another Session. */
     say(text, over = {}) { n++; return (w.input = {origin: 'direct_user', text, sessionId: 's', messageId: 'm' + n, eventSeq: n, receivedAt: Date.now(), sentAt: Date.now(), ...over}); },
     again(message, over = {}) { return (w.input = {...message, receivedAt: Date.now(), eventSeq: 100 + ++n, ...over}); },
-    review: (run, outcome, lesson) => w.work.review(agent, {run, outcome, evidence: 'x', ...(lesson ? {lesson, scope: '整理文件'} : {})}),
-    record: id => (kind === 'Executor' ? JSON.parse(fs.readFileSync(file, 'utf8')).tasks.find(x => x.id === id) : disk.runs.get(id)),
-    verdict: id => w.record(id).verification?.outcome, lessons: () => w.store.recall(c, '').map(r => r.statement.split('（')[0]).sort(),
+    review: (run, outcome, lesson, evidence = 'x') => w.work.review(agent, {run, outcome, evidence, ...(lesson ? {lesson, scope: '整理文件'} : {})}),
+    record: id => (inFile(id) ? JSON.parse(fs.readFileSync(file, 'utf8')).tasks.find(x => x.id === id) : disk.runs.get(id)),
+    verdict: id => w.record(id).verification?.outcome, lessons: () => w.store.recall(c, '', 16000).map(r => r.statement.split('（')[0]).sort(),
     /** The disk of the ledger does not take anything. */
     breakLedger() { if (kind !== 'Executor') { w.full = true; return () => { w.full = false; }; } fs.mkdirSync(file + '.tmp'); return () => fs.rmdirSync(file + '.tmp'); },
     /** The database of memory does not take anything more. */
@@ -247,16 +247,17 @@ for (const kind of ['Executor', 'Long Tasks']) {
 
 // Any order of verdicts, redeliveries, late messages, broken disks and restarts, against a small model of what has to come out. A failure names its seed.
 test('whatever is delivered, repeated, lost or restarted in whatever order: the last word of the Owner stands, and only its lessons are recalled', async t => {
-  for (const kind of ['Executor', 'Long Tasks']) for (let seed = 1; seed <= 15; seed++) {
+  for (const kind of ['Executor', 'Long Tasks', 'both']) for (let seed = 1; seed <= 15; seed++) {
     let state = seed * 2654435761 >>> 0; const random = n => { state ^= state << 13; state >>>= 0; state ^= state >>> 17; state ^= state << 5; state >>>= 0; return state % n; };
-    const w = office(t, kind), told = [], trail = []; await w.restart(); let truth, broken, clock = Date.now() - 60000; // truth: the message in force
+    const w = office(t, kind, MORE), told = [], trail = []; await w.restart(); let truth, broken, clock = Date.now() - 60000; // truth: the message in force
     for (let step = 0; step < 40; step++) {
-      const act = ['new', 'new', 'again', 'again', 'late', 'ledger', 'memory', 'restart', 'sync'][random(9)], before = structuredClone(w.record('r3')); trail.push(act); const at = `${kind}, seed ${seed}: ${trail.join(' ')}`;
+      const act = ['new', 'new', 'again', 'again', 'late', 'mixed', 'ledger', 'memory', 'restart', 'sync'][random(10)], before = structuredClone(w.record('r3')); trail.push(act); const at = `${kind}, seed ${seed}: ${trail.join(' ')}`;
       if (act === 'new' || act === 'late') {
         const outcome = random(2) ? 'passed' : 'failed', sentAt = act === 'late' ? clock - 1 - random(500) : (clock += 1000), lesson = random(2) ? '经验' + step : undefined, message = {...w.say(`整理发票：${outcome === 'passed' ? '通过' : '不通过'}`, {sentAt}), outcome};
         const ok = await w.review('r3', outcome, lesson).then(r => r, () => null), taken = !!ok && !ok.repeated;
         assert.equal(taken, broken !== 'ledger' && (!truth || sentAt >= truth.sentAt), at); if (taken) { if (truth?.outcome !== outcome) told.forEach(m => { m.lesson = undefined; }); truth = message; told.push(Object.assign(message, {lesson})); } else assert.deepEqual(w.record('r3'), before, at);
       }
+      if (act === 'mixed') { w.say(MIXED[random(MIXED.length)], {sentAt: clock += 1000}); await assert.rejects(w.review('r3', random(2) ? 'passed' : 'failed', '混合' + step), /一条一条/, at); assert.deepEqual(w.record('r3'), before, at); }
       if (act === 'again' && told.length) { const message = told[random(told.length)]; w.again(message, {sessionId: 's' + random(3)}); const ok = await w.review('r3', message.outcome, '重投' + step).then(() => true, () => false); assert.equal(ok, message === truth, at); assert.deepEqual([w.record('r3').verification, w.record('r3').judged], [before.verification, before.judged], at); }
       if (act === 'ledger' && !broken) { broken = 'ledger'; w.repair = w.breakLedger(); } else if (act === 'memory' && !broken) { broken = 'memory'; w.repair = w.breakMemory(); } else if (act === 'ledger' || act === 'memory') { w.repair(); broken = undefined; }
       if (act === 'restart') await w.restart(); if (act === 'sync') { w.work.sync(w.agent); await w.work.reviewing; }
@@ -264,6 +265,46 @@ test('whatever is delivered, repeated, lost or restarted in whatever order: the 
     }
     if (broken) w.repair(); await w.restart(); w.work.sync(w.agent); await w.work.reviewing; assert.deepEqual(w.lessons(), told.map(m => m.lesson).filter(Boolean).sort(), `nothing is lost, ${kind}, seed ${seed}`); assert(!w.record('r3').experience?.pending);
   }
+});
+
+// One message, one task, one verdict. What says more is refused as a whole, whichever run it is asked about and whatever else could prove it.
+const before = ms => new Date(NOW - ms).toISOString();
+const MIXED = ['整理会议：通过，整理发票：不通过', '整理会议：不通过，整理发票：通过', '整理会议和整理发票都通过', '整理会议和整理发票都不通过', '整理会议、整理发票都没问题', '整理会议过了，整理发票没过', '整理会议跟整理发票都可以',
+  '整理会议：通过，不对，还是不通过', '整理会议：通过，还是不通过', '整理会议：不通过。说错了，整理会议：通过', '整理会议：通过，但是日期不对', '整理会议：通过，整理发票还没检查', '整理会议通过，发票不通过', '整理会议：不通过，发票通过', '整理会议：通过。整理发票：不通过。这样可以吗？',
+  '整理会议：不通过，整理附件通过', '整理：通过，整理会议：不通过', '整理会议和整理都通过', '整理和整理会议都不行', '整理会议不通过，整理也不通过'];
+const MORE = [['r4', '整理附件', 0.5, 'cancelled'], ['r5', '整理', 0.4]];
+for (const kind of ['Executor', 'Long Tasks', 'both']) test(`${kind}: a message on several tasks or with both verdicts decides nothing, is not used up and touches no lesson`, async t => {
+  const w = office(t, kind, MORE); await w.restart();
+  const all = () => ['r1', 'r2', 'r3', 'r5'].map(id => structuredClone(w.record(id))), rows = () => w.store.db.prepare('SELECT id,status,revision FROM memories ORDER BY id').all();
+  for (const stage of ['nothing judged', 'judged']) {
+    if (stage === 'judged') { w.say('整理会议：通过'); await w.review('r2', 'passed', '先按日期改名'); assert.deepEqual([w.verdict('r2'), w.lessons()], ['passed', ['先按日期改名']]); }
+    const before = [all(), rows(), w.lessons()];
+    for (const text of MIXED) {
+      w.say(text); for (const run of ['r2', 'r3', 'r5', 'r1']) for (const outcome of ['passed', 'failed']) await assert.rejects(w.review(run, outcome, '不该学到', '有 3 个文件没有读到'), /一条一条/, `${text} ${run} ${outcome}`);
+      assert.deepEqual([all(), rows(), w.lessons()], before, `${stage}: ${text}`);
+    }
+    // The last of them, delivered again after a restart, is no more than it was.
+    const message = w.input; await w.restart(); w.again(message); await assert.rejects(w.review('r3', 'passed'), /一条一条/); assert.deepEqual([all(), rows(), w.lessons()], before);
+  }
+  // Said one by one, every task gets its own verdict; the refused messages are in nobody's way.
+  w.say('整理发票：不通过'); await w.review('r3', 'failed', '发票缺金额'); w.say('整理：通过'); await w.review('r5', 'passed'); w.say('整理会议：不通过，需要重新整理'); await w.review('r2', 'failed', '改名会丢顺序');
+  assert.deepEqual(['r1', 'r2', 'r3', 'r5'].map(w.verdict), [undefined, 'failed', 'failed', 'passed']); assert.deepEqual(['r2', 'r3', 'r5'].map(id => w.record(id).judged.length), [2, 1, 1]); assert.deepEqual(w.lessons(), ['发票缺金额', '改名会丢顺序'].sort());
+});
+
+test('plain words about one task still are its verdict; a longer name is not the shorter one', async () => {
+  const others = [{id: 'r2', title: '整理发票', endedAt: ENDED}, {id: 'r3', title: '整理', endedAt: ENDED}];
+  for (const [outcome, texts] of [['passed', ['整理会议：通过，谢谢', '整理会议：通过。', '这次整理会议的结果没问题，辛苦了', '整理会议验收通过', '整理会议通过了，整理会议做得很好']],
+    ['failed', ['整理会议：不通过，需要重做', '整理会议：不通过，需要重新整理', '整理会议没通过，整理的顺序不对', '整理会议的结果不对，日期错了', '整理会议不通过，格式合格，日期错了', '我看了整理会议：不通过', '整理会议：不通过，格式没问题', '整理会议：不通过，没有通过日期检查', '我看了整理会议，不对', '整理会议不通过，如果改对日期就通过']]])
+    for (const text of texts) { const v = (await go(ledger({others}), {outcome, evidence: text}, {input: said(text)})).verification; assert.deepEqual([v.outcome, v.by], [outcome, 'owner'], text); }
+  // Not on several tasks, and no verdict either: what the Host recorded may still show it, by the character's own check.
+  for (const text of ['整理会议和整理发票都通过了吗？', '检查整理会议和整理发票哪个有问题', '如果整理会议和整理发票都通过了，就告诉我', '把整理会议和整理发票的结果发给我', '整理发票：通过', '你先自己核对整理会议']) assert.equal((await go(ledger({others}), {}, {input: said(text)})).verification.by, 'character', text);
+  // The words of a short title in an explanation do not name that task: this one waits alone, and gets it.
+  assert.equal((await go(ledger({others: [{...others[1], verification: {outcome: 'passed', by: 'character'}}]}), {outcome: 'failed'}, {input: said('不通过，请重新整理')})).verification.by, 'owner');
+  // A name that only begins the same, known or not, and a verdict that could be on either of two.
+  for (const more of [[], [{id: 'r4', title: '整理会议', endedAt: ENDED}]]) await refuses({title: '整理', records: [], others: more}, {outcome: 'failed'}, said('整理会议：不通过'), /没有记录/);
+  for (const text of ['验收通过', '两个都通过', '都不通过']) for (const outcome of ['passed', 'failed']) await refuses({others: others.slice(0, 1)}, {outcome}, said(text), /一条一条/);
+  // It stays the Owner's last word until the next one, also when it is too old to be a verdict; a run that ended later is not concerned.
+  await refuses({endedAt: before(900000), others: others.map(o => ({...o, endedAt: before(900000)}))}, {}, said(MIXED[0], {receivedAt: NOW - 700000}), /一条一条/); assert.equal((await go(ledger({endedAt: new Date(NOW - 500).toISOString(), others}), {}, {input: said(MIXED[0])})).verification.by, 'character');
 });
 
 test('messages of tasks that are no longer kept stay used, also those of an older version', async t => {

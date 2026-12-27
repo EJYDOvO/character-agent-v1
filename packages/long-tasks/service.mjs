@@ -177,6 +177,8 @@ export class LongTasks {
   return [...this.h.runs.entries()].flatMap(([,run])=>{const task=this.h.tasks.get(run.taskId);
    return task&&SCOPE_KEYS.every(k=>task.scope[k]===scope[k])&&run.status==='completed'?[{id:run.id,title:run.title??task.title,endedAt:run.endedAt,verification:run.verification,judged:run.judged}]:[];});
  });}
+ /** The title of every task of this scope, whatever became of its runs. */
+ names(agent){const scope=this.owner(agent);return [...this.h.tasks.entries()].flatMap(([,task])=>SCOPE_KEYS.every(k=>task.scope[k]===scope[k])?[task.title]:[]);}
  // The verdict, the Owner's messages it took and what memory still has to do: one record, one write (character-work/review.mjs). Runs are never deleted.
  async setVerification(agent,runId,verification,{judged,experience}={}){await this.ready;return this.serial(async()=>{
   const own=this.ownRun(agent,runId);if(!own)throw Error('Run not found');

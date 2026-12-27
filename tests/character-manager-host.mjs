@@ -202,6 +202,8 @@ export function apply(ctx,config){
     const reminder=await ctx.schedule.create({title:'A reminder',prompt:REMINDER_PROMPT,timing:{kind:'after',after_seconds:60},target:{kind:'session',sessionId:ownerSession}},ownerSession);
     const sample=await executor.busy('验收样例');await sample.end();const run=ctx.get('characterWork').tasks.list().find(t=>t.title==='验收样例'),yes={run:run.id,content:run.title+'：通过',messageId:'verdict-yes',timestamp:new Date().toISOString()};
     const passed=(await judge(yes,'passed')).verification;assert.deepEqual([passed.by,passed.message.messageId,passed.message.sentAt],['owner','verdict-yes',yes.timestamp],'the platform\'s own id and time');
+    // Both verdicts in one message: nothing is stored, and the message is not used up.
+    for(const outcome of ['passed','failed'])await assert.rejects(judge({...yes,content:run.title+'：通过，整理发票：不通过',messageId:'verdict-mixed',timestamp:new Date().toISOString()},outcome),/一条一条/);assert.deepEqual(ctx.get('characterWork').tasks.get(run.id).judged.length,1);
     assert.equal((await judge({...yes,content:run.title+'：不通过',messageId:'verdict-no',timestamp:new Date().toISOString()},'failed')).verification.outcome,'failed');
     fs.writeFileSync(phaseFile,JSON.stringify({yes,ownerSession,contactSession,visitorDerived,visitorSession,quietDerived,friend,stranger,reminder:reminder.id,dueAt:Date.now()+60000}));
     report.checks.push('Switch setup: A memory remembered and recalled; A reminder due in 60 s on the Owner Session');
