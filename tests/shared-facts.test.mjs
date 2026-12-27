@@ -12,7 +12,7 @@ import {shareEvidence, sharePermission} from '../packages/character-identity/con
 
 function world(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shared-facts-')), file = path.join(dir, 'account/shared-memory.sqlite'), open = [];
-  t.after(() => { for (const x of open) try { x.close(); } catch { /* closed by the test */ } fs.rmSync(dir, {recursive: true, force: true}); });
+  t.after(() => { for (const x of [...open]) try { x.close(); } catch { /* closed by the test */ } fs.rmSync(dir, {recursive: true, force: true}); });
   // One process per character, as a switch leaves it: the other database is not open.
   const character = (name, {principal = 'owner', ...options} = {}) => {
     const c = {sessionId: 's-' + name}, shared = 'shared' in options ? options.shared : new SharedFacts(file);
