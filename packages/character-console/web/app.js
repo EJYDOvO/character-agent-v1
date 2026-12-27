@@ -140,7 +140,7 @@ export function start({document, fetch, setInterval, clearInterval}) {
         asking = false; await open('tasks'); notice('已保存。');
       } catch (error) { notice(error.message); }
     };
-    return el('form', {class: 'item', onsubmit: save, onchange: () => { asking = true; }}, el('div', {class: 'row'}, field('主动联系', mode), own), el('div', {class: 'row'}, field('自己找话题', topics)), el('div', {class: 'row'}, field('休息', from), field('到', to), el('button', {type: 'submit'}, '保存')),
+    return el('form', {class: 'item', onsubmit: save, onchange: () => { asking = true; }}, el('div', {class: 'row'}, field('主动联系', mode), own), now.until && el('p', {class: 'muted'}, `到 ${time(now.until)} 为止，之后恢复成“${word(MODE, now.then)}”。现在保存会改成长期设置。`), el('div', {class: 'row'}, field('自己找话题', topics)), el('div', {class: 'row'}, field('休息', from), field('到', to), el('button', {type: 'submit'}, '保存')),
       el('p', {class: 'muted'}, '到时角色还会再判断一次该不该问，不一定会发。两次没有回应就停到你下次说话。提醒和任务通知不受这里影响。'),
       el('p', {class: 'muted'}, '找话题大约一天一次，会用一点模型用量。搜索词会发给 DSH 设置的搜索服务，可能另外计费。'));
   }
