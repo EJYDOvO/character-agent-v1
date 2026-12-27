@@ -201,7 +201,11 @@ export function apply(ctx,config){
     assert(!one(await say('mock-friend','hello')).body.includes('PROACTIVE_MARK_1'),'a Contact does not');
     scenario('attention','Attention intents: noted through the model\'s tool; silent and cancelled ones send nothing; a due one asks the model once, outside every Session, and becomes exactly one message that the Owner\'s conversation knows about');
     const reminder=await ctx.schedule.create({title:'A reminder',prompt:REMINDER_PROMPT,timing:{kind:'after',after_seconds:60},target:{kind:'session',sessionId:ownerSession}},ownerSession);
-    const sample=await executor.busy('验收样例');await sample.end();const run=ctx.get('characterWork').tasks.list().find(t=>t.title==='验收样例'),yes={run:run.id,content:run.title+'：通过',messageId:'verdict-yes',timestamp:new Date().toISOString()};
+    // The Host tells the Owner's Agent that the subagent has ended, which is a turn of its own. The next message waits for it.
+    const told=()=>record('mock-owner').agent.session.snapshotEvents().filter(e=>e.type==='user/message'&&JSON.stringify(e.data).includes('"subagent-settled"')).length;
+    const sample=await executor.busy('验收样例'),before=told(),replies=bot.sent.length;await sample.end();
+    for(let i=0;i<500&&(told()===before||bot.sent.length===replies);i++)await sleep(20);assert.deepEqual([told(),bot.sent.length],[before+1,replies+1],'one turn about the end of the task');await record('mock-owner').agent.whenIdle();
+    const run=ctx.get('characterWork').tasks.list().find(t=>t.title==='验收样例'),yes={run:run.id,content:run.title+'：通过',messageId:'verdict-yes',timestamp:new Date().toISOString()};
     const shown='「验收样例」 run '+run.id;assert(one(await say('mock-owner','先聊点别的')).body.includes(shown),'what has ended is before the character');assert(!one(await say('mock-friend','hello again')).body.includes(shown),'and before nobody else');
     const passed=(await judge(yes,'passed')).verification;assert.deepEqual([passed.by,passed.message.messageId,passed.message.sentAt],['owner','verdict-yes',yes.timestamp],'the platform\'s own id and time');
     // In any words: what the character understood, kept in the words that came through the ingress. The plain form cannot be turned.
