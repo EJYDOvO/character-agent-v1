@@ -1,6 +1,6 @@
 # DSH Character 与 QQTK 开发进度和路线图
 
-**2026-12-27 · M0–M3 的功能和 PR #37–#62 的复审修复已在主线（`0bbf52d`，[PR #63](https://github.com/EJYDOvO/character-agent-v1/pull/63)），个人实例运行的也是这一版。之后两轮复审的修复在本地分支 `fix/review-63`，尚未推送和部署。** 宿主固定在 DSH 0.4.0-rc.1，macOS 隔离环境的原生门禁和切换测试通过。Windows 只有源码测试的 CI，原生门禁未做。不开始 M4。
+**2026-12-27 · M0–M3 的功能和 PR #37–#62 的复审修复已在主线（`0bbf52d`，[PR #63](https://github.com/EJYDOvO/character-agent-v1/pull/63)），个人实例运行的也是这一版。之后两轮复审的修复见 [PR #64](https://github.com/EJYDOvO/character-agent-v1/pull/64)，个人实例尚未更新。** 宿主固定在 DSH 0.4.0-rc.1，macOS 隔离环境的原生门禁和切换测试通过。Windows 只有源码测试的 CI，原生门禁未做。不开始 M4。
 
 ## 开发优先级
 
