@@ -7,12 +7,14 @@ import path from 'node:path';
 import {createHash, randomUUID} from 'node:crypto';
 import {currentId} from './registry.mjs';
 import {readJsonFile, writeJsonAtomic} from './compiled.mjs';
-import {RESULT_FILE, checkSwitch, requestSwitch} from './switch.mjs';
+import {RESULT_FILE, checkSwitch, isPending, requestSwitch} from './switch.mjs';
 
 export const WAIT_FILE = 'character-switch-wait.json';
 export const WAIT_MS = 24 * 60 * 60 * 1000;
 // The last results get this long to reach QQ before the Host stops.
 export const DELIVERY_MS = 2 * 60 * 1000;
+// The Host stops within moments of the request. Until then no new task may start, but a request nobody carries out blocks no longer than this.
+export const HOLD_MS = 5 * 60 * 1000;
 
 const revisionOf = tasks => createHash('sha256').update(JSON.stringify(tasks.map(t => `${t.kind}:${t.id}`).sort())).digest('hex').slice(0, 16);
 
@@ -20,7 +22,7 @@ export class Switcher {
   /**
    * @param {{root: string, maintenanceDirectory: string, featuresFile: string, now?: () => number, work: {
    *   tasks: () => Promise<{kind: string, id: string, title: string, startedAt: string|null}[]>, stop: () => Promise<void>,
-   *   reminders: () => Promise<{id: string, title: string|null, nextAt: string}[]>, pendingOutbox: () => number}}} parts
+   *   hold: (held: () => boolean) => void, reminders: () => Promise<{id: string, title: string|null, nextAt: string}[]>, pendingOutbox: () => number}}} parts
    */
   constructor({root, maintenanceDirectory, featuresFile, now = Date.now, work}) {
     Object.assign(this, {options: {root, maintenanceDirectory, featuresFile}, now, work, chain: Promise.resolve(), idleSince: undefined, problem: undefined});
@@ -55,10 +57,13 @@ export class Switcher {
         return {status: 'waiting', target: id, expiresAt: wait.expiresAt};
       }
       if (tasks.length) {
-        await this.work.stop();
-        if ((await this.work.tasks()).length) throw new Error('还有任务没有停下来，没有切换。请稍后再试。');
+        this.work.hold(() => true);
+        try {
+          await this.work.stop();
+          if ((await this.work.tasks()).length) throw new Error('还有任务没有停下来，没有切换。请稍后再试。');
+        } catch (error) { this.work.hold(() => false); throw error; }
       }
-      const request = requestSwitch(this.#target(id));
+      const request = this.#request(id);
       this.#clear();
       return {status: 'requested', ...request};
     });
@@ -88,11 +93,18 @@ export class Switcher {
       this.idleSince ??= now;
       if (this.work.pendingOutbox() > 0 && now - this.idleSince < DELIVERY_MS) return;
       // The watchdog may be back in a moment, so a refusal is shown and tried again.
-      try { requestSwitch(this.#target(wait.target)); } catch (error) { this.problem = error.message; return; }
+      try { this.#request(wait.target); } catch (error) { this.problem = error.message; return; }
       this.#clear();
     });
   }
 
+  #request(id) {
+    try {
+      const request = requestSwitch(this.#target(id));
+      this.work.hold(() => this.now() - request.requestedAt < HOLD_MS && isPending(this.options.maintenanceDirectory));
+      return request;
+    } catch (error) { this.work.hold(() => false); throw error; }
+  }
   #target(target) { return {...this.options, target, now: this.now()}; }
   #clear() { this.problem = this.idleSince = undefined; fs.rmSync(this.file, {force: true}); }
   #serial(work) { const run = this.chain.then(work); this.chain = run.catch(() => {}); return run; }

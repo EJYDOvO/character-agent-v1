@@ -39,6 +39,7 @@ export function apply(ctx, config = {}) {
   const switcher = new Switcher({root, maintenanceDirectory, featuresFile, work: {
     tasks: async () => (await Promise.all(services().map(async ([kind, service]) => (await service.running()).map(t => ({kind, ...t}))))).flat(),
     stop: async () => { await Promise.all(services().map(([kind, service]) => (kind === 'background' ? service.stopRuns() : service.stopAll()))); },
+    hold: held => ctx.get('characterWork')?.hold(held),
     reminders: () => identity.reminders(),
     pendingOutbox: () => identity.pendingDeliveries(),
   }});

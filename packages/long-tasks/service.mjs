@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {KEPT,PAGE,SUPPLEMENTS,SUPPLEMENT_LENGTH,SUPPLEMENT_PREFIX,changeSelector,closeSupplements,deliveredRevision,instruction,nativeTiming,occurrences,ownsTarget,pendingMessageIds,perRun,reply,runId,taskTarget,timingSelector} from './state.mjs';
-import {FIRST_REPORT_MS,REPORT_INTERVAL_MS,activityText,emptyActivity,foldActivity,reportDue,reportMarker,unreported} from './activity.mjs';
+import {FIRST_REPORT_MS,REPORT_INTERVAL_MS,activityText,emptyActivity,foldActivity,reportDue,reportMarker,toolResults,unreported} from './activity.mjs';
 const terminal=new Set(['completed','failed','interrupted','cancelled','needs_review']);
 // Instructions rebound by the pre-0.2.2 overdue recovery carry this suffix in
 // retained Schedule rows. Historical data only; nothing writes it any more.
@@ -154,9 +154,10 @@ export class LongTasks {
  });}
  async replyOf(run){
   const kept=run.result??'';if(run.executed===false)return {full:kept,shortened:false};
-  try{return {full:reply(this.h.agents.get(run.sessionId)?.session.snapshotEvents?.()??(await this.h.load(run.sessionId)).events??[],run)||kept,shortened:false};}
+  try{return {full:reply(await this.eventsOf(run),run)||kept,shortened:false};}
   catch{return {full:kept,shortened:(run.resultLength??kept.length)>=KEPT};}
  }
+ async eventsOf(run){return this.h.agents.get(run.sessionId)?.session.snapshotEvents?.()??(await this.h.load(run.sessionId)).events??[];}
  // The Owner's run by its own id; undefined when no task of this scope has it.
  ownRun(agent,runId){
   const scope=this.owner(agent),run=typeof runId==='string'?this.h.runs.get(runId):undefined,task=run&&this.h.tasks.get(run.taskId);
@@ -166,7 +167,14 @@ export class LongTasks {
  async reviewable(agent,runId){await this.ready;return this.serial(async()=>{
   const own=this.ownRun(agent,runId);if(!own)return undefined;
   if(own.run.status!=='completed')throw Error('Only a run that went through can be checked');
-  return {title:own.run.title??own.task.title,texts:[(await this.replyOf(own.run)).full]};
+  let records=[];try{records=toolResults(await this.eventsOf(own.run),own.run);}catch{/* the Session is gone: nothing left to check against */}
+  return {title:own.run.title??own.task.title,endedAt:own.run.endedAt,report:(await this.replyOf(own.run)).full,records,verification:own.run.verification};
+ });}
+ /** Runs that went through since then and that nobody has judged. */
+ async unreviewed(agent,since){await this.ready;return this.serial(()=>{
+  const scope=this.owner(agent);
+  return [...this.h.runs.entries()].flatMap(([,run])=>{const task=this.h.tasks.get(run.taskId);
+   return task&&SCOPE_KEYS.every(k=>task.scope[k]===scope[k])&&run.status==='completed'&&!run.verification&&Date.parse(run.endedAt)>=since?[{id:run.id,title:run.title??task.title,endedAt:run.endedAt}]:[];});
  });}
  async setVerification(agent,runId,verification){await this.ready;return this.serial(async()=>{
   const own=this.ownRun(agent,runId);if(!own)throw Error('Run not found');

@@ -8,7 +8,8 @@ import path from 'node:path';
 import {futurePath, realFolder} from './paths.mjs';
 import {review} from './review.mjs';
 
-const brief = t => ({id: t.id, title: t.title, status: t.status, output: t.output, startedAt: t.startedAt, endedAt: t.endedAt, ...(t.verification ? {verification: t.verification} : {})});
+// status: whether it ran to its end; goalVerification: whether anyone found that it did what was asked.
+const brief = t => ({id: t.id, title: t.title, status: t.status, goalVerification: t.verification?.outcome ?? (t.status === 'finished' ? 'unverified' : null), output: t.output, startedAt: t.startedAt, endedAt: t.endedAt, ...(t.verification ? {verification: t.verification} : {})});
 const refuse = () => { throw Error('Invalid request'); };
 
 export class WorkService {
@@ -85,7 +86,7 @@ export class WorkService {
     this.#owner(agent);
     if (action === 'list') return {tasks: this.tasks.list().map(brief)};
     if (typeof id !== 'string') throw Error('id is required');
-    if (action === 'result') { const {goal, acceptance, report, inputs, files, unlisted, ...task} = await this.tasks.result(id); return {...brief(task), goal, acceptance, inputs, files, unlisted, report, note: 'files 由宿主比对得出；report 是执行者自己的说法，需要核对'}; }
+    if (action === 'result') { const {goal, acceptance, report, inputs, files, unlisted, ...task} = await this.tasks.result(id); return {...brief(task), goal, acceptance, inputs, files, unlisted, report, note: 'files 由宿主比对得出；report 是执行者自己的说法，不能证明完成。finished 只说明执行结束，goalVerification 才是目标是否达成'}; }
     if (action === 'cancel') return brief(await this.tasks.cancel(id));
     throw Error('Unknown action');
   }
@@ -93,13 +94,15 @@ export class WorkService {
   /** Records whether a run of the Executor or of a background task did what was asked, and what was learned from it. */
   review(agent, args) {
     const owner = this.#owner(agent), memory = this.memory?.(), background = this.background?.();
-    const mine = {reviewable: (_agent, id) => this.tasks.reviewable(id), setVerification: (_agent, id, v) => this.tasks.setVerification(id, v)};
+    const mine = {reviewable: (_agent, id) => this.tasks.reviewable(id), unreviewed: (_agent, since) => this.tasks.unreviewed(since), setVerification: (_agent, id, v) => this.tasks.setVerification(id, v)};
     return review({ledgers: [mine, ...(background ? [background] : [])], agent, input: this.identity.latestInput(owner),
       ...(memory ? {memory: {reviewed: run => memory.reviewed(owner, run), learn: lesson => memory.learn(owner, lesson, agent.session.seq)}} : {})}, args);
   }
 
   /** Host only, for a character switch: what the Executor does now, and stopping all of it. */
   running() { return this.tasks.list().filter(t => t.status === 'running').map(t => ({id: t.id, title: t.title, startedAt: t.startedAt})); }
+  /** Host only: a character switch begins; no new task while held() says so. */
+  hold(held) { this.tasks.held = held; }
   async stopAll() { await Promise.all(this.running().map(t => this.tasks.cancel(t.id))); }
 
   /** What the calling Session may read and write as an Executor; asked before every file operation. */

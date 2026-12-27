@@ -1,11 +1,29 @@
-// Whether a finished run did what was asked, with evidence the Host can find:
-// words from the result itself, or the Owner's own answer. A run's statement
-// about its success is never enough. A lesson can only come from such a check.
-const OWNER_MS = 600000, MAX_EVIDENCE = 500;
+// Whether a finished run did what was asked. Three things are kept apart: that it
+// ended, what the character found when it checked, and what the Owner said. A run's
+// own words are never evidence of its success: that takes something the Host
+// recorded itself (the files, the tool results), or the Owner's plain verdict on
+// this very run. A lesson can only come from such a check.
+const OWNER_MS = 600000, RECENT_MS = 24 * 3600000, MAX_EVIDENCE = 500;
+
+// Closed on purpose: a verdict that is not recognised costs one question, never a wrong "passed".
+const PASS = /^(?:通过|合格|没(?:有)?问题|(?:做|完成)得(?:很好|不错)|(?:很)?满意|完全正确)了?$/u, BESIDE = /^(?:可以|好|好的|行|对|嗯|很好|不错|谢谢|辛苦)了?$/u;
+const FAIL = /^(?:还|都|也|是)?(?:不(?:通过|合格|行|可以|对|满意|正确)|[没未](?:有)?(?:通过|完成|做完|做好|做对)|有(?:点|些|很多)?问题|重做|重来|返工|(?:做|弄|搞|写)?错|失败)了?$/u;
+const LEAD = /^的?(?:这个|这次的?|刚才的?)?(?:任务|结果|产物|报告)?的?(?:验收|核对|检查)?/u, ASKING = /[?？吗么]|是不是|有没有|吧$/u;
+// Words nobody uses about anything but finished work. "没问题" alone may answer some other question.
+const OWN_WORDS = /任务|结果|产物|报告|验收|核对|通过|合格|满意|做得|完成|做[完好对错]|重做|返工/u;
+/** What the Owner's message says about a run: 'passed', 'failed', or undefined when it is no plain verdict or may be about something else. */
+export function verdictOf(text, title) {
+  const rest = text.split(title).join('，');
+  if (ASKING.test(rest) || (rest === text && !OWN_WORDS.test(rest))) return undefined;
+  const parts = rest.split(/[\s\p{P}]+/u).map(part => part.replace(LEAD, '')).filter(Boolean);
+  if (parts.some(part => FAIL.test(part))) return 'failed';
+  return parts.some(part => PASS.test(part)) && parts.every(part => PASS.test(part) || BESIDE.test(part)) ? 'passed' : undefined;
+}
 
 /**
  * @param {{ledgers: object[], agent: object, input?: {text: string, origin: string, receivedAt: number}, memory?: {reviewed: Function, learn: Function}, now?: number}} host
- *   each ledger has reviewable(agent, id) → {title, texts} | undefined and setVerification(agent, id, verification)
+ *   each ledger has reviewable(agent, id) → {title, endedAt, report, records, verification} | undefined, unreviewed(agent, since) → {id, title, endedAt}[] and
+ *   setVerification(agent, id, verification). report: what the run says itself; records: what the Host recorded of it
  * @param {{run: string, outcome: string, evidence: string, lesson?: string, scope?: string}} args
  */
 export async function review({ledgers, agent, input, memory, now = Date.now()}, {run: id, outcome, evidence, lesson, scope}) {
@@ -15,17 +33,29 @@ export async function review({ledgers, agent, input, memory, now = Date.now()}, 
   let ledger, run;
   for (ledger of ledgers) if ((run = await ledger.reviewable(agent, id))) break;
   if (!run) throw Error('No such run');
-  // The whole message: a part of "不可以" must not count as "可以".
-  const byOwner = input?.origin === 'direct_user' && now >= input.receivedAt && now - input.receivedAt <= OWNER_MS && input.text.trim() === quote;
-  if (!byOwner && !(quote.length >= 4 && run.texts.some(text => text.includes(quote)))) throw Error('The evidence is neither in the result nor the whole last message of the Owner; nothing was recorded');
+  const {title, endedAt, report = '', records = [], verification: earlier} = run;
+  // The Owner's last message counts when it came after the run ended and can only mean this run.
+  const said = input?.origin === 'direct_user' && now >= input.receivedAt && now - input.receivedAt <= OWNER_MS && input.receivedAt >= Date.parse(endedAt) ? verdictOf(input.text, title) : undefined;
+  const others = said ? (await Promise.all(ledgers.map(l => l.unreviewed?.(agent, now - RECENT_MS) ?? []))).flat().filter(o => o.id !== id) : [];
+  const named = input?.text.includes(title), meant = said && (named ? !others.some(o => o.title === title && o.endedAt > endedAt) : !others.length);
+  if (meant && said !== outcome) throw Error(`Owner 刚说的是“${input.text.trim().slice(0, 50)}”，与这个结论相反；什么都没有记录`);
+  const byOwner = meant && input.text.trim() === quote;
+  if (!byOwner) {
+    if (earlier?.by === 'owner') throw Error('Owner 已经对这次任务给出结论，只有 Owner 能改变它；什么都没有记录');
+    const found = list => quote.length >= 4 && list.some(text => text.includes(quote));
+    if (!found(records) && !(outcome === 'failed' && found([report]))) {
+      throw Error(`没有记录：依据必须是产物或工具结果里的原文，执行者自己的说法不能证明通过。没有这样的依据时，请 Owner 验收，让他回复“${title}：通过”或“${title}：不通过”，再用整条回复作依据`);
+    }
+  }
   const verification = {outcome, by: byOwner ? 'owner' : 'character', evidence: quote, at: new Date(now).toISOString()};
+  // Lessons of the opposite verdict go first: whatever fails after this, none of them outlives it.
+  memory?.reviewed({id, outcome});
   await ledger.setVerification(agent, id, verification);
-  const answer = {run: id, title: run.title, verification};
+  const answer = {run: id, title, verification};
+  if (lesson === undefined) return answer;
   try {
-    memory?.reviewed({id, outcome});
-    if (lesson === undefined) return answer;
     if (!memory) throw Error('No long-term memory is available');
-    const row = memory.learn({lesson, scope, run: {id, title: run.title, outcome, by: verification.by, evidence: quote}});
+    const row = memory.learn({lesson, scope, run: {id, title, ...verification}});
     return {...answer, lesson: {saved: true, id: row.id, statement: row.statement}};
   } catch (error) { return {...answer, lesson: {saved: false, reason: error.message}}; }
 }
