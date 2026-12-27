@@ -9,7 +9,8 @@ if(!process.env.DSH_INSTALL_ROOT||!path.isAbsolute(process.env.DSH_INSTALL_ROOT)
 const hostAsar=createRequire(import.meta.url)('./host-runtime.cjs').hostLayout(process.env.DSH_INSTALL_ROOT).asar;
 // Revalidate against every new Host before changing this version: the audit reads its Schedule
 // storage and Session headers directly. It does not follow the native Host pin automatically.
-if(read(hostAsar+'/dsh/package.json').version!=='0.3.0-rc.5')throw Error('Audit requires revalidation against this DSH build');
+if(read(hostAsar+'/dsh/package.json').version!=='0.4.0-rc.1')throw Error('Audit requires revalidation against this DSH build');
+// Version 3 (DSH 0.4) changes only where a new Session starts; fixed targets are stored as before.
 // DSH 0.2.2 reads Schedule v1 rows unchanged and writes v2 on the next edit or
 // delivery. Mirror its decoding: an explicit target wins; otherwise the v1
 // Session binding is a fixed target; a row with neither has a create-once
@@ -28,7 +29,7 @@ try{
  db.exec('BEGIN');const pinned=db.prepare("SELECT value FROM identity_state WHERE key='scope'").get()?.value;
  if(pinned!==hash(JSON.stringify({...scope,presetId})))throw Error('Identity scope fingerprint mismatch; no ownership inference allowed');
  const bindings=db.prepare('SELECT session FROM qq_bindings WHERE conversation=? AND preset=?').all(scope.conversationId,presetId).map(r=>r.session),route=db.prepare('SELECT session FROM routes WHERE conversation=?').get(scope.conversationId)?.session;
- const prefs=read(files.prefs),stored=read(files.schedule);if(stored.unit?.name!=='schedule'||![1,2].includes(stored.unit.version)||!stored.tables?.tasks)throw Error('Unsupported native Schedule storage');
+ const prefs=read(files.prefs),stored=read(files.schedule);if(stored.unit?.name!=='schedule'||![1,2,3].includes(stored.unit.version)||!stored.tables?.tasks)throw Error('Unsupported native Schedule storage');
  const roots=[route,prefs.sessionIds?.[key],prefs.lifecycle?.[key]?.previousSessionId].filter(Boolean);
  // Backend alone: stat() reads validated native headers, never resumes/migrates a
  // Session, acquires a write handle, or initializes the actual Host's services.

@@ -2,7 +2,7 @@
 
 基于官方 Creator 构建的完整主 Agent，提供可信身份、分层长期记忆、QQ 组合适配及原生独立 Worker。QQ 接入与通用 I/O/Conversation Manager 位于 [qqtk/](qqtk/README.md)，可脱离 Character 单独安装。本仓库不分发 DSH 本体、真实 Persona、凭据或用户数据。
 
-当前源码：Character **0.1.0-test.43**，Interaction **0.1.0-test.13**；目标宿主 **DSH 0.3.0-rc.5 / Node 24.22.3**（使用原生 Schedule API）。进度与待验收范围见 [STATUS](docs/STATUS.md)，生产版本以实际实例为准。
+当前源码：Character **0.1.0-test.43**，Interaction **0.1.0-test.13**；目标宿主 **DSH 0.4.0-rc.1 / Node 24.22.3**（使用原生 Schedule API）。进度与待验收范围见 [STATUS](docs/STATUS.md)，生产版本以实际实例为准。
 
 ## 内容
 
@@ -27,7 +27,7 @@
 
 ## 干净设备开始
 
-1. 从官方渠道安装 DSH 桌面版 0.3.0-rc.5 和 Node 24.22.3，再克隆本仓库。
+1. 从官方渠道安装 DSH 桌面版 0.4.0-rc.1 和 Node 24.22.3，再克隆本仓库。
 2. 在仓库根目录运行下面的命令，按提示回答。安装目录放在仓库之外：
 
    ```sh
