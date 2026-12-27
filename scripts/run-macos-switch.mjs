@@ -58,7 +58,8 @@ if(process.argv[2]==='child'){
   throw Error('Timed out: '+test+' '+JSON.stringify(watch()));
  }
  async function report(n){
-  const r=await until(()=>fs.existsSync(result+'.'+n)&&read(result+'.'+n),120000);
+  // There, but still empty: the Host is just writing it.
+  const r=await until(()=>fs.statSync(result+'.'+n).size&&read(result+'.'+n),120000);
   assert.equal(r.runId,runId);assert.equal(r.phase,n);assert(r.ok,JSON.stringify(r));
   console.log('phase',n,r.checks);
  }
