@@ -76,7 +76,7 @@ function prepare(file,home,qqtk){
  const {roleSettings,roleConfig}=require('./role-settings.cjs'),roles=c.roles?.enabled===true?roleSettings({...c.roles,publicPersonaFile:c.roles.publicPersona&&path.resolve(path.dirname(file),c.roles.publicPersona)},{characterManager:!!managed}):undefined;
  const allow=c.qq.allow??[];assert(Array.isArray(allow)&&allow.every(id=>typeof id==='string'&&id&&!id.includes('<')&&id!=='*'&&id!==c.qq.ownerId),'qq.allow lists explicit other private accounts');
  assert(roles||!allow.length,'Admitting other accounts requires roles.enabled');
- const build={...(managed?{characterManager:{enabled:true}}:card),dataDirectory:data,...skills,presetId:c.characterPresetId||(roles?'character':'qq-character'),...(roles?{roles}:{}),interaction:c.interaction||{enabled:false},...(c.semanticRecall!==undefined?{semanticRecall:portableSemantic(c.semanticRecall,path.dirname(file))}:{}),specialistWorkers:c.specialistWorkers||[],communityWorkerPresets:c.communityWorkerPresets||[]};
+ const build={...(managed?{characterManager:{enabled:true}}:card),dataDirectory:data,...skills,...(c.voice!==undefined?{voice:c.voice}:{}),presetId:c.characterPresetId||(roles?'character':'qq-character'),...(roles?{roles}:{}),interaction:c.interaction||{enabled:false},...(c.semanticRecall!==undefined?{semanticRecall:portableSemantic(c.semanticRecall,path.dirname(file))}:{}),specialistWorkers:c.specialistWorkers||[],communityWorkerPresets:c.communityWorkerPresets||[]};
  const buildFile=home+'/build-config.private.json';fs.writeFileSync(buildFile,JSON.stringify(build,null,2),{mode:0o600});
  const env={...process.env,DSH_INSTALL_ROOT:home,DSH_HOME:home,DSH_CHARACTER_HOST_ROOT:rt.root,DSH_RESOURCES_DIR:rt.resources,DSH_QQTK_PROJECT:qqtk,DSH_CHARACTER_BUILD_CONFIG:buildFile};
  for(const script of ['build','pack']){const report=buildStepReport(script,cp.spawnSync(process.execPath,[root+'/scripts/'+script+'.cjs'],{cwd:root,env,stdio:'pipe',encoding:'utf8',windowsHide:true}));for(const warning of report.warnings)console.error(warning);if(report.failure)throw Error(report.failure);}
@@ -86,6 +86,8 @@ function prepare(file,home,qqtk){
  const own=source.artifacts.filter(p=>selected.has(p.name)).map(p=>({...p,file:root+'/artifacts/packages/'+p.filename})),artifacts=[...q.pack(home+'/packages'),...own];
  const {rows,im}=q.baseRows(c,home);im.config.preset=build.presetId;const host=roles&&roleConfig(roles,data,managed?{accountDirectory:managed.account}:undefined);
  rows.push(...computerUse,...officeRows(rt.resources,home));
+ // Finished voice replies: the gateway reads them from there.
+ im.config.sendFile={restrictPaths:true,extraRoots:[path.join(home,'cache','voice')]};
  if(managed)rows.push({id:'character-manager',config:{root:managed.root,maintenanceDirectory:managed.state,
   featuresFile:managed.state+'/features.json',profileFile:path.join(home,'profiles',c.profileName||'portable','cordis.patch.yml')}});
  if(host){Object.assign(im.config,host.qq);im.config.access.c2cAllow=[c.qq.ownerId,...allow];}

@@ -294,3 +294,15 @@ test('a proactive message goes to the Owner only while its one source allows it,
   allow=true;port.close();await assert.rejects(port.send({eventId:'attention:g:1',text:'g'}),/closed/);const next=f.service.proactive(()=>true);assert.equal(await next.send({eventId:'attention:g:1',text:'g'}),'sent');
  }finally{await f.dispose();}
 });
+test('a finished message of a tool goes to the conversation its Agent holds now, once per turn, and to nobody else',async()=>{
+ const f=identity(),agent=f.manager.record.agent,sent=[];
+ try{
+  await assert.rejects(f.service.reply(agent,{text:'x'},{key:'a'}),'no gateway yet');f.service.attach(f.runtime);
+  await assert.rejects(f.service.reply(agent,{text:'x'},{key:'a'}),/No current QQ conversation/,'an older gateway');
+  f.manager.latestTurn=()=>4;f.manager.submitOutput=async(record,message,options)=>{sent.push({peer:record.peerId,message,...options});return {status:'sent'};};const {signal}=new AbortController();
+  assert.deepEqual(await f.service.reply(agent,{text:'x'},{key:'voice:1',signal}),{status:'sent'});
+  assert.deepEqual(sent,[{peer:'owner',message:{text:'x'},id:'qq:old:4:voice:1',turn:4,signal,delivery:{kind:'tool-or-error'}}]);
+  await assert.rejects(f.service.reply(f.makeAgent('web'),{text:'x'},{key:'a'}));assert.equal(sent.length,1);
+  f.manager.commit({sessionId:'new',scope:'c2c',peerId:'owner',senderId:'owner',agentPreset:'qq-character',agent:f.makeAgent('new')});await assert.rejects(f.service.reply(agent,{text:'x'},{key:'a'}));assert.equal(sent.length,1,'a replaced Session sends nothing');
+ }finally{await f.dispose();}
+});

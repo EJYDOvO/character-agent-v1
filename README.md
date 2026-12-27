@@ -12,7 +12,7 @@
 | packages/character-console | Owner 的角色管理页（`/character/`），以及只读的运行状态与用量汇总 |
 | packages/character-work | Owner 批准一次后可写的文件夹；把只涉及指定文件的事交给执行者 |
 | packages/character-attention | 记录以后值得主动关心的事，到时按频率和休息时段主动联系 Owner |
-| packages/character-media | 本机转写语音，读 PDF、录音、视频和视频链接 |
+| packages/character-media | 听懂语音、用语音回答，读 PDF、录音、视频和视频链接，经批准截图 |
 | packages/character-manager / memory-semantic | 可选多角色管理与 L2 语义召回 |
 | packages/character-identity | Owner、可信 Session、Memory 授权与通知 Outbox |
 | packages/character-memory-core / character-memory-tools | SQLite/FTS5/CAS、L1–L3、通用记忆工具 |

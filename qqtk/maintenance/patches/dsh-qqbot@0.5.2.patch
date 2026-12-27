@@ -1012,10 +1012,10 @@ index c4998d0..a47bcfd 100644
 \ No newline at end of file
 +//# sourceMappingURL=index.js.map
 diff --git a/dist/gateway/bootstrap.js b/dist/gateway/bootstrap.js
-index 070f21e..87fed75 100644
+index 070f21e..a710d56 100644
 --- a/dist/gateway/bootstrap.js
 +++ b/dist/gateway/bootstrap.js
-@@ -1,37 +1,379 @@
+@@ -1,37 +1,381 @@
 -import { QQBot } from '@tencent-connect/qqbot-nodejs';
 +import { QQBot, MediaFileType } from '@tencent-connect/qqbot-nodejs';
 +import { createHmac, randomBytes, randomUUID } from 'node:crypto';
@@ -1268,6 +1268,8 @@ index 070f21e..87fed75 100644
 +    const deliveries=new Map();
 +    async function submit(record,text,{id,input,turn,signal,delivery}){
 +        if(!io){logger.error?.('im-qqbot: output withheld: Unified Agent I/O unavailable');return {id,status:'not-sent',reason:'adapter-unavailable',parts:[]};}
++        // A file or voice follows the text written before it, which the policy may still be sending.
++        if(typeof text!=='string'&&text?.attachments)await policyFor(record)?.idle?.();
 +        // The lease keeps this Turn's controller (and so /stop) reachable until the
 +        // I/O has settled the message; capacity never evicts a held controller.
 +        const lease=turns.acquire(record.sessionId,turn);
@@ -1418,7 +1420,7 @@ index 070f21e..87fed75 100644
      // ── 初始化 QQ Bot SDK ──
      const userAgent = buildUserAgent();
      const bot = new QQBot({
-@@ -41,20 +383,24 @@ export async function bootstrapGateway(ctx, agents, config, logger) {
+@@ -41,20 +385,24 @@ export async function bootstrapGateway(ctx, agents, config, logger) {
          baseUrl: process.env.QQBOT_BASE_URL?.replace(/\/+$/, '') || 'https://api.bot.qq.com',
          tokenBaseUrl: process.env.QQBOT_TOKEN_BASE_URL?.replace(/\/+$/, '') || 'https://api.bot.qq.com',
          userAgent,
@@ -1449,7 +1451,7 @@ index 070f21e..87fed75 100644
      });
      // ── 出站：dsh session/event → QQ 消息 ──
      // 获取 tools 服务（工具结果结构化展示），可选
-@@ -65,49 +411,72 @@ export async function bootstrapGateway(ctx, agents, config, logger) {
+@@ -65,49 +413,72 @@ export async function bootstrapGateway(ctx, agents, config, logger) {
      catch {
          toolsRegistry = undefined;
      }
@@ -1545,7 +1547,7 @@ index 070f21e..87fed75 100644
              if (event.willReconnect) {
                  logger.warn(`Bot disconnected (${detail}), reconnecting...`);
              }
-@@ -117,10 +486,10 @@ export async function bootstrapGateway(ctx, agents, config, logger) {
+@@ -117,10 +488,10 @@ export async function bootstrapGateway(ctx, agents, config, logger) {
          });
      }
      catch (err) {
@@ -1558,7 +1560,7 @@ index 070f21e..87fed75 100644
      });
      // ── 富媒体过期清理 ──
      if (config.media.enabled) {
-@@ -130,27 +499,22 @@ export async function bootstrapGateway(ctx, agents, config, logger) {
+@@ -130,27 +501,22 @@ export async function bootstrapGateway(ctx, agents, config, logger) {
      ensureVisionInputModal(config.vision, logger);
      registerDescribeImageTool(ctx, config.vision, logger);
      // ── 附件发送工具注册（qqbot_send_file） ──

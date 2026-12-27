@@ -39,6 +39,7 @@ try {
   assert.match(shown, /name/); assert.equal(fs.existsSync(home), false);
   // The same command again, now with a usable card and the kept answers.
   fs.writeFileSync(card, good.replace('示例角色', '测试角色'));
+  const answers = home + '-config/portable.config.json'; fs.writeFileSync(answers, JSON.stringify({...JSON.parse(fs.readFileSync(answers, 'utf8')), voice: {replies: 'free'}}, null, 2));
   assert.match(run(1, 'setup', '--runtime', runtime), /MODEL_API_KEY/);
   fs.writeFileSync(home + '/.env', `MODEL_API_KEY=${KEY}\n`);
   const before = digest();
@@ -83,12 +84,15 @@ try {
   assert.deepEqual(seen['worker-executor'].tools, ['apply_patch', 'edit', 'glob', 'grep', 'read', 'read_image', 'write'], 'the installed Executor has file tools only');
   assert.deepEqual(seen.speech, {providers: [['sensevoice-local', 'host-local', 'unprepared']], heard: 'unprepared'}, 'voices are recognised here only, and the model waits for the Owner');
   assert(!fs.existsSync(home + '/speech-to-text'), 'nothing was downloaded'); delete seen.speech;
+  assert.equal(seen.voice.mode, 'free', 'the option of the config reaches the plugin beside its other settings');
+  if (process.platform === 'darwin' && seen.voice.providers.length) { assert.deepEqual(seen.voice.providers, [['character-voice', 'host-local']]); assert(seen.voice.seconds > 0.8 && seen.voice.seconds < 15, 'a voice of this Mac: ' + seen.voice.seconds); }
+  const {voice} = seen; delete seen.voice;
   // A document from beginning to end with what the Host ships: write, convert, read back.
   const made = seen.documents; delete seen.documents;
   for (const part of ['共 2 页', '[第 1 页]\nRevenue grew 12 percent', '第 2 页没有文字']) assert(made.pdf.includes(part), made.pdf);
   for (const tool of ['document_render', 'document_convert', 'document_recalculate']) assert(!own.tools.includes(tool) && made.toolsAfterSkill.includes(tool), tool + ' comes with the Office skill');
   assert(made.python.startsWith(home + '/dsh-runtimes/'), 'the Office skill gets the Python of DSH, copied out of the signed app'); assert.match(made.convertedText, /Every claim has a source/);
-  assert(own.tools.includes('read_material') && !seen.cordis.tools.includes('read_material') && !seen['worker-executor'].tools.includes('load_workspace_dependencies'), 'only the character reads material');
+  assert(own.tools.includes('voice_reply') && !seen.cordis.tools.includes('voice_reply'), 'only the character speaks'); assert.equal(own.tools.includes('take_screenshot'), process.platform === 'darwin'); assert(!seen.cordis.tools.includes('take_screenshot') && !seen['worker-executor'].tools.includes('take_screenshot'), 'only the character asks for a picture of the screen'); assert(own.tools.includes('read_material') && !seen.cordis.tools.includes('read_material') && !seen['worker-executor'].tools.includes('load_workspace_dependencies'), 'only the character reads material');
   console.log(JSON.stringify({given: Object.fromEntries(Object.entries(seen).map(([id, v]) => [id, {systemChars: v.system.length, tools: v.tools.length, skills: v.skills.length}]))}));
   assert(!shown.includes(KEY) && !/token=/.test(shown), 'neither the key nor the login link is printed');
   assert.deepEqual(fs.readdirSync(path.join(user, 'Library/LaunchAgents')), ['local.dsh-character.plist']);

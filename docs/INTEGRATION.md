@@ -13,7 +13,7 @@
 - **角色管理页**：用登录链接打开 DSH 网页后，访问同一地址下的 `/character/`，可看状态、任务、记忆和用量，并切换角色。新配置默认打开只读的记忆查看（`inspector`）；已有配置不会改动。
 - **技能**：角色只看得到 `skillsDirectory` 里的技能，加上 DSH 自带的办公文档；共享目录 `~/.agents/skills`、项目目录和面向 DSH 开发的技能不会出现。`setup` 在配置文件旁建一个空的 `skills` 文件夹，放入或链接技能文件夹即可，删掉就不再出现，不用重新安装。不写 `skillsDirectory` 就没有自选技能。
 - **办公文档**：角色加载 Office 技能后得到 `document_render`、`document_convert`、`document_recalculate`，并使用 DSH 自带的 Python。第一次使用时 DSH 把它复制到 `<安装目录>/dsh-runtimes`，约 310 MB。
-- **语音和材料**：语音转写的模型由 Owner 在 DSH 网页里下载，录音和视频另需 `ffmpeg`、`yt-dlp`，见 [听与读](../packages/character-media/README.md)。
+- **语音和材料**：语音转写的模型由 Owner 在 DSH 网页里下载，录音和视频另需 `ffmpeg`、`yt-dlp`，见[听、说、读、看](../packages/character-media/README.md)。语音回复默认用 macOS 自带的声音，可用 `voice` 改频率、换声音或接本机语音服务。
 - **电脑操作**：默认关闭，因为它给每个 Agent 固定增加约 5,000 token 的说明。需要时设 `"computerUse": {"enabled": true}` 后重新安装。
 - **图片能力**：`setup` 先按 DSH 自带的模型目录填写 `model.input`，标为未实测。填好密钥后运行 `dsh-character.cjs model --home <目录>` 查看服务提供的信息；加 `--test-image` 会发一张小图实测，产生一次很小的费用；加 `--save` 写入配置和已停止的安装目录。启动时从不检测。
 - **后台服务**：同一个 `--label` 只能属于一个安装目录。一台 Mac 上装多个实例时用不同的 `--label`。

@@ -229,6 +229,13 @@ export function apply(ctx,config) {
    detach=()=>{if(runtime!==value||gatewayEpoch!==epoch)return;runtime=undefined;gatewayEpoch++;bot?.off?.('ready',online);bot?.off?.('disconnected',offline);connect('detached');if(manager.admitInput===capture){if(previousInput===undefined)delete manager.admitInput;else manager.admitInput=previousInput;}if(manager.admitInteractionInput===admit){if(previousAdmission===undefined)delete manager.admitInteractionInput;else manager.admitInteractionInput=previousAdmission;}if(manager.preserveScheduledSession===preserve){if(previousScheduleBridge===undefined)delete manager.preserveScheduledSession;else manager.preserveScheduledSession=previousScheduleBridge;}if(manager.getOrCreate===wrap)manager.getOrCreate=original;if(manager.rebuildSession===wrapRebuild)manager.rebuildSession=rebuild;identity.clear();bound.clear();inputs.clear();successfulAuthorization.clear();};
    void reconcile().catch(()=>ctx.logger?.warn('QQ Schedule ownership audit blocked; unproven Sessions remain unauthorized'));outbox.releaseHeld();void pump().catch(()=>ctx.logger?.warn('Character Outbox pump blocked; durable state retained'));return detach;
   },
+  // A message the character's own tool finished, into the conversation the Agent holds now.
+  // The caller names it by `key`: the same one in the same turn is never sent twice.
+  async reply(agent,message,{key,signal}={}){
+   const trusted=forSession(agent.id);authorize(trusted,'send');const {manager}=runtime,record=[...manager.records()].find(r=>r.sessionId===trusted.sessionId);
+   if(!record||typeof manager.submitOutput!=='function')throw Error('No current QQ conversation');const turn=manager.latestTurn?.(record);
+   return manager.submitOutput(record,message,{id:'qq:'+record.sessionId+':'+(Number.isSafeInteger(turn)?turn:'-')+':'+key,turn,signal,delivery:{kind:'tool-or-error'}});
+  },
   async notify(trusted,event){authorize(trusted,'send');enqueue({...event,conversation:trusted.conversationId,source:trusted.sessionId});await pump();return statusOf(event.eventId);},
   async notifySystem({eventId,kind,text,target={scope:'c2c',targetId:binding.ownerId}}){
    if(!runtime||target.scope!=='c2c'||target.targetId!==binding.ownerId)throw Error('Owner notification required');
