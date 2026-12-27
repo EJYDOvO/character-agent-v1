@@ -10,6 +10,12 @@ function managerSettings(value,install){
  if(typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>key!=='enabled')||typeof value.enabled!=='boolean')throw Error('characterManager must be {enabled: boolean}');
  return value.enabled?{enabled:true,root:path.join(install,'data').replaceAll('\\','/')}:undefined;
 }
+// Voice replies: how often, which voice of the Mac, or a speech server on this computer.
+function voiceSettings(v){
+ if(v===undefined)return undefined;const holds=(o,keys)=>!!o&&typeof o==='object'&&!Array.isArray(o)&&Object.entries(o).every(([k,value])=>keys.includes(k)&&(k==='server'||typeof value==='string'&&value));
+ if(!holds(v,['replies','name','server'])||v.replies!==undefined&&!['off','asked','free'].includes(v.replies)||v.server!==undefined&&!(holds(v.server,['url','model','voice'])&&v.server.url))throw Error('voice must be {replies: "off"|"asked"|"free", name, server: {url, model, voice}}');
+ return v;
+}
 module.exports=()=>{
  // One reader for the build config: it must exist and hold only known keys.
  const local=require('./card-source.cjs').readConfig();
@@ -30,5 +36,7 @@ module.exports=()=>{
  if(skillsDirectory!==undefined&&(typeof skillsDirectory!=='string'||!path.isAbsolute(skillsDirectory)))throw Error('skillsDirectory must be an absolute path');
  const normalizedDataDirectory=path.normalize(dataDirectory).replaceAll('\\','/');
  const semanticRecall=require('./semantic-settings.cjs').semanticSettings(local.semanticRecall,{install,dataDirectory:normalizedDataDirectory});
- return {presetId,dataDirectory:normalizedDataDirectory,semanticRecall,...(characterManager?{characterManager}:cardBuildSettings()),specialistWorkers,communityWorkerPresets,...(skillsDirectory?{skillsDirectory}:{}),...(interaction?{interaction}: {}),...(roles?{roles}:{})};
+ const voice=voiceSettings(local.voice);
+ return {presetId,dataDirectory:normalizedDataDirectory,semanticRecall,...(characterManager?{characterManager}:cardBuildSettings()),specialistWorkers,communityWorkerPresets,...(skillsDirectory?{skillsDirectory}:{}),...(interaction?{interaction}: {}),...(roles?{roles}:{}),...(voice?{voice}:{})};
 };
+module.exports.voiceSettings=voiceSettings;

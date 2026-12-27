@@ -45,7 +45,7 @@ function mediaBot(){
   mediaApi:{async sendMediaMessage(scope,targetId,info,creds,opts){calls.push({stage:'message',scope,targetId,info,msgId:opts.msgId});const f=messageFailures.shift();if(f)throw f;return {id:'media-'+calls.length};}},
  };
 }
-function gateway({access={c2cMode:'allowlist',c2cAllow:['owner'],groupMode:'disabled',groupAllow:[]}}={}){
+function gateway({policy,access={c2cMode:'allowlist',c2cAllow:['owner'],groupMode:'disabled',groupAllow:[]}}={}){
  const replyIds=createReplyIdCache();
  const io=createAgentIO(),requests=[],spy={...io,sendMessage:r=>{requests.push(r);return io.sendMessage(r);}};
  const agent={id:'agent-1'},record={sessionKey:'qqbot:app-a:c2c:owner',sessionId:'s1',agent,replyTarget:{scope:'c2c',targetId:'owner',msgId:'m1'},scope:'c2c',peerId:'owner'};
@@ -55,7 +55,7 @@ function gateway({access={c2cMode:'allowlist',c2cAllow:['owner'],groupMode:'disa
  const logs=[],logger={info:m=>logs.push(['info',m]),debug(){},warn:m=>logs.push(['warn',m]),error:m=>logs.push(['error',m])};
  const config={appId:'app-a',textChunkLimit:4500,access,sendFile:{restrictPaths:true,extraRoots:[]},cwd};
  const bot=mediaBot(),cleanups=[],defs=[],ctx={get:n=>n==='tools'?{register:d=>defs.push(d)}:undefined,effect:f=>cleanups.push(f())};
- const conversation=qqConversation({io:spy,manager,config});
+ const conversation={...qqConversation({io:spy,manager,config}),...(policy?{policy:()=>policy}:{})};
  // The gateway's own sender, bridge (submit, Turn controls) and adapter registration, as reviewed.
  const {sender,replyLimiter}=vm.runInNewContext('(function(){'+slice(bootstrap,'    const replyLimiter = new ReplyLimiter({ limit: 4 });','    // Optional Agent policy. No Character')+';return {sender,replyLimiter};})()',{ReplyLimiter,deliveryRecorder:null,bot,resolveReplyTarget,sendResolvedMarkdown,replyIds});
  const handler=vm.runInNewContext('(function(){'+slice(bootstrap,'    const policyFor =','    return outboundHandler;')+';return outboundHandler;})()',
@@ -84,6 +84,11 @@ test('qqbot_send_file sends one attachment message to the current conversation t
  const doc=file(cwd,'report.pdf');await g.send({file_path:doc});
  assert.equal(g.bot.calls.at(-2).fileType,4);assert.equal(g.bot.calls.at(-2).fileName,'report.pdf');
  assert(!g.logs.some(([,m])=>/owner/.test(m)),'no raw openid in the log');
+});
+test('a file waits for the text its turn wrote before it; one that is stopped meanwhile is not sent',async()=>{
+ const waiting=()=>{let written;const text=new Promise(r=>written=r);return {policy:{idle:()=>text,bind(){},event(){}},written};};
+ const one=waiting(),g=gateway(one);g.turn(1);const sending=g.send({file_path:file(media,'after.png')});await tick();assert.equal(uploads(g),0);one.written();await sending;assert.equal(uploads(g),1);
+ const two=waiting(),stopped=gateway(two);stopped.turn(1);const refused=assert.rejects(stopped.send({file_path:file(media,'stopped.png')}),/未发送/);await tick();stopped.manager.cancelOutput(stopped.record);two.written();await refused;assert.equal(uploads(stopped),0);
 });
 test('the model cannot pick a recipient: another target is refused, the current one is accepted, no record means no send',async()=>{
  const g=gateway({access:{c2cMode:'open',c2cAllow:[],groupMode:'open',groupAllow:[]}});g.turn(1);const png=file(media,'a.png');

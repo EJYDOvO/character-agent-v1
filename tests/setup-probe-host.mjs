@@ -42,6 +42,8 @@ export function apply(ctx, {cwd, result, presets}) {
       }
       const speech = ctx.get('speechToText')?.snapshot();
       report.speech = {providers: speech?.providers.map(p => [p.id, p.location, p.preparation.phase]), heard: ctx.get('voiceTranscriber')?.state()};
+      const voice = ctx.get('textToSpeech'), {speaking} = ctx.get('characterMedia'); report.voice = {mode: speaking.mode(), providers: voice.snapshot().providers.map(p => [p.id, p.location])};
+      if (report.voice.providers.length) { let bytes = 0; for await (const chunk of voice.synthesize(voice.resolve({text: '你好，今天过得怎么样？'}), AbortSignal.timeout(30000))) bytes += chunk.length; report.voice.seconds = bytes / 48000; }
     } catch (error) { report.error = [error, ...error.errors ?? []].map(e => e.stack).join('\n'); }
     for (const handle of handles) await handle.dispose().catch(() => {});
     fs.writeFileSync(result + '.tmp', JSON.stringify(report)); fs.renameSync(result + '.tmp', result);

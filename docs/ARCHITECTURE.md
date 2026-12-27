@@ -70,6 +70,7 @@ Character Adapter 通过 QQ 自有入口的 Host-only `integration.qqGatewayLife
 | Memory/修订/治理/L1-L3 | Memory Core；Inspector 和 Tools 都调用 Core |
 | 主动联系的意图、频率和结果 | `character-attention`；发送只经 Identity 的 `proactive()` 和同一个 Outbox，交接前由它再次确认。各角色的来信和联系时间合计在 `data/account/attention-contacts.json`，只存时间 |
 | 语音转写、材料读取 | `character-media` 不保存用户数据；下载的声音和字幕在 `cache/media`，一天后删除。录音只交给本机识别服务 |
+| 语音回复的频率 | `character-media` 写角色数据目录的 `voice-replies.json`；发送经 Identity 的 `reply()` 进入同一个 Unified I/O，只到 Owner 当前对话 |
 | 长任务 task/run 记录 | Long Tasks 的原生 storageDomain；调度仍由原生 Schedule 执行 |
 
 诊断为可选、进程内有界观察，规范见 QQTK 的 `docs/DIAGNOSTICS.md`。同一 I/O 实例共享 HMAC 关联，原始身份/正文/凭据不进入事件；观察异常不改变授权或发送结果。SDK 默认错误中间件的直发异常路径已移除：进入 I/O 前的异常只记录固定 Host 提示，不能在没有输入授权时恢复旧 Sender 回退。
