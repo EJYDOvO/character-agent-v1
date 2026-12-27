@@ -6,12 +6,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {futurePath, realFolder} from './paths.mjs';
-import {review} from './review.mjs';
+import {review, settle} from './review.mjs';
 
 // status: whether it ran to its end; goalVerification: whether anyone found that it did what was asked.
 const brief = t => ({id: t.id, title: t.title, status: t.status, goalVerification: t.verification?.outcome ?? (t.status === 'finished' ? 'unverified' : null), output: t.output, startedAt: t.startedAt, endedAt: t.endedAt, ...(t.verification ? {verification: t.verification} : {})});
 // phase: what a run that is not over does now (starting, running, settling).
 const described = (tasks, t) => ({...brief(t), ...(tasks.phase(t.id) ? {phase: tasks.phase(t.id)} : {})});
+const SETTLE_RETRY_MS = 30000;
 const refuse = () => { throw Error('Invalid request'); };
 
 export class WorkService {
@@ -20,7 +21,7 @@ export class WorkService {
    *   register: (session: object, folder: string) => () => void, tasks: WorkTasks, workspaceOf: (session: object) => string,
    *   memory: () => object | undefined, background: () => object | undefined}} parts  the last two are optional plugins, looked up when used
    */
-  constructor(parts) { Object.assign(this, parts); this.held = new Map(); this.asking = new Set(); this.reviewing = Promise.resolve(); }
+  constructor(parts) { Object.assign(this, parts); this.held = new Map(); this.asking = new Set(); this.reviewing = Promise.resolve(); this.settleAt = 0; }
 
   async request(agent, args, {callId, signal} = {}) {
     this.#owner(agent);
@@ -77,6 +78,7 @@ export class WorkService {
     for (const [folder, dispose] of held) if (!wanted.has(folder)) { held.delete(folder); dispose(); }
     for (const folder of wanted) if (!held.has(folder)) held.set(folder, this.register(agent.session, folder));
     if (held.size) this.held.set(agent, held); else this.held.delete(agent);
+    if (current) this.#catchUp(agent);
   }
 
   forget(agent) { for (const dispose of this.held.get(agent)?.values() ?? []) dispose(); this.held.delete(agent); }
@@ -104,10 +106,29 @@ export class WorkService {
     return done;
   }
   #review(agent, args, input) {
-    const owner = this.#owner(agent), memory = this.memory?.(), background = this.background?.();
-    const mine = {reviewable: (_agent, id) => this.tasks.reviewable(id), finished: () => this.tasks.finished(), setVerification: (_agent, id, v) => this.tasks.setVerification(id, v)};
-    return review({ledgers: [mine, ...(background ? [background] : [])], agent, input,
-      ...(memory ? {memory: {reviewed: run => memory.reviewed(owner, run), learn: lesson => memory.learn(owner, lesson, agent.session.seq)}} : {})}, args);
+    return review({ledgers: this.#ledgers(), agent, input, conversation: this.#owner(agent).conversationId, memory: this.#memory(agent)}, args);
+  }
+  /** The two records of runs, the Executor's and that of the background tasks, behind one interface. */
+  #ledgers() {
+    const {tasks} = this, background = this.background?.();
+    return [{reviewable: (_agent, id) => tasks.reviewable(id), finished: () => tasks.finished(), spent: () => tasks.spent(), unsettled: () => tasks.unsettled?.() ?? [],
+      setVerification: (_agent, id, ...rest) => tasks.setVerification(id, ...rest), setExperience: (_agent, id, ...rest) => tasks.setExperience(id, ...rest)}, ...(background ? [background] : [])];
+  }
+  #memory(agent) {
+    const memory = this.memory?.(), owner = this.#owner(agent);
+    return memory && {settle: (run, lessons) => memory.settleVerdict(owner, run, lessons, agent.session.seq)};
+  }
+
+  /** The verdicts that long-term memory has not followed yet. Memory asks before it reads, so what they took away is not recalled meanwhile. */
+  unsettled() { return this.#ledgers().flatMap(ledger => (ledger.unsettled?.() ?? []).map(({id, verification}) => ({id, outcome: verification.outcome}))); }
+  /** After a crash or a failed write: before the Owner's next step, then every half minute. */
+  #catchUp(agent) {
+    if (Date.now() < this.settleAt || !this.memory?.() || !this.unsettled().length) return;
+    this.settleAt = Date.now() + SETTLE_RETRY_MS;
+    this.reviewing = this.reviewing.then(async () => {
+      for (const ledger of this.#ledgers()) for (const run of ledger.unsettled?.() ?? []) await settle({ledger, agent, memory: this.#memory(agent)}, run);
+      this.settleAt = 0;
+    }).catch(error => this.warn?.('Long-term memory could not follow a verdict yet: ' + (error.code ?? error.message)));
   }
 
   /** Host only, for a character switch: what the Executor does now, and stopping all of it. */

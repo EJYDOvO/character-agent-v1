@@ -1,3 +1,9 @@
+/** The platform's own time of a message, the same when it is delivered again. It cannot be later than its arrival; undefined when the platform names none. */
+export function writtenAt(timestamp,receivedAt){
+  const time=typeof timestamp==='number'?timestamp:Date.parse(timestamp);
+  return Number.isFinite(time)&&time>0?Math.min(time,receivedAt):undefined;
+}
+
 // Sharing a memory with every character is a proposal of the model that the
 // Owner decides on in the native approval: this text, for all characters, until
 // this moment. No wording of a chat message is a permission. What a sentence

@@ -13,7 +13,7 @@ const parse=s=>JSON.parse(s.trim().replace(/^```(?:json)?\s*/,'').replace(/\s*``
 const COMMON=new Set('今天 明天 昨天 最近 一个 什么 怎么 可以 已经 用户 the and is are to of in it my'.split(' ')),PARTICLE=/[我你他她它们的了是在有不没也都就和与吗呢吧啊呀这那很还只]/u;
 const subjectTerms=text=>selectiveRecallTerms(text.slice(0,200)).filter(t=>t.length>1&&!COMMON.has(t)&&!PARTICLE.test(t));
 export class LayeredMemory extends MemoryStore {
-  #authorize;#delegates;#seen=new Map();#estimate;#interval;#topics=new Map();#projectionCache=new Map();#semantic=null;#validCache=new Map();#shared;
+  #authorize;#delegates;#seen=new Map();#estimate;#interval;#topics=new Map();#projectionCache=new Map();#semantic=null;#validCache=new Map();#shared;#verdicts=null;#withheld=[];#following=false;
   constructor(file,authorize,{estimateTokens=defaultEstimator,consolidateIntervalMs=21600000,shared}={}){
     const delegates=new WeakMap();
     super(file,(handle,action)=>{
@@ -24,6 +24,7 @@ export class LayeredMemory extends MemoryStore {
     });
     this.#authorize=authorize;this.#delegates=delegates;this.#estimate=estimateTokens;this.#interval=consolidateIntervalMs;this.#shared=shared;
     this.db.function('memory_assistant_compatible',{deterministic:true},text=>assistantCompatible(text)?1:0);
+    this.db.function('memory_withheld',text=>this.#withheld.some(marks=>marks.some(mark=>text.includes(mark)))?1:0);
     this.transaction(()=>{this.db.exec(`
       CREATE TABLE IF NOT EXISTS experiences(id TEXT PRIMARY KEY,scope TEXT NOT NULL,source_key TEXT NOT NULL,session TEXT NOT NULL,seq INTEGER NOT NULL,agent_key TEXT NOT NULL,origin TEXT NOT NULL,kind TEXT NOT NULL,body TEXT NOT NULL,body_hash TEXT NOT NULL,status TEXT NOT NULL,at TEXT NOT NULL,UNIQUE(scope,source_key));
       CREATE INDEX IF NOT EXISTS experience_scope ON experiences(scope,status,at);
@@ -80,7 +81,9 @@ export class LayeredMemory extends MemoryStore {
     const p=this.policy(ctx),root=JSON.parse(p.key),lanes=this.#lanes(ctx).map(purpose=>({purpose,scope:this.scope(this.#cap(ctx,purpose),'read')}));
     const conditions=lanes.map(l=>'(m.principal=? AND m.character=? AND m.project=?'+(p.mode==='assistant'&&l.purpose!=='general'?" AND json_extract(m.source,'$.memoryPolicy')='assistant:v1' AND memory_assistant_compatible(m.statement)=1":'')+')');
     const where='('+conditions.join(' OR ')+')',args=lanes.flatMap(l=>l.scope);
-    const retired="EXISTS(SELECT 1 FROM memory_evidence l JOIN experiences e ON e.id=l.evidence_id WHERE l.memory_id=m.id AND e.status!='active')";
+    this.#withhold();
+    const evidence=test=>'EXISTS(SELECT 1 FROM memory_evidence l JOIN experiences e ON e.id=l.evidence_id WHERE l.memory_id=m.id AND '+test+')';
+    const retired=this.#withheld.length?'('+evidence("(e.status!='active' OR memory_withheld(e.source_key)=1)")+' OR memory_withheld(m.source)=1)':evidence("e.status!='active'");
     const blocked='EXISTS(SELECT 1 FROM blocked b WHERE b.principal=? AND b.character=? AND b.project=? AND b.fingerprint=m.fingerprint)';
     return {p,root,lanes,where,args,retired,blocked};
   }
@@ -316,6 +319,25 @@ export class LayeredMemory extends MemoryStore {
     // for every verdict: what a changed verdict retired cannot come back through it, a later check can teach the same again.
     return this.remember(ctx,{kind:'procedural',statement},{sessionId:ctx.sessionId,eventSeq,messageId:'task-run:'+id+':'+outcome+':'+hash([text,at??'']).slice(0,16),origin:'verified_tool',quote:`任务“${title}”${verdict}（${by==='owner'?'用户确认':'角色核对'}）。依据：${evidence}`,taskRun:{id,outcome,by}});
   }
+  /**
+   * What the stored verdict on a run means here, in one transaction: lessons of the opposite one go, its own come. Doing it again changes nothing.
+   * A lesson that is refused for what it says is reported; a failed write undoes all of it and is thrown.
+   */
+  settleVerdict(ctx,{id,title,outcome},lessons,eventSeq){this.#following=true;try{return this.transaction(()=>{
+    this.reviewed(ctx,{id,outcome});
+    return lessons.map(({lesson,scope,by,evidence,at})=>{
+      try{const row=this.learn(ctx,{lesson,scope,run:{id,title,outcome,by,evidence,at}},eventSeq);return {id:row.id,statement:row.statement};}
+      catch(error){if(error.code==='ERR_SQLITE_ERROR')throw error;return {refused:error.message};}
+    });
+  });}finally{this.#following=false;}}
+  /** `pending()` gives the verdicts this memory has not followed yet, {id, outcome}[]. What the opposite ones taught is withheld until it has. */
+  followVerdicts(pending){this.#verdicts=pending;}
+  #withhold(){
+    let list=[];try{if(!this.#following)list=this.#verdicts?.()??[];}catch{return;} // While it follows, it has to find what goes. Unknown: as before.
+    const marks=list.map(({id,outcome})=>{const gone=outcome==='passed'?'failed':'passed';return [`:task-run:${id}:${gone}:`,`"taskRun":${JSON.stringify({id,outcome:gone}).slice(0,-1)}`];});
+    if(JSON.stringify(marks)===JSON.stringify(this.#withheld))return;
+    this.#withheld=marks;this.#validCache.clear();this.#projectionCache.clear();
+  }
   /** The verdict on a run. Lessons drawn from the opposite one no longer hold, nor does anything concluded from them. */
   reviewed(ctx,{id,outcome}){return this.transaction(()=>{
     const p=this.policy(ctx,'write'),taught=r=>JSON.parse(r.source).taskRun;
@@ -406,6 +428,7 @@ export class LayeredMemory extends MemoryStore {
   merge(ctx,id,otherId,revision,otherRevision){const a=this.#resolve(ctx,id),b=this.#resolve(ctx,otherId);if(a.purpose!==b.purpose)throw Error('Cross-purpose merge prohibited');return this.transaction(()=>{const row=super.merge(a.cap,id,otherId,revision,otherRevision);for(const x of this.db.prepare('SELECT evidence_id FROM memory_evidence WHERE memory_id=?').all(otherId))this.db.prepare('INSERT OR IGNORE INTO memory_evidence VALUES(?,?)').run(id,x.evidence_id);this.#shared?.follow(JSON.parse(this.policy(ctx).key),otherId,row);this.#invalidate(ctx,id,{evidence:false});this.#invalidate(ctx,otherId,{evidence:false});return row;});}
   #valid(row,ctx){
     if(!row||!validStatus(row))return false;
+    this.#withhold();if(this.#withheld.length&&this.db.prepare('SELECT 1 WHERE memory_withheld(?)=1 OR EXISTS(SELECT 1 FROM memory_evidence l JOIN experiences e ON e.id=l.evidence_id WHERE l.memory_id=? AND memory_withheld(e.source_key)=1)').get(row.source,row.id))return false;
     if(ctx&&this.db.prepare('SELECT 1 FROM blocked WHERE principal=? AND character=? AND project=? AND fingerprint=?').get(...JSON.parse(this.policy(ctx).key),row.fingerprint))return false;
     const links=this.db.prepare('SELECT e.status FROM memory_evidence l JOIN experiences e ON e.id=l.evidence_id WHERE l.memory_id=?').all(row.id);if(links.some(e=>e.status!=='active'))return false;
     return true;
@@ -576,7 +599,7 @@ export class LayeredMemory extends MemoryStore {
     }catch(e){try{this.db.prepare("UPDATE consolidation_runs SET status='failed',error='consolidation_rejected' WHERE scope=? AND agent_key=? AND mode=? AND fingerprint=?").run(p.key,p.agentId,p.mode,input.fingerprint);}catch{}throw e;}
   }
   projection(ctx){
-    this.expire(ctx);const p=this.policy(ctx),candidates=[];
+    this.expire(ctx);this.#withhold();const p=this.policy(ctx),candidates=[];
     const cacheKey=hash([p.key,p.agentId,p.mode,p.budget]),version=()=>this.db.prepare('SELECT total_changes() n').get().n+':'+this.db.prepare('PRAGMA data_version').get().data_version;
     const cached=this.#projectionCache.get(cacheKey);if(cached&&cached.version===version()&&Date.now()<cached.until)return structuredClone(cached.value);
     const visible=this.#rows(ctx);

@@ -1,6 +1,6 @@
 import { Identity } from './identity.mjs';
 import { scheduledEvents } from './schedule.mjs';
-import { confirmationEvidence, sharePermission } from './confirmation.mjs';
+import { confirmationEvidence, sharePermission, writtenAt } from './confirmation.mjs';
 import { auditBindings, scheduleTargetSession } from './bindings.mjs';
 import { protectSession } from './boundary.mjs';
 import { scheduleToolDenial, verifyScheduleCall, UNAVAILABLE } from './schedule-scope.mjs';
@@ -217,7 +217,8 @@ export function apply(ctx,config) {
     const trusted=forSession(record.sessionId),msg=input.message;
     for(const fn of spoken)try{fn(Date.now());}catch{ctx.logger?.warn('Owner input time not recorded');}
     if(typeof msg?.text==='string'&&msg.text.trim()&&msg.id){
-     const evidence=Object.freeze({sessionId:record.sessionId,eventSeq:record.agent.session.seq,origin:'direct_user',receivedAt:Date.now(),messageId:msg.id,text:msg.text.slice(0,8000)});
+     const receivedAt=Date.now(),sentAt=writtenAt(input.timestamp,receivedAt);
+     const evidence=Object.freeze({sessionId:record.sessionId,eventSeq:record.agent.session.seq,origin:'direct_user',receivedAt,...(sentAt===undefined?{}:{sentAt}),messageId:msg.id,text:msg.text.slice(0,8000)});
      inputs.set(record.sessionId,evidence);
      for(const fn of listeners)try{fn(trusted,evidence);}catch{ctx.logger?.warn('Character ingress capture rejected');}
     }

@@ -39,6 +39,8 @@ export function apply(ctx, config = {}) {
     memory: () => ctx.get('characterMemory'), background: () => ctx.get('longTasks'),
     register: (session, folder) => ctx.sandboxPolicy.registerWritableRoot(session, folder),
   });
+  service.warn = text => ctx.logger?.warn(text);
+  ctx.inject(['characterMemory'], inner => { const memory = inner.get('characterMemory'); inner.effect(() => { memory.followVerdicts(() => service.unsettled()); return () => memory.followVerdicts(null); }); });
   ctx.on('agent/disposed', ({agent}) => service.forget(agent));
   ctx.provide('characterWork', service);
 

@@ -39,11 +39,12 @@ export class WorkTasks {
    *   retryMs: between two attempts to write a record that could not be written
    */
   constructor(parts) {
-    Object.assign(this, {now: Date.now, maxRunMs: MAX_RUN_MS, graceMs: GRACE_MS, retryMs: RETRY_MS, ...parts, records: [], runs: new Map(), broken: false, unsaved: false, closing: false, held: () => false});
+    Object.assign(this, {now: Date.now, maxRunMs: MAX_RUN_MS, graceMs: GRACE_MS, retryMs: RETRY_MS, ...parts, records: [], spentKeys: [], runs: new Map(), broken: false, unsaved: false, closing: false, held: () => false});
     try {
       const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      if (saved.version !== 1 || !Array.isArray(saved.tasks) || !saved.tasks.every(valid)) throw Error('Unknown format');
+      if (saved.version !== 1 || !Array.isArray(saved.tasks) || !saved.tasks.every(valid) || !texts(saved.spent)) throw Error('Unknown format');
       this.records = saved.tasks;
+      this.spentKeys = saved.spent ?? [];
     } catch (error) { this.broken = error.code !== 'ENOENT'; }
     // Whatever ran in an earlier Host process is over; the Executor does not go on by itself.
     if (this.records.some(t => t.status === 'running')) this.#settle(this.records.map(t => (t.status === 'running' ? {...t, status: 'interrupted', endedAt: this.#at()} : t)));
@@ -119,11 +120,18 @@ export class WorkTasks {
     const task = this.list().find(t => t.id === id);
     if (!task) return undefined;
     if (task.status !== 'finished') throw Error('Only a run that went through can be checked');
-    return {title: task.title, endedAt: task.endedAt, report: task.report ?? '', records: contents(task.files ?? [], task.output), verification: task.verification};
+    return {title: task.title, endedAt: task.endedAt, report: task.report ?? '', records: contents(task.files ?? [], task.output), verification: task.verification, judged: task.judged, experience: task.experience};
   }
   /** Every kept run that went through, with the verdict on it. */
-  finished() { return this.list().filter(t => t.status === 'finished').map(({id, title, endedAt, verification}) => ({id, title, endedAt, verification})); }
-  setVerification(id, verification) { this.#save(this.#with(this.get(id).id, {verification})); }
+  finished() { return this.list().filter(t => t.status === 'finished').map(({id, title, endedAt, verification, judged}) => ({id, title, endedAt, verification, judged})); }
+  /** The Owner's messages used up by tasks that are no longer kept. */
+  spent() { return this.spentKeys; }
+  /** The verdict, the messages it took and what memory still has to do: one write, or nothing (review.mjs). */
+  setVerification(id, verification, {judged, experience} = {}) { this.#save(this.#with(this.get(id).id, {verification, judged, experience})); }
+  /** What is left for memory after the verdict of that moment; a later verdict has its own. */
+  setExperience(id, at, experience) { if (this.get(id).verification?.at === at) this.#save(this.#with(id, {experience})); }
+  /** Verdicts that long-term memory has not followed yet. */
+  unsettled() { return this.list().filter(t => t.experience?.pending).map(({id, title, verification, experience}) => ({id, title, verification, experience})); }
 
   /** Closes access first: the Host waits for the model to react, which can take long. */
   async cancel(id, waitMs = 10000) {
@@ -202,9 +210,12 @@ export class WorkTasks {
   #with(id, change) { return this.records.map(t => (t.id === id ? {...t, ...change} : t)); }
   /** Something that is to happen: only once it is on disk. */
   #save(records) {
-    const old = new Set(records.filter(t => t.status !== 'running').slice(0, -KEEP_ENDED)), kept = records.filter(t => !old.has(t));
-    saveJson(this.file, {version: 1, tasks: kept});
+    const ended = records.filter(t => t.status !== 'running'), old = new Set(ended.slice(0, -KEEP_ENDED).filter(t => !t.experience?.pending)), kept = records.filter(t => !old.has(t));
+    // A message stays used when its task goes, for good: 32 characters for each verdict the Owner ever typed.
+    const spentKeys = [...this.spentKeys, ...[...old].flatMap(t => t.judged ?? [t.verification?.message?.messageId].filter(Boolean))];
+    saveJson(this.file, {version: 1, tasks: kept, ...(spentKeys.length ? {spent: spentKeys} : {})});
     this.records = kept;
+    this.spentKeys = spentKeys;
     this.unsaved = false;
   }
   /** Something that has happened: it counts at once, and is written now or later. */
@@ -224,7 +235,8 @@ function brief({title, goal, acceptance, inputs, output}) {
     `产出文件夹（也是你的工作目录，只能在这里新建、修改和删除）：\n- ${output}`, `验收条件：\n${acceptance}`].join('\n\n');
 }
 
+const texts = list => list === undefined || (Array.isArray(list) && list.every(x => typeof x === 'string'));
 function valid(t) {
   return t !== null && typeof t === 'object' && ['id', 'characterId', 'childSessionId', 'title', 'output', 'workspace', 'status', 'startedAt', 'expiresAt'].every(key => typeof t[key] === 'string')
-    && Number.isFinite(Date.parse(t.expiresAt)) && Array.isArray(t.inputs) && t.inputs.every(i => typeof i === 'string');
+    && Number.isFinite(Date.parse(t.expiresAt)) && Array.isArray(t.inputs) && t.inputs.every(i => typeof i === 'string') && texts(t.judged);
 }

@@ -147,7 +147,7 @@ test('incomplete requests and an unreadable record start nothing', async t => {
 test('a finished task is checked against its report and the files the Host listed', async t => {
   const w = world(t), tasks = w.start(), {id, output} = await w.give(tasks), [run] = w.runs; assert.throws(() => tasks.reviewable(id), /went through/); assert.equal(tasks.reviewable('absent'), undefined);
   w.put(path.join(output, 'list.md'), '共 12 条日程'); w.put(path.join(output, 'big.bin'), 'x'.repeat(1_100_000)); w.put(path.join(output, 'later.md'), 'first'); await w.end(run, 'completed', '做完了');
-  w.put(path.join(output, 'later.md'), 'changed since'); assert.deepEqual(tasks.reviewable(id), {title: '整理会议', endedAt: tasks.get(id).endedAt, report: '做完了', records: ['共 12 条日程'], verification: undefined}, 'a file changed later is no result of this task'); assert.deepEqual(tasks.finished(), [{id, title: '整理会议', endedAt: tasks.get(id).endedAt, verification: undefined}]);
+  w.put(path.join(output, 'later.md'), 'changed since'); assert.deepEqual(tasks.reviewable(id), {title: '整理会议', endedAt: tasks.get(id).endedAt, report: '做完了', records: ['共 12 条日程'], verification: undefined, judged: undefined, experience: undefined}, 'a file changed later is no result of this task'); assert.deepEqual(tasks.finished(), [{id, title: '整理会议', endedAt: tasks.get(id).endedAt, verification: undefined, judged: undefined}]);
   const v = {outcome: 'passed', by: 'character', evidence: '共 12 条日程', at: 'x'}; tasks.setVerification(id, v); assert.deepEqual(tasks.finished().map(r => r.verification), [v]); assert.deepEqual(w.start().get(id).verification, v); assert.throws(() => tasks.setVerification('absent', v), /No such task/);
   const two = await w.give(tasks); await w.end(w.runs[1], 'error'); assert.throws(() => tasks.reviewable(two.id), /went through/); assert.deepEqual(tasks.finished().map(r => r.id), [id]);
 });
@@ -158,8 +158,8 @@ test('two runs of one name and one "passed" of the Owner: one verdict, whatever 
   for (let i = 0; i < 2; i++) { ids.push((await w.give(tasks)).id); await w.end(w.runs[i]); w.clock.now += 60000; }
   const service = of => new WorkService({tasks: of, identity: {forSession: () => ({}), latestInput: () => ({...input})},
     // A second ledger that answers slowly: calls made at once meet while they wait for it.
-    background: () => ({reviewable: async () => undefined, finished: () => new Promise(r => setTimeout(r, 5, []))}), memory: () => ({reviewed: (_owner, run) => lessons.push(run.id), learn: () => ({id: 'l'})})});
-  const say = (of, id, outcome = 'passed') => of.review(agent, {run: id, outcome, evidence: input.text}), verdicts = of => ids.map(id => of.get(id).verification?.by), one = service(tasks);
+    background: () => ({reviewable: async () => undefined, finished: () => new Promise(r => setTimeout(r, 5, []))}), memory: () => ({settleVerdict: (_owner, run, taught) => { lessons.push(run.id); return taught.map(() => ({id: 'l'})); }})});
+  const say = (of, id, outcome = 'passed') => of.review(agent, {run: id, outcome, evidence: input.text, lesson: '先看日期', scope: '会议'}), verdicts = of => ids.map(id => of.get(id).verification?.by), one = service(tasks);
   // Not stored: nothing is used up, and the same words count once the disk is back.
   const away = w.data + '-away'; fs.renameSync(w.data, away); await assert.rejects(say(one, ids[1]), /ENOENT/); fs.renameSync(away, w.data); assert.deepEqual(verdicts(tasks), [undefined, undefined]); lessons.length = 0;
   const seen = await Promise.allSettled([say(one, ids[0]), say(one, ids[1]), say(one, ids[0]), say(one, ids[1])]); assert.deepEqual(seen.map(r => r.status), ['rejected', 'fulfilled', 'rejected', 'fulfilled']);
