@@ -12,8 +12,8 @@
 // and a crash at any point is made good from the record.
 import {createHash} from 'node:crypto';
 
-// CLOCK_MS: how far the platform's clock may be behind this computer's.
-const OWNER_MS = 600000, RECENT_MS = 24 * 3600000, CLOCK_MS = 30000, MAX_EVIDENCE = 500;
+// CLOCK_MS: how far the platform's clock may be behind this computer's. Nobody reads a result and answers faster than that.
+const OWNER_MS = 600000, RECENT_MS = 24 * 3600000, CLOCK_MS = 5000, MAX_EVIDENCE = 500;
 
 // Closed on purpose: a verdict that is not recognised costs one question, never a wrong "passed".
 const PASS = /^(?:通过|合格|没(?:有)?问题|(?:做|完成)得(?:很好|不错)|(?:很)?满意|完全正确)了?$/u, BESIDE = /^(?:可以|好|好的|行|对|嗯|很好|不错|谢谢|辛苦)了?$/u;

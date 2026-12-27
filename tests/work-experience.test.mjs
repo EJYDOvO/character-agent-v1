@@ -124,6 +124,9 @@ test('one message of the Owner is a verdict on one run: kept with its source, ne
   assert.equal((await go(ledger({others: [judged('r2', message, {title: '整理发票'})]}), {}, {input: plain})).verification.by, 'character');
   // A run that ended after the message was sent cannot be the one it meant, and is no other candidate either.
   assert.equal((await go(ledger({others: [{id: 'r3', title: '整理会议', endedAt: new Date(NOW - 500).toISOString()}]}), {}, {input})).verification.by, 'owner');
+  // Written before this run ended and delivered after it: it speaks of the earlier run of that name, whatever arrives when.
+  const slow = said(text, {sentAt: Date.parse(ENDED) - 6000}); await assert.rejects(go(ledger({records: []}), {}, {input: slow}), /没有记录/); assert.equal((await go(ledger({endedAt: earlier, others: [{id: 'r2', title: '整理会议', endedAt: ENDED}]}), {}, {input: slow})).verification.by, 'owner');
+  assert.equal((await go(ledger(), {}, {input: said(text, {sentAt: Date.parse(ENDED) - 4000})})).verification.by, 'owner', 'two clocks are never quite the same');
   // A name that is part of a longer one.
   await refuses({others: [{id: 'r4', title: '整理会议 结果', endedAt: ENDED}]}, {evidence: '整理会议 结果：通过'}, said('整理会议 结果：通过'));
 });
