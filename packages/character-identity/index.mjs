@@ -49,7 +49,7 @@ export function apply(ctx,config) {
  const diagnostics={emit(component,event,fields){try{const view=runtime?.diagnostics??ctx.get?.('agentIO')?.diagnostics?.scope(diagnosticContext);view?.emit(component,event,{conversation:diagnosticContext.conversation,...fields});}catch{}}};
  const outbox=createOutbox({db,key:resolve(config.stateFile),logger:ctx.logger,diagnostics});
  const successfulAuthorization=successSampler();
- let runtime,detach,closed=false,auditing,gatewayEpoch=0,connection={state:'detached',at:null};const listeners=new Set(),bound=new Set(),inputs=new Map();
+ let runtime,detach,closed=false,auditing,proactive,gatewayEpoch=0,connection={state:'detached',at:null};const listeners=new Set(),bound=new Set(),inputs=new Map();
  function isCurrentId(id){
   if(closed||!runtime||!gatewayValid(runtime))return false;
   const manager=runtime.manager,record=[...manager.records()].find(r=>r.scope==='c2c'&&r.peerId===binding.ownerId&&r.sessionId===id);
@@ -128,10 +128,13 @@ export function apply(ctx,config) {
   if(closed||!value?.notifications)return Promise.resolve();
   return outbox.pump({notifier:value.notifications,conversation:conversationScope.conversationId,target:{type:'direct',id:binding.ownerId},
    // A reminder without its recorded source Session cannot be re-verified: it stays pending, explicitly.
-   eligible:(row,source)=>row.kind!=='scheduled_reminder'||!!source,
+   eligible:(row,source)=>row.kind==='proactive_message'?proactiveAllowed(row.id):row.kind!=='scheduled_reminder'||!!source,
    authorize:(row,source,target)=>!closed&&runtime===value&&gatewayEpoch===epoch&&gatewayValid(value)&&target.type==='direct'&&target.id===binding.ownerId
-    &&row.conversation===conversationScope.conversationId&&(row.kind!=='scheduled_reminder'||hasReminderBinding(source))});
+    &&row.conversation===conversationScope.conversationId&&(row.kind!=='scheduled_reminder'||hasReminderBinding(source))&&(row.kind!=='proactive_message'||proactiveAllowed(row.id))});
  }
+ // A message the character starts on its own has one source, which is asked again
+ // before every part. Without that source, or on any error, it is not sent.
+ function proactiveAllowed(id){try{return proactive?.(id)===true;}catch{return false;}}
  const enqueue=event=>outbox.enqueue(event);
  const statusOf=id=>({status:outbox.status(id)});
  const service=Object.freeze({
@@ -233,6 +236,18 @@ export function apply(ctx,config) {
    if(result.status!=='sent')throw Object.assign(Error('Notification delivery '+result.status),{status:result.status});return result;
   },
   async notifyConversation(scope,event){service.validateConversation(scope);if(typeof event.eventId!=='string'||!event.eventId.startsWith('long-task:'))throw Error('Stable task event id required');enqueue({...event,conversation:conversationScope.conversationId});await pump();return statusOf(event.eventId);},
+  // The one source of proactive messages (Host plugin character-attention). It sends to
+  // the Owner's private chat only and cannot touch any other kind of notification.
+  proactive(allowed){
+   if(closed||proactive||typeof allowed!=='function')throw Error('Proactive messages have one source');
+   proactive=allowed;const conversation=conversationScope.conversationId,own=id=>{if(proactive!==allowed)throw Error('Proactive source closed');if(typeof id!=='string'||!id.startsWith('attention:'))throw Error('Stable attention event id required');return id;};
+   return Object.freeze({attached:()=>!closed&&!!runtime&&gatewayValid(runtime),
+    // The Owner conversation's current Session, for reading; no capability.
+    session:()=>runtime?.manager.ownershipState(runtime.manager.sessionKey('c2c',binding.ownerId))?.sessionId,
+    async send({eventId,text}){enqueue({eventId:own(eventId),kind:'proactive_message',text,conversation});await pump();return outbox.status(eventId,conversation);},
+    status:id=>outbox.status(own(id),conversation),withdraw:id=>outbox.cancel(own(id),conversation),
+    close(){if(proactive===allowed)proactive=undefined;}});
+  },
   notificationStatus(scope,id){service.validateConversation(scope);return outbox.status(id,conversationScope.conversationId);},
   notificationRecord(scope,id){service.validateConversation(scope);return outbox.record(id,conversationScope.conversationId);},
   inspect(trusted){authorize(trusted,'read');return outbox.inspect(trusted.conversationId);},

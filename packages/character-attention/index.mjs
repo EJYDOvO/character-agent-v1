@@ -1,17 +1,16 @@
-// Host plugin: what the character would ask the Owner about, and when. Record
-// only. Provides `characterAttention` and, with a Web listener, the Owner
-// page's operations. The model's tool is a Preset plugin of its own (tools.mjs).
+// Host plugin: what the character wants to ask the Owner about, and when it does.
+// Provides `characterAttention` and, with a Web listener, the Owner page's
+// operations. The model's tool is a Preset plugin of its own (tools.mjs).
 import fs from 'node:fs';
 import path from 'node:path';
 import {Intents} from './intents.mjs';
-import {AttentionService} from './service.mjs';
+import {AttentionService, RULES} from './service.mjs';
+import {decider, transcript} from './contact.mjs';
 import {minuteOf} from './policy.mjs';
 
 export const name = 'character-attention';
-export const inject = ['characterIdentity'];
+export const inject = ['characterIdentity', 'llm'];
 const API_PATH = '/character-attention/api', CHECK_MS = 60000;
-// Starting points; real use decides later.
-const RULES = {timeZone: undefined, quiet: {from: '23:00', to: '08:00'}, dailyLimit: 2, minIntervalMs: 4 * 3600000, quietAfterTalkMs: 30 * 60000, maxUnanswered: 2};
 
 /** The defaults with the configured changes; anything unknown or impossible stops the plugin. */
 export function rulesOf(changes = {}) {
@@ -25,7 +24,8 @@ export function rulesOf(changes = {}) {
 
 /**
  * @param {object} ctx
- * @param {{directory: string, rules?: object}} config directory: data of the running character
+ * @param {{directory: string, rules?: object, persona?: {prefix?: string, suffix?: string, reminder?: string}, compiledFile?: string}} config
+ *   directory: data of the running character; persona: its text, or compiledFile: where the character manager keeps it
  */
 export function apply(ctx, config = {}) {
   const {directory} = config;
@@ -35,12 +35,32 @@ export function apply(ctx, config = {}) {
   const identity = ctx.get('characterIdentity');
   const intents = new Intents({file: path.join(directory, 'attention-intents.json'), characterId});
   if (intents.broken) ctx.logger?.warn('The record of attention intents is unreadable; nothing is checked');
-  const service = new AttentionService({intents, identity, rules: rulesOf(config.rules)});
-  // A program check once a minute: no model, no Session, no Schedule entry. Times are
-  // stored, so what came due while the Host was off is looked at when it starts.
-  const check = () => { try { service.check(); } catch { ctx.logger?.warn('Attention check failed; tried again in a minute'); } };
+  const {timeZone} = rulesOf(config.rules);
+  let port;
+  const live = () => { const id = port.session(); return id ? ctx.get('agents')?.get(id) : undefined; };
+  const decide = decider({
+    llm: ctx.llm, timeZone, persona: () => personaText(config),
+    // The model of the running conversation, else the Host's default.
+    route() {
+      const own = live()?.session.requestHeader?.()?.config, {provider, model} = own?.provider && own.model ? own : ctx.get('agentDefaultModel')?.currentSelection?.() ?? {};
+      if (!provider || !model) throw Error('No model for a contact');
+      return {provider, model};
+    },
+    // After a restart the conversation is on disk until the Owner writes again.
+    async talk() {
+      const id = port.session(), events = live()?.session.snapshotEvents?.();
+      if (events || !id) return transcript(events ?? []);
+      const stored = await ctx.get('sessionPersistence').open(id, 'read');
+      try { return transcript((await stored.read()).events); } finally { await stored.close(); }
+    },
+  });
+  const service = new AttentionService({intents, identity, decide, rules: {...config.rules, timeZone}, open: allowed => (port = identity.proactive(allowed)), busy: () => live()?.status === 'running'});
+  // A program check once a minute, no Schedule entry; a model is asked only when the
+  // rules allow a contact. Times are stored, so what came due while the Host was off
+  // is looked at when it starts.
+  const check = () => void service.check().catch(() => ctx.logger?.warn('Attention check failed; tried again in a minute'));
   ctx.effect(() => identity.onIngress((_trusted, input) => service.heard(input.receivedAt)));
-  ctx.effect(() => { check(); const timer = setInterval(check, CHECK_MS); return () => clearInterval(timer); });
+  ctx.effect(() => { check(); const timer = setInterval(check, CHECK_MS); return () => { clearInterval(timer); service.close(); }; });
   ctx.provide('characterAttention', service);
 
   ctx.inject(['webServer', 'connection', 'connection.authentication', 'ownerHttp'], web => {
@@ -56,4 +76,12 @@ export function apply(ctx, config = {}) {
       return () => { closed = true; release(); };
     });
   });
+}
+
+/** The character as its own conversation has it; without it nothing is said. */
+function personaText({persona, compiledFile}) {
+  const {owner, reminder} = compiledFile ? JSON.parse(fs.readFileSync(compiledFile, 'utf8')) : {owner: persona, reminder: persona?.reminder};
+  const text = [owner?.prefix, owner?.suffix, reminder].filter(part => typeof part === 'string' && part.trim()).join('\n\n');
+  if (!text) throw Error('No persona for a contact');
+  return text;
 }

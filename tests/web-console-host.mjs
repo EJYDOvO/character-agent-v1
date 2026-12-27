@@ -68,10 +68,15 @@ export function apply(ctx, config) {
       await chrome.click('任务'); text = await chrome.until('下次：'); assert(text.includes(EVIL)); assert(!text.includes('PROMPT_MARK')); await clean('tasks'); await step('tasks', 'tasks');
       // What the character would ask about: shown as text, cancelled from the page.
       const attention = ctx.get('characterAttention'), soon = new Date(Date.now() + 3600000).toISOString();
-      attention.act(record.agent, {action: 'add', topic: EVIL, due_at: soon});
-      await chrome.click('任务'); text = await chrome.until('不用关心'); assert(text.includes('不会主动发消息')); await clean('attention'); await step('attention', 'attention'); await step('attention', 'attention-phone', {width: 390, height: 844});
+      attention.act(record.agent, {action: 'add', topic: EVIL, note: EVIL, due_at: soon});
+      await chrome.click('任务'); text = await chrome.until('不用关心'); assert(text.includes('不一定会发')); await clean('attention'); await step('attention', 'attention'); await step('attention', 'attention-phone', {width: 390, height: 844});
       await chrome.click('不用关心'); await chrome.until('确定不用'); assert.equal(attention.list()[0].status, 'pending'); await chrome.click('确定不用'); await chrome.until('已取消'); assert.equal(attention.list()[0].status, 'cancelled'); await clean('attention cancelled');
-      report.checks.push('Attention intent: shown as text with the note that nothing is sent, cancelled after a second click');
+      // The settings form with a real browser's controls.
+      const visible = "getComputedStyle(document.querySelector('[aria-label=每天最多几次]').closest('.row')).display!=='none'", pick = value => chrome.run(`(()=>{const s=document.querySelector('[aria-label=主动联系]');s.value='${value}';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);
+      assert.equal(await chrome.run(visible), false, 'the numbers show with custom only'); await pick('custom'); assert.equal(await chrome.run(visible), true); await step('contact settings', 'contact-phone', {width: 390, height: 844});
+      await chrome.click('保存'); await chrome.until('已保存'); assert.equal(attention.dispatch({operation: 'list'}).settings.mode, 'custom'); await pick('silent'); await chrome.click('保存');
+      for (let i = 0; i < 100 && attention.dispatch({operation: 'list'}).settings.mode !== 'silent'; i++) await sleep(20); assert.equal(attention.dispatch({operation: 'list'}).settings.mode, 'silent'); await clean('contact settings');
+      report.checks.push('Attention intent: shown as text, cancelled after a second click; how often the character may write is changed from the page');
       // A folder grant of the Owner Session is shown and withdrawn from the page.
       const work = ctx.get('characterWork'); work.grants.add({purpose: EVIL, folders: [config.outside.granted], hours: 1}); work.sync(record.agent);
       const open = () => ctx.sandboxPolicy.resolve({session: record.agent.session}).additionalWritableRoots ?? []; assert.deepEqual(open(), [config.outside.granted]);

@@ -21,7 +21,7 @@ const MEMORY='A_PRIVATE_MEMORY_MARK 只属于 Ayla 的记忆';
 const SHARED='SHARED_FACT_MARK 我对花生过敏',WITHDRAWN='WITHDRAWN_FACT_MARK 我住在杭州';
 export function apply(ctx,config){
  // Every model request: the system prompt, the whole request and how many tools it offered.
- const requests=[],called=new Set();
+ const requests=[],contacts=[],called=new Set();
  class Fixture extends LlmAdapter{
  async resolveModel(provider,model){return {provider,id:model,name:model,inputModalities:['text','image'],context:{contextWindow:1000000}};}
  async *stream(request){
@@ -39,6 +39,8 @@ export function apply(ctx,config){
     for(const index of section.noticeIndex??[])notices.push(message.content[index].text);
    }
   }
+  // The proactive decision: a call without Session or tools; it answers in the agreed form.
+  if(request.messages.at(-1)?.source?.kind==='attention-contact'){contacts.push({system:typeof request.system==='string'?request.system:JSON.stringify(request.system??request.messages[0]),body:JSON.stringify(request),tools:(request.tools??[]).length});yield {type:'text-delta',index:0,text:'{"action":"send","text":"PROACTIVE_MARK_'+contacts.length+' 面试怎么样？"}'};yield {type:'finish',reason:{kind:'stop'}};return;}
   requests.push({system:[...active.values()].join('\n'),notices,body:JSON.stringify(request),tools:(request.tools??[]).length});
   // `CALL {"name":…,"args":…}` in a message makes the model call that tool once.
   const call=request.messages.filter(m=>m.role==='user').flatMap(m=>m.content??[]).map(b=>/^CALL (\S+) (\{.*\})$/s.exec(b.text??'')).filter(Boolean).at(-1);
@@ -180,14 +182,19 @@ export function apply(ctx,config){
     scenario('grant','Folder grant: refused, then one native approval opens exactly that folder to the file tool and the terminal; its sibling, a link out and the installation stay closed');
     const refused=await executor.boundary();await executor.unbound();
     scenario('executor',`Executor: works on its inputs and output folder with the native file tools; ${refused} calls on every other way (absolute, .., links, letter case, another task, the character's data) are refused and nothing leaks; two tasks at once stay apart; without a task there is no file; the native subagent tool cannot start it`);
-    // Attention intents: noted by a tool call, checked by the program alone.
-    const note=(topic,ms)=>use('character_attention',{action:'add',topic,due_at:after(ms)});
+    // Attention intents: noted by a tool call, checked by the program, one message through the Outbox.
+    const note=(topic,ms)=>use('character_attention',{action:'add',topic,note:'NOTE_MARK 第二轮',due_at:after(ms)});
     await note('面试',1500);await note('体检',1500);await note('复诊',30000);
     await use('character_attention',{action:'cancel',id:intent('体检').id,revision:1});
-    const quietBefore=[requests.length,bot.sent.length];await sleep(1600);attention.check();await sleep(400);
-    assert.deepEqual(['面试','体检','复诊'].map(t=>intent(t).status),['fired','cancelled','pending']);
-    assert.deepEqual([requests.length,bot.sent.length],quietBefore,'a due intent asks no model and sends nothing');
-    scenario('attention','Attention intents: noted through the model\'s tool; a due one is only recorded, a cancelled one never fires; no model request, no message');
+    const outbox=bot.sent.length,talked=requests.length;await sleep(1600);attention.act(record('mock-owner').agent,{action:'mode',mode:'silent'});await attention.check();
+    assert.deepEqual([intent('面试').lastReason,contacts.length,bot.sent.length],['silent',0,outbox],'silent: no model, no message');
+    attention.act(record('mock-owner').agent,{action:'mode',mode:'active'});await attention.check();await attention.check();
+    assert.deepEqual(['面试','体检','复诊'].map(t=>intent(t).status),['sent','cancelled','pending']);
+    assert.deepEqual([contacts.length,requests.length,bot.sent.slice(outbox)],[1,talked,['PROACTIVE_MARK_1 面试怎么样？']],'one decision, one message, no turn of the conversation');
+    for(const mark of ['HOT_PREFIX_MARK','HOT_SUFFIX_MARK','HOT_REMINDER_MARK','NOTE_MARK','面试'])assert(contacts[0].body.includes(mark),'the decision knows '+mark);assert.equal(contacts[0].tools,0);
+    request=one(await say('mock-owner','还不错'));assert(request.body.includes('PROACTIVE_MARK_1'),'the conversation knows what was sent');
+    assert(!one(await say('mock-friend','hello')).body.includes('PROACTIVE_MARK_1'),'a Contact does not');
+    scenario('attention','Attention intents: noted through the model\'s tool; silent and cancelled ones send nothing; a due one asks the model once, outside every Session, and becomes exactly one message that the Owner\'s conversation knows about');
     const reminder=await ctx.schedule.create({title:'A reminder',prompt:REMINDER_PROMPT,timing:{kind:'after',after_seconds:60},target:{kind:'session',sessionId:ownerSession}},ownerSession);
     fs.writeFileSync(phaseFile,JSON.stringify({ownerSession,contactSession,visitorDerived,visitorSession,quietDerived,friend,stranger,reminder:reminder.id,dueAt:Date.now()+60000}));
     report.checks.push('Switch setup: A memory remembered and recalled; A reminder due in 60 s on the Owner Session');
@@ -198,8 +205,9 @@ export function apply(ctx,config){
    if(phase===2)assert.deepEqual(attention.list(),[],'B sees none of A\'s intents');
    if(phase===2)assert.equal(ctx.get('characterWork').tasks.list().length,0,'B sees none of A\'s handed-over tasks');
    if(phase===3){
-    assert.deepEqual(['面试','复诊'].map(t=>[intent(t).status,intent(t).attempts]),[['fired',1],['fired',1]]);assert(Date.parse(intent('复诊').checkedAt)>Date.now()-process.uptime()*1000,'looked at only after A came back');
-    scenario('attentionReturn','Attention intents of A: nothing happens while B runs, the missed one is looked at once after the return, the earlier one is not repeated');
+    for(let i=0;i<100&&intent('复诊').status!=='sent';i++){await attention.check();await sleep(100);}
+    assert.deepEqual(['面试','复诊'].map(t=>intent(t).status),['sent','sent']);assert.deepEqual(bot.sent.filter(t=>t.includes('PROACTIVE_MARK')).length,1,'only the missed one, once');assert(Date.parse(intent('复诊').checkedAt)>Date.now()-process.uptime()*1000,'looked at only after A came back');
+    scenario('attentionReturn','Attention intents of A: nothing happens while B runs, the missed one is sent once after the return, the earlier one is not repeated');
     assert.equal(health().characterId,'a');
     // The reminder that fell due under B: native Schedule delivers it again after the return.
     const late=()=>bot.sent.filter(t=>t.includes(REMINDER_PROMPT));for(let i=0;i<150&&!late().length;i++)await sleep(100);

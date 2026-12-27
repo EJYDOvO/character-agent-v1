@@ -118,7 +118,9 @@ test('manager off keeps the current build', () => {
   for (const file of ['card.yaml', 'reminder.md']) assert(work.protect.includes(join(template, file)), file + ' cannot be reached by a folder grant');
   assert.equal(built.plugin('qq-character', 'character-work-tools').name, 'dsh-character-work/tools.mjs');
   assert.equal(built.plugin('qq-character', 'character-attention-tools').name, 'dsh-character-attention/tools.mjs');
-  assert.deepEqual(built.host('character-attention').config, {directory: `${install}/off-data`});
+  // Without the manager the attention plugin gets the persona its Preset has.
+  const attention = built.host('character-attention').config, own = built.plugin('qq-character', 'persona').config;
+  assert.deepEqual(attention, {directory: `${install}/off-data`, persona: {prefix: own.prefix, suffix: own.suffix ?? '', reminder: attention.persona.reminder}}); assert.equal(typeof attention.persona.reminder, 'string');
 });
 
 test('manager on wires the runtime persona', () => {
@@ -140,7 +142,7 @@ test('manager on wires the runtime persona', () => {
     profileFile: `${DATA}/profiles/desktop/cordis.patch.yml`,
   }});
   assert.deepEqual(built.host('character-console').config, {directory: current, root: DATA, rolePresets: []});
-  assert.equal(built.host('character-work').config.directory, current); assert.equal(built.host('character-attention').config.directory, current);
+  assert.equal(built.host('character-work').config.directory, current); assert.deepEqual(built.host('character-attention').config, {directory: current, compiledFile: current + '/compiled.json'});
   assert.equal(built.manifest.card, null);
   assert.equal(built.manifest.characterId, null);
   assert.equal(built.manifest.characterManager, true);
