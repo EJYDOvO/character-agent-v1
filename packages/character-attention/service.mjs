@@ -155,7 +155,9 @@ export class AttentionService {
       if (mode === undefined ? topics === undefined : !Object.hasOwn(MODES, mode) || mode === 'custom') throw Error('Unknown mode');
       if (topics === 'search') throw Error('Only the Owner can turn on web search, on the page');
       if (topics !== undefined && !TOPICS.includes(topics)) throw Error('Unknown topics');
-      const now = this.intents.now(), old = this.#settings, end = until === undefined ? null : moment(until, 'until');
+      const now = this.intents.now(), old = this.#settings, end = until === undefined || until === 'none' ? null : moment(until, 'until');
+      // Models leave out optional values, and a silence without an end is easily forgotten.
+      if (until === undefined && ['silent', 'low'].includes(mode)) throw Error('Nothing was changed. until is missing: if the Owner named a time ("these two days", "tonight"), give its end as a date and time with offset; if not, give "none"');
       if (end !== null && (!mode || end <= now || end > now + 90 * DAY)) throw Error('until needs a mode and must lie in the next 90 days');
       asked(); this.#set({...old, ...(mode ? {mode, until: end && new Date(end).toISOString(), then: end && (old.then ?? old.mode)} : {}), ...(topics ? {topics} : {})});
       return {mode: this.#settings.mode, until: this.#settings.until, topics: this.#topics};

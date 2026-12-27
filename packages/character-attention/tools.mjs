@@ -24,7 +24,7 @@ export function apply(ctx) {
         revision: {type: 'integer', description: 'change 和 cancel 必填，来自 list 或上次结果'},
         never_again: {type: 'boolean', description: '只用于 cancel：以后也不再记录这个话题'},
         mode: {type: 'string', enum: ['silent', 'low', 'natural', 'active'], description: '只用于 mode，按用户的要求设：silent 不主动联系，low 每天最多 1 次，natural 2 次，active 4 次。提醒和任务通知不受影响'},
-        until: {type: 'string', description: '只用于 mode：用户说了期限（如“这两天别找我”）时必须填，到时自动恢复原来的频率。带时区的时间，90 天以内'},
+        until: {type: 'string', description: '只用于 mode，设 silent 或 low 时必填。用户说了期限（如“这两天别找我”“今晚别吵我”）就填结束时间，到时自动恢复原来的频率；没说期限填 none。带时区的时间，90 天以内'},
         topics: {type: 'string', enum: ['off', 'think'], description: '只用于 mode：off 只问记下的事；think 空闲时也可以自己想一个话题'},
       },
       output: {schema: {type: 'string'}, render: (_args, value) => [{type: 'text', text: value}]},
