@@ -2,11 +2,43 @@ import { formatToolResult } from "./tool-presenter.js";
 import { parseEvent, extractTurnError, } from "./events.js";
 /** 不展示给用户的轮次错误码（底层传输/网络错误，对用户无意义，且常被重试兜住） */
 const SILENT_TURN_ERROR_CODES = new Set(['STREAM_CLOSED']);
+/** What the tools people meet most are called in a failure note; any other keeps its own name. */
+const TOOL_LABELS = { write: '写文件', edit: '改文件', read: '读文件', bash: '运行命令', schedule_create: '设置提醒', schedule_edit: '修改提醒' };
+/** Why a tool failed, in the user's words. The raw code is shown only for one that is not listed. */
+const FAILURE_REASONS = [
+    [/^SANDBOX_ESCALATION_REJECTED$/, '你没有批准'],
+    [/^SANDBOX_ESCALATION_(CANCELLED|UNAVAILABLE)$/, '没有等到你的批准'],
+    [/^(FS_)?SANDBOX_DENIED$/, '没有权限访问这个位置'],
+    [/^FS_PERMISSION_DENIED$/, '系统不允许访问这个位置'],
+    [/^(ENOENT|FS_NOT_FOUND)$/, '找不到这个文件或文件夹'],
+    [/^FS_TOO_LARGE$/, '文件太大'],
+    [/^FS_NOT_(TEXT|REGULAR_FILE)$/, '不是能读写的文本文件'],
+    [/^FS_(STALE_VERSION|NOT_OBSERVED|PATCH_MISMATCH)$/, '文件内容已经变了，需要重新读取'],
+    [/TIMEOUT/, '等待超时'],
+    [/^(SANDBOX_ESCALATION_INVALID_ARGUMENT|INVALID_(ARGS|ARGUMENT|TOOL_ARGUMENTS|REQUEST))$/, '角色用错了工具参数'],
+];
+function failureReason(code) {
+    return FAILURE_REASONS.find(([pattern]) => pattern.test(code ?? ''))?.[1] ?? `工具出错（${code ?? 'UNKNOWN'}）`;
+}
+/** The file a call writes: one file written does not settle another that was not. */
+function writtenFile(call) {
+    if (call.name !== 'write' && call.name !== 'edit')
+        return undefined;
+    try {
+        const file = JSON.parse(call.args)?.file_path;
+        return typeof file === 'string' ? file : undefined;
+    }
+    catch {
+        return undefined;
+    }
+}
 /**
  * 出站路由器：持有会话级状态，按事件类型分发到处理器
  */
 class OutboundRouter {
     toolCalls = new Map();
+    /** Per Session: the tool failures of its current Turn that nothing has settled yet. */
+    failures = new Map();
     manager;
     bot;
     config;
@@ -72,21 +104,45 @@ class OutboundRouter {
     onToolCall(event) {
         this.toolCalls.set(event.callId, { name: event.name, args: event.arguments });
     }
-    /** 工具结果：错误始终发送，成功结果按开关 */
+    /** 工具结果：成功结果按开关；错误先记下，本轮结束仍未做成才说明 */
     onToolResult(record, event, origin) {
         const call = this.toolCalls.get(event.callId);
         this.toolCalls.delete(event.callId);
         if (call === undefined)
             return;
-        if (event.error === undefined && !this.config.showToolResults)
+        this.trackFailure(record, call, event, origin);
+        if (event.error !== undefined || !this.config.showToolResults)
             return;
         const text = formatToolResult(call.name, call.args, event.raw, this.toolsRegistry, record.agent);
         if (!text)
             return;
         void this.send(record, text, 'sendToolResult', { ...origin, kind: 'tool' });
     }
-    /** 轮次结束：异常结束时告知用户（未结算的增量不补发） */
+    /** A later success of the same work settles its failure; a refusal without an error object settles nothing. */
+    trackFailure(record, call, event, origin) {
+        let state = this.failures.get(record.sessionId);
+        if (state === undefined || state.turn !== origin.turn)
+            this.failures.set(record.sessionId, state = { turn: origin.turn, open: new Map() });
+        const file = writtenFile(call);
+        const key = file === undefined ? call.name : `file:${file}`;
+        const message = event.raw?.message;
+        if (event.error !== undefined)
+            state.open.set(key, { name: call.name, file, code: event.error?.code });
+        else if (message?.isError !== true && message?.content?.[0]?.isError !== true)
+            state.open.delete(key);
+    }
+    /** What this Turn left undone, as one message. Nothing for a Turn the user stopped. */
+    reportFailures(sessionId, record, event, origin) {
+        const state = this.failures.get(sessionId);
+        this.failures.delete(sessionId);
+        if (state === undefined || state.turn !== origin.turn || state.open.size === 0 || ['aborted', 'interrupted'].includes(event.reason.kind))
+            return;
+        const lines = [...state.open.values()].map(({ name, file, code }) => `${TOOL_LABELS[name] ?? `\`${name}\``}${file === undefined ? '' : ` \`${file.split(/[\\/]/).pop()}\``}：${failureReason(code)}`);
+        void this.send(record, `⚠️ 这一步没有做成\n${lines.join('\n')}`, 'sendToolResult', { ...origin, kind: 'tool' });
+    }
+    /** 轮次结束：说明没做成的步骤；异常结束时告知用户（未结算的增量不补发） */
     onTurnEnd(sessionId, record, event, origin) {
+        this.reportFailures(sessionId, record, event, origin);
         const failure = extractTurnError(event.reason);
         if (failure !== undefined && !SILENT_TURN_ERROR_CODES.has(failure.code)) {
             void this.send(record, `⚠️ 本轮异常结束\n\`${failure.code}\`: ${failure.message}`, 'sendTurnEndError', { ...origin, kind: 'turn-error' });
