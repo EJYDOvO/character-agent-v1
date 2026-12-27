@@ -47,7 +47,7 @@
 
 开发时用 `npm run setup` 安装根目录与 `qqtk/` 的锁定依赖。构建不依赖已有 desktop Profile，官方 Creator 从选定的发行包只读获取。
 
-`npm run test:all` 运行全部源码回归，不连接真实 QQ。`npm test`、`npm run test:audit` 只测 Character，`npm run test:qqtk` 只测 QQTK，`npm run test:joint` 联合审计两者，`npm run test:qqtk-export` 把已提交的 `qqtk/` 单独导出后安装并测试。原生宿主测试另需 DSH；不能把 Node 测试或 QQ API accepted 当作手机验收。
+`npm run test:quick` 只跑受当前改动影响的测试，`npm run test:all` 运行全部源码回归，都不连接真实 QQ。何时用哪一层见[测试分层](docs/INTEGRATION.md#测试分层)。`npm test`、`npm run test:audit` 只测 Character，`npm run test:qqtk` 只测 QQTK，`npm run test:joint` 联合审计两者，`npm run test:qqtk-export` 把已提交的 `qqtk/` 单独导出后安装并测试。原生宿主测试另需 DSH；不能把 Node 测试或 QQ API accepted 当作手机验收。
 
 ## 使用与边界
 
