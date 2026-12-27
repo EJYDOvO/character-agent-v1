@@ -110,7 +110,7 @@ test('an intent is noted with the message it came from and becomes one message a
 test('cancelled, silent, resting, expired and switched-away: no model, no message', async t => {
   const w = world(t), service = w.start(), one = w.add(service).intent;
   service.act(w.agent, {action: 'cancel', id: one.id, revision: 1}); await w.to(service, DUE);
-  service.act(w.agent, {action: 'mode', mode: 'silent'}); w.add(service, {topic: '搬家', due_at: '2030-01-02T16:00:00+08:00', expires_at: '2030-01-02T18:00:00+08:00'});
+  service.act(w.agent, {action: 'mode', mode: 'silent', until: 'none'}); w.add(service, {topic: '搬家', due_at: '2030-01-02T16:00:00+08:00', expires_at: '2030-01-02T18:00:00+08:00'});
   await w.to(service, '2030-01-02T08:01:00Z'); assert.deepEqual(w.seen(service), ['面试:cancelled:null', '搬家:pending:silent']);
   await w.to(service, '2030-01-02T10:01:00Z'); assert.deepEqual(w.seen(service), ['面试:cancelled:null', '搬家:expired:expired']);
   service.act(w.agent, {action: 'mode', mode: 'natural'}); const two = w.add(service, {topic: '体检', due_at: '2030-01-03T23:30:00+08:00'}).intent;
@@ -137,7 +137,7 @@ test('whatever happens while the model is thinking counts', async t => {
   const during = async act => { const w = world(t), service = w.start(), {intent: one} = w.add(service); w.answer = () => { act(service, one, w); return {action: 'send', text: '嗨'}; }; await w.to(service, DUE); return [w.seen(service)[0], w.delivered.length]; };
   assert.deepEqual(await during((s, one, w) => s.act(w.agent, {action: 'cancel', id: one.id, revision: 1})), ['面试:cancelled:ok', 0]);
   assert.deepEqual(await during((s, one, w) => s.heard(w.clock.now)), ['面试:pending:recent_conversation', 0]);
-  assert.deepEqual(await during((s, one, w) => s.act(w.agent, {action: 'mode', mode: 'silent'})), ['面试:pending:silent', 0]);
+  assert.deepEqual(await during((s, one, w) => s.act(w.agent, {action: 'mode', mode: 'silent', until: 'none'})), ['面试:pending:silent', 0]);
   assert.deepEqual(await during((s, one, w) => s.act(w.agent, {action: 'change', id: one.id, revision: 1, due_at: '2030-01-04T10:00:00+08:00'})), ['面试:pending:null', 0]);
   assert.deepEqual(await during(s => s.close()), ['面试:pending:ok', 0], 'the character was switched away');
 });
@@ -247,17 +247,20 @@ test('the Owner page reads, cancels and sets how often', async t => {
 });
 
 test('a new setting is looked at at once', async t => {
-  const w = world(t), service = w.start('a', {timeZone: 'Asia/Shanghai'}); service.act(w.agent, {action: 'mode', mode: 'silent'}); w.add(service); await w.to(service, DUE); assert.equal(w.seen(service)[0], '面试:pending:silent');
-  service.act(w.agent, {action: 'mode', mode: 'low'}); await w.to(service, '2030-01-02T07:01:30Z'); assert.equal(w.seen(service)[0], '面试:sent:ok');
+  const w = world(t), service = w.start('a', {timeZone: 'Asia/Shanghai'}); service.act(w.agent, {action: 'mode', mode: 'silent', until: 'none'}); w.add(service); await w.to(service, DUE); assert.equal(w.seen(service)[0], '面试:pending:silent');
+  service.act(w.agent, {action: 'mode', mode: 'low', until: 'none'}); await w.to(service, '2030-01-02T07:01:30Z'); assert.equal(w.seen(service)[0], '面试:sent:ok');
 });
 
 test('a frequency asked for only some time ends by itself', async t => {
   const w = world(t), service = w.start('a', {timeZone: 'Asia/Shanghai'}), shown = s => s.dispatch({operation: 'list'}).settings, set = args => service.act(w.agent, {action: 'mode', ...args});
-  set({mode: 'low'}); assert.deepEqual(set({mode: 'silent', until: '2030-01-03T00:00:00+08:00'}), {mode: 'silent', until: '2030-01-02T16:00:00.000Z', topics: 'think'});
+  set({mode: 'low', until: 'none'}); assert.deepEqual(set({mode: 'silent', until: '2030-01-03T00:00:00+08:00'}), {mode: 'silent', until: '2030-01-02T16:00:00.000Z', topics: 'think'});
   w.add(service, {expires_at: '2030-01-05T00:00:00Z'}); await w.to(service, DUE); assert.equal(w.seen(service)[0], '面试:pending:silent'); assert.deepEqual([shown(service).until, shown(service).then], ['2030-01-02T16:00:00.000Z', 'low']);
   set({mode: 'natural', until: '2030-01-03T00:00:00+08:00'}); assert.equal(shown(service).then, 'low', 'what it returns to is the last lasting one'); set({mode: 'silent', until: '2030-01-03T00:00:00+08:00'}); set({topics: 'off'}); assert.equal(shown(service).mode, 'silent');
   const again = w.start('a', {timeZone: 'Asia/Shanghai'}); await w.to(again, '2030-01-03T01:00:00Z'); assert.equal(w.seen(again)[0], '面试:sent:ok'); assert.deepEqual([shown(again).mode, shown(again).until, shown(again).dailyLimit], ['low', null, 1]);
   for (const until of ['tomorrow', '2030-01-01T00:00:00Z', '2031-01-01T00:00:00Z']) assert.throws(() => service.act(w.agent, {action: 'mode', mode: 'silent', until}), /until/, until);
+  // A model leaves out what is optional: being asked for less must say for how long.
+  for (const mode of ['silent', 'low']) assert.throws(() => service.act(w.agent, {action: 'mode', mode}), /until.*none/); assert.equal(shown(again).mode, 'low');
+  assert.equal(service.act(w.agent, {action: 'mode', mode: 'silent', until: 'none'}).until, null);
   assert.throws(() => set({topics: 'off', until: '2030-01-04T00:00:00Z'}), /until/); set({mode: 'natural'}); assert.equal(shown(service).until, null);
 });
 
@@ -318,7 +321,7 @@ test('about once a day, when all is quiet, the character may think of a topic; i
 test('no topic is looked for when a contact would not be allowed, the Owner is away, or a matter is waiting', async t => {
   const count = async (prepare, days = 2) => { const w = world(t), service = w.start('a', {timeZone: 'Asia/Shanghai'}); service.heard(w.clock.now); prepare(service, w); await walk(w, service, '2030-01-01T04:00:00Z', iso(at('2030-01-01T04:00:00Z') + days * 86400000)); return w.explored; };
   assert.equal((await count(() => {})).length, 2); assert.equal((await count(() => {}, 9)).length, 3, 'three days without a word of the Owner end it');
-  for (const prepare of [(s, w) => s.act(w.agent, {action: 'mode', topics: 'off'}), (s, w) => s.act(w.agent, {action: 'mode', mode: 'silent'}), (s, w) => { w.busy = true; }, (s, w) => { w.attached = false; }, s => { s.lastInputAt = null; }]) assert.equal((await count(prepare)).length, 0, String(prepare));
+  for (const prepare of [(s, w) => s.act(w.agent, {action: 'mode', topics: 'off'}), (s, w) => s.act(w.agent, {action: 'mode', mode: 'silent', until: 'none'}), (s, w) => { w.busy = true; }, (s, w) => { w.attached = false; }, s => { s.lastInputAt = null; }]) assert.equal((await count(prepare)).length, 0, String(prepare));
   assert.equal((await count((s, w) => w.add(s, {due_at: '2030-01-02T02:00:00Z'}), 0.5)).length, 0);
   for (const {at: time} of await count(() => {}, 3)) { const hour = new Date(time + 8 * 3600000).getUTCHours(); assert(hour >= 8 && hour < 23, String(hour)); }
   // An hour after a talk is too early, two are enough.

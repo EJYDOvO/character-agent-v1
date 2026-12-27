@@ -187,7 +187,7 @@ export function apply(ctx,config){
     const note=(topic,ms)=>use('character_attention',{action:'add',topic,note:'NOTE_MARK 第二轮',due_at:after(ms)});
     await note('面试',1500);await note('体检',1500);await note('复诊',30000);
     await use('character_attention',{action:'cancel',id:intent('体检').id,revision:1});
-    const outbox=bot.sent.length,talked=requests.length;await sleep(1600);attention.act(record('mock-owner').agent,{action:'mode',mode:'silent'});await attention.check();
+    const outbox=bot.sent.length,talked=requests.length;await sleep(1600);attention.act(record('mock-owner').agent,{action:'mode',mode:'silent',until:'none'});await attention.check();
     assert.deepEqual([intent('面试').lastReason,contacts.length,bot.sent.length],['silent',0,outbox],'silent: no model, no message');
     attention.act(record('mock-owner').agent,{action:'mode',mode:'active'});await attention.check();await attention.check();
     assert.deepEqual(['面试','体检','复诊'].map(t=>intent(t).status),['sent','cancelled','pending']);
