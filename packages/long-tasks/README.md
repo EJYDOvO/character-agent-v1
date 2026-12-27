@@ -35,7 +35,7 @@
 | `long_task_run_now` | id + revision；用原生 `schedule.run` 现在执行一轮。不占用、不移动原定时间，`nextScheduledAt` 给出之后还会执行的时间；已在执行或距上次不足 60 秒时拒绝。已触发过的一次性任务也可以这样重做 |
 | `long_task_supplement` | id + revision + text（1–4000 字，每轮最多 20 条）；用原生 `steer` 送给正在执行的一轮。run 的 `supplements[].state`：`sent` 已送入、`read` 已在某一步读到、`missed` 结束前没读到（结算通知会写明） |
 | `long_task_result` | id，可选 run_id、offset；从该 run 自己的原生 Session 读完整回复，每页 12000 字，只读取不发送。Session 已被删除时退回账本里的前 2200 字并标 `shortened` |
-| `work_review`（由 character-work 提供） | 核对结果后记为 `passed` / `failed`，写入该 run 的 `verification`，`goalVerification` 随之改变；未核对时为 `unverified`。规则与执行者任务相同，见 [核对与经验](../character-work/README.md#核对与经验) |
+| `work_review`（由 character-work 提供） | 核对结果后记为 `passed` / `failed`，Owner 撤回时为 `unverified`，写入该 run 的 `verification`，`goalVerification` 随之改变；未核对时为 `unverified`。规则与执行者任务相同，见 [核对与经验](../character-work/README.md#核对与经验) |
 | `long_task_cancel` | id + revision；删除未来触发并请求原生 cancel，不撤销已经发生的副作用。`stopping` 列出被要求停止的 run，它们实际如何结束以各自的结算为准 |
 
 日历规则必须显式时区（工具参数 `timeZone`，内部映射为原生 `time_zone`）；原生时间规则和最低频率限制由 Schedule 校验。每种规则保留原生类型（after/at/every/daily/weekly/cron），不改写为 RRULE。新任务的计划投递到原生 `target: {kind:'new', create:{agentPreset:<任务 Preset>, cwd:<已校验目录>}}`：每次触发由 DSH Schedule 经 Host 的 Session 创建器（`sessionController`）新建一个独立根 Session，执行一个 run（见下节）。发起的 Owner Session 只作为原生 `actorSessionId` 记录，不是投递目标，也不把主 Session 的身份、Memory 或工具权限带给任务。不同 run 之间、run 与 QQ 主会话之间都不继承聊天历史。工具权限和身份在实际 Host 对象上校验，不能由工具参数填写。创建以 Host tool call ID 幂等；独立的新调用仍是新请求，不应盲目重试创建。

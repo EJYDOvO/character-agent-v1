@@ -42,9 +42,13 @@ export function apply(ctx) {
     register('work_task', '查看或停止交给执行者的任务。收到结束通知后用 result 取产物清单和报告，对照验收条件打开文件核对，用 work_review 记下结论，再答复用户。',
       {action: {type: 'string', required: true, enum: ['list', 'result', 'cancel']}, id: {type: 'string', description: 'result 和 cancel 必填'}},
       (args, exec) => work.task(exec.agent, args));
-    register('work_review', '核对完一次任务后记下结论。run 是 work_task 的任务 id，或 long_task_result 返回的 runId。evidence 必须是产物或工具结果里的原文（至少 4 个字）；执行者的报告只能用来证明没通过。没有这样的依据，或需要用户验收时，请用户回复“任务名：通过”或“任务名：不通过”，再用整条回复作依据。用户给过结论后你不能改。没有核对过就说还没有核对，不要说任务成功了。下次还用得上的做法或教训才写 lesson，并写明适用范围 scope；临时报错、一次性的批准不要写。',
+    register('work_review', '记下一次任务有没有达到要求。run 是 work_task 的任务 id，或 long_task_result 返回的 runId。by 写清是谁的结论：\n'
+      + 'owner：用户刚刚对结果表了态，用什么说法都行，由你理解他的意思。以他最后的意思为准（“不通过，哦看错了，通过”是通过）；一句话说了几个任务，就每个任务各记一次。只是提问、假设、客气、转述别人，或你拿不准指哪个任务、算不算通过时，不要记，先自然地问一句。记完照返回的 tell 告诉用户记了什么。用户说记错了就按新的意思再记；他说没有验收过，用 unverified 撤回。\n'
+      + 'character：你自己核对的结论。evidence 必须是产物或工具结果里的原文（至少 4 个字），执行者的报告只能用来证明没通过；用户给过或撤回过结论的，你不能再自己下结论。不要把自己的判断记成用户的。\n'
+      + '没有核对过就说还没有核对，不要说任务成功了。下次还用得上的做法或教训才写 lesson，并写明适用范围 scope；临时报错、一次性的批准不要写。',
       {
-        run: {type: 'string', required: true}, outcome: {type: 'string', required: true, enum: ['passed', 'failed']}, evidence: {type: 'string', required: true},
+        run: {type: 'string', required: true}, outcome: {type: 'string', required: true, enum: ['passed', 'failed', 'unverified'], description: 'unverified 只用于按用户的话撤回结论'},
+        by: {type: 'string', required: true, enum: ['owner', 'character']}, evidence: {type: 'string', description: 'by 是 character 时必填'},
         lesson: {type: 'string', description: '不超过 300 字'}, scope: {type: 'string', description: '有 lesson 时必填，不超过 60 字'},
       },
       (args, exec) => work.review(exec.agent, args));
