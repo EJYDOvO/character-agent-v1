@@ -20,9 +20,23 @@ export function verdictOf(text, title) {
   return parts.some(part => PASS.test(part)) && parts.every(part => PASS.test(part) || BESIDE.test(part)) ? 'passed' : undefined;
 }
 
+/** Whether a stored verdict came from this message. The platform may deliver one message twice, so its id decides. */
+const isFrom = (message, input) => !!message && (input.messageId ? message.messageId === input.messageId : message.at === new Date(input.receivedAt).toISOString());
+
 /**
- * @param {{ledgers: object[], agent: object, input?: {text: string, origin: string, receivedAt: number}, memory?: {reviewed: Function, learn: Function}, now?: number}} host
- *   each ledger has reviewable(agent, id) → {title, endedAt, report, records, verification} | undefined, unreviewed(agent, since) → {id, title, endedAt}[] and
+ * Whether a verdict of the Owner can only mean this run. By name it is the latest run of that name when the message came;
+ * an older one cannot be told apart. Without a name it is the only recent run nobody has judged: never one that has a verdict.
+ */
+function means({text, receivedAt}, {title, endedAt, earlier}, others) {
+  const before = others.filter(o => Date.parse(o.endedAt) <= receivedAt);
+  if (text.includes(title)) return !before.some(o => (o.title === title ? o.endedAt > endedAt : o.title.includes(title) && text.includes(o.title)));
+  const recent = at => receivedAt - Date.parse(at) <= RECENT_MS;
+  return !earlier && recent(endedAt) && !before.some(o => !o.verification && recent(o.endedAt));
+}
+
+/**
+ * @param {{ledgers: object[], agent: object, input?: {text: string, origin: string, receivedAt: number, sessionId: string, messageId: string, eventSeq: number}, memory?: {reviewed: Function, learn: Function}, now?: number}} host
+ *   each ledger has reviewable(agent, id) → {title, endedAt, report, records, verification} | undefined, finished(agent) → {id, title, endedAt, verification}[] and
  *   setVerification(agent, id, verification). report: what the run says itself; records: what the Host recorded of it
  * @param {{run: string, outcome: string, evidence: string, lesson?: string, scope?: string}} args
  */
@@ -36,18 +50,20 @@ export async function review({ledgers, agent, input, memory, now = Date.now()}, 
   const {title, endedAt, report = '', records = [], verification: earlier} = run;
   // The Owner's last message counts when it came after the run ended and can only mean this run.
   const said = input?.origin === 'direct_user' && now >= input.receivedAt && now - input.receivedAt <= OWNER_MS && input.receivedAt >= Date.parse(endedAt) ? verdictOf(input.text, title) : undefined;
-  const others = said ? (await Promise.all(ledgers.map(l => l.unreviewed?.(agent, now - RECENT_MS) ?? []))).flat().filter(o => o.id !== id) : [];
-  const named = input?.text.includes(title), meant = said && (named ? !others.some(o => o.title === title && o.endedAt > endedAt) : !others.length);
+  const others = said ? (await Promise.all(ledgers.map(l => l.finished(agent)))).flat().filter(o => o.id !== id) : [];
+  const used = others.find(o => isFrom(o.verification?.message, input)), meant = said && !used && (isFrom(earlier?.message, input) || means(input, {title, endedAt, earlier}, others));
   if (meant && said !== outcome) throw Error(`Owner 刚说的是“${input.text.trim().slice(0, 50)}”，与这个结论相反；什么都没有记录`);
   // The Host read that message itself, so it is the evidence; how the character repeats it decides nothing.
   if (!meant) {
-    if (earlier?.by === 'owner') throw Error('Owner 已经对这次任务给出结论，只有 Owner 能改变它；什么都没有记录');
+    if (earlier?.by === 'owner') throw Error(`Owner 已经对这次任务给出结论，只有 Owner 能改变它，而且要说出任务名：“${title}：通过”或“${title}：不通过”；什么都没有记录`);
     const found = list => quote.length >= 4 && list.some(text => text.includes(quote));
     if (!found(records) && !(outcome === 'failed' && found([report]))) {
+      if (used) throw Error(`这条回复已经用于${used.title === title ? '另一次' : ''}“${used.title}”，不能再算到这一次；什么都没有记录`);
       throw Error(`没有记录：依据必须是产物或工具结果里的原文，执行者自己的说法不能证明通过。没有这样的依据时，请 Owner 验收，让他回复“${title}：通过”或“${title}：不通过”，再用整条回复作依据`);
     }
   }
-  const verification = {outcome, by: meant ? 'owner' : 'character', evidence: meant ? input.text.trim().slice(0, MAX_EVIDENCE) : quote, at: new Date(now).toISOString()};
+  const verification = {outcome, by: meant ? 'owner' : 'character', evidence: meant ? input.text.trim().slice(0, MAX_EVIDENCE) : quote, at: new Date(now).toISOString(),
+    ...(meant ? {message: {sessionId: input.sessionId, messageId: input.messageId, eventSeq: input.eventSeq, at: new Date(input.receivedAt).toISOString()}} : {})};
   // Lessons of the opposite verdict go first: whatever fails after this, none of them outlives it.
   memory?.reviewed({id, outcome});
   await ledger.setVerification(agent, id, verification);

@@ -170,11 +170,11 @@ export class LongTasks {
   let records=[];try{records=toolResults(await this.eventsOf(own.run),own.run);}catch{/* the Session is gone: nothing left to check against */}
   return {title:own.run.title??own.task.title,endedAt:own.run.endedAt,report:(await this.replyOf(own.run)).full,records,verification:own.run.verification};
  });}
- /** Runs that went through since then and that nobody has judged. */
- async unreviewed(agent,since){await this.ready;return this.serial(()=>{
+ /** Every kept run that went through, with the verdict on it. */
+ async finished(agent){await this.ready;return this.serial(()=>{
   const scope=this.owner(agent);
   return [...this.h.runs.entries()].flatMap(([,run])=>{const task=this.h.tasks.get(run.taskId);
-   return task&&SCOPE_KEYS.every(k=>task.scope[k]===scope[k])&&run.status==='completed'&&!run.verification&&Date.parse(run.endedAt)>=since?[{id:run.id,title:run.title??task.title,endedAt:run.endedAt}]:[];});
+   return task&&SCOPE_KEYS.every(k=>task.scope[k]===scope[k])&&run.status==='completed'?[{id:run.id,title:run.title??task.title,endedAt:run.endedAt,verification:run.verification}]:[];});
  });}
  async setVerification(agent,runId,verification){await this.ready;return this.serial(async()=>{
   const own=this.ownRun(agent,runId);if(!own)throw Error('Run not found');

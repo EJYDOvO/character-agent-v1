@@ -101,8 +101,8 @@ export class WorkTasks {
     if (task.status !== 'finished') throw Error('Only a run that went through can be checked');
     return {title: task.title, endedAt: task.endedAt, report: task.report ?? '', records: contents(task.files ?? [], task.output), verification: task.verification};
   }
-  /** Runs that went through since then and that nobody has judged. */
-  unreviewed(since) { return this.list().filter(t => t.status === 'finished' && !t.verification && Date.parse(t.endedAt) >= since).map(({id, title, endedAt}) => ({id, title, endedAt})); }
+  /** Every kept run that went through, with the verdict on it. */
+  finished() { return this.list().filter(t => t.status === 'finished').map(({id, title, endedAt, verification}) => ({id, title, endedAt, verification})); }
   setVerification(id, verification) { this.#update(this.get(id).id, {verification}); }
 
   /** Closes access first: the Host waits for the model to react, which can take long. */

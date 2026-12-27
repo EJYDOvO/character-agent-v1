@@ -18,7 +18,7 @@ export class WorkService {
    *   register: (session: object, folder: string) => () => void, tasks: WorkTasks, workspaceOf: (session: object) => string,
    *   memory: () => object | undefined, background: () => object | undefined}} parts  the last two are optional plugins, looked up when used
    */
-  constructor(parts) { Object.assign(this, parts); this.held = new Map(); this.asking = new Set(); }
+  constructor(parts) { Object.assign(this, parts); this.held = new Map(); this.asking = new Set(); this.reviewing = Promise.resolve(); }
 
   async request(agent, args, {callId, signal} = {}) {
     this.#owner(agent);
@@ -91,10 +91,18 @@ export class WorkService {
     throw Error('Unknown action');
   }
 
-  /** Records whether a run of the Executor or of a background task did what was asked, and what was learned from it. */
+  /**
+   * Records whether a run of the Executor or of a background task did what was asked, and what was learned from it.
+   * One after the other: whether a message is still free is read before the verdict is stored.
+   */
   review(agent, args) {
+    const done = this.reviewing.then(() => this.#review(agent, args));
+    this.reviewing = done.catch(() => {});
+    return done;
+  }
+  #review(agent, args) {
     const owner = this.#owner(agent), memory = this.memory?.(), background = this.background?.();
-    const mine = {reviewable: (_agent, id) => this.tasks.reviewable(id), unreviewed: (_agent, since) => this.tasks.unreviewed(since), setVerification: (_agent, id, v) => this.tasks.setVerification(id, v)};
+    const mine = {reviewable: (_agent, id) => this.tasks.reviewable(id), finished: () => this.tasks.finished(), setVerification: (_agent, id, v) => this.tasks.setVerification(id, v)};
     return review({ledgers: [mine, ...(background ? [background] : [])], agent, input: this.identity.latestInput(owner),
       ...(memory ? {memory: {reviewed: run => memory.reviewed(owner, run), learn: lesson => memory.learn(owner, lesson, agent.session.seq)}} : {})}, args);
   }

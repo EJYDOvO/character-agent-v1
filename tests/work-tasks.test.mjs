@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {within} from '../packages/character-work/paths.mjs';
+import {WorkService} from '../packages/character-work/service.mjs';
 import {WorkTasks} from '../packages/character-work/tasks.mjs';
 
 const link = (target, at) => fs.symlinkSync(target, at, 'junction');
@@ -146,7 +147,22 @@ test('incomplete requests and an unreadable record start nothing', async t => {
 test('a finished task is checked against its report and the files the Host listed', async t => {
   const w = world(t), tasks = w.start(), {id, output} = await w.give(tasks), [run] = w.runs; assert.throws(() => tasks.reviewable(id), /went through/); assert.equal(tasks.reviewable('absent'), undefined);
   w.put(path.join(output, 'list.md'), '共 12 条日程'); w.put(path.join(output, 'big.bin'), 'x'.repeat(1_100_000)); w.put(path.join(output, 'later.md'), 'first'); await w.end(run, 'completed', '做完了');
-  w.put(path.join(output, 'later.md'), 'changed since'); assert.deepEqual(tasks.reviewable(id), {title: '整理会议', endedAt: tasks.get(id).endedAt, report: '做完了', records: ['共 12 条日程'], verification: undefined}, 'a file changed later is no result of this task'); assert.deepEqual(tasks.unreviewed(0).map(r => r.id), [id]); assert.deepEqual(tasks.unreviewed(w.clock.now + 1), []);
-  const v = {outcome: 'passed', by: 'character', evidence: '共 12 条日程', at: 'x'}; tasks.setVerification(id, v); assert.deepEqual(tasks.unreviewed(0), []); assert.deepEqual(w.start().get(id).verification, v); assert.throws(() => tasks.setVerification('absent', v), /No such task/);
-  const two = await w.give(tasks); await w.end(w.runs[1], 'error'); assert.throws(() => tasks.reviewable(two.id), /went through/);
+  w.put(path.join(output, 'later.md'), 'changed since'); assert.deepEqual(tasks.reviewable(id), {title: '整理会议', endedAt: tasks.get(id).endedAt, report: '做完了', records: ['共 12 条日程'], verification: undefined}, 'a file changed later is no result of this task'); assert.deepEqual(tasks.finished(), [{id, title: '整理会议', endedAt: tasks.get(id).endedAt, verification: undefined}]);
+  const v = {outcome: 'passed', by: 'character', evidence: '共 12 条日程', at: 'x'}; tasks.setVerification(id, v); assert.deepEqual(tasks.finished().map(r => r.verification), [v]); assert.deepEqual(w.start().get(id).verification, v); assert.throws(() => tasks.setVerification('absent', v), /No such task/);
+  const two = await w.give(tasks); await w.end(w.runs[1], 'error'); assert.throws(() => tasks.reviewable(two.id), /went through/); assert.deepEqual(tasks.finished().map(r => r.id), [id]);
+});
+
+test('two runs of one name and one "passed" of the Owner: one verdict, whatever is called at once, repeated, not stored or restarted', async t => {
+  const w = world(t), agent = {session: {header: {id: 's'}, seq: 1}}, text = '整理会议：通过', lessons = [], input = {origin: 'direct_user', sessionId: 's', eventSeq: 1, messageId: 'm1', text, receivedAt: Date.now()};
+  w.clock.now = Date.now() - 7200000; const tasks = w.start(), ids = [];
+  for (let i = 0; i < 2; i++) { ids.push((await w.give(tasks)).id); await w.end(w.runs[i]); w.clock.now += 60000; }
+  const service = of => new WorkService({tasks: of, identity: {forSession: () => ({}), latestInput: () => input}, background: () => undefined, memory: () => ({reviewed: (_owner, run) => lessons.push(run.id), learn: () => ({id: 'l'})})});
+  const say = (of, id, outcome = 'passed') => of.review(agent, {run: id, outcome, evidence: input.text}), verdicts = of => ids.map(id => of.get(id).verification?.by), one = service(tasks);
+  // Not stored: nothing is used up, and the same words count once the disk is back.
+  const away = w.data + '-away'; fs.renameSync(w.data, away); await assert.rejects(say(one, ids[1]), /ENOENT/); fs.renameSync(away, w.data); assert.deepEqual(verdicts(tasks), [undefined, undefined]); lessons.length = 0;
+  const seen = await Promise.allSettled([say(one, ids[0]), say(one, ids[1]), say(one, ids[0]), say(one, ids[1])]); assert.deepEqual(seen.map(r => r.status), ['rejected', 'fulfilled', 'rejected', 'fulfilled']);
+  assert.deepEqual(verdicts(tasks), [undefined, 'owner']); assert.deepEqual([...new Set(lessons)], [ids[1]], 'a refused verdict reaches no memory');
+  const later = w.start(), again = service(later); await assert.rejects(say(again, ids[0]), /已经用于/); assert.deepEqual(verdicts(later), [undefined, 'owner'], 'after a restart');
+  // Another Session, another message without a name: the first run is the only one that waits.
+  Object.assign(input, {sessionId: 's2', messageId: 'm2', text: '验收没通过'}); assert.equal((await say(again, ids[0], 'failed')).verification.message.sessionId, 's2'); assert.deepEqual(verdicts(later), ['owner', 'owner']);
 });

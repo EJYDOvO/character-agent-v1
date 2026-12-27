@@ -59,9 +59,9 @@ test('an approval, a missing part or an unchecked run is no lesson', t => {
 const NOW = Date.parse('2030-01-01T10:00:00Z'), ENDED = new Date(NOW - 60000).toISOString();
 function ledger(over = {}) {
   const run = {id: 'r1', title: '整理会议', endedAt: ENDED, report: '全部完成，日程都有日期', records: ['共 12 条日程' + 'x'.repeat(501)], others: [], ...over}, saved = [];
-  return {saved, reviewable: async (_agent, id) => { if (id !== run.id) return undefined; if (run.error) throw Error(run.error); return run; }, unreviewed: async () => [{id: run.id, title: run.title, endedAt: run.endedAt}, ...run.others], setVerification: async (_agent, id, v) => { saved.push([id, v]); }};
+  return {saved, reviewable: async (_agent, id) => { if (id !== run.id) return undefined; if (run.error) throw Error(run.error); return run; }, finished: async () => [{id: run.id, title: run.title, endedAt: run.endedAt, verification: run.verification}, ...run.others], setVerification: async (_agent, id, v) => { saved.push([id, v]); }};
 }
-const args = {run: 'r1', outcome: 'passed', evidence: '共 12 条日程'}, said = (text, over = {}) => ({text, origin: 'direct_user', receivedAt: NOW - 1000, ...over});
+const args = {run: 'r1', outcome: 'passed', evidence: '共 12 条日程'}, said = (text, over = {}) => ({text, origin: 'direct_user', receivedAt: NOW - 1000, sessionId: 's', eventSeq: 7, messageId: 'm7', ...over});
 const go = (l, a = {}, extra = {}) => review({ledgers: Array.isArray(l) ? l : [l], agent: {}, now: NOW, ...extra}, {...args, ...a});
 const refuses = async (over, a, input, why = Error) => { const l = ledger(over); await assert.rejects(go(l, a, {input}), why, JSON.stringify([over, a, input])); assert.equal(l.saved.length, 0); };
 
@@ -95,6 +95,35 @@ test('with several runs waiting, the message has to name the one it means', asyn
 test('only the Owner changes what the Owner decided', async () => {
   const decided = {verification: {outcome: 'failed', by: 'owner'}}; await refuses(decided, {}, undefined, /只有 Owner/);
   assert.equal((await go(ledger(decided), {evidence: '整理会议：通过'}, {input: said('整理会议：通过')})).verification.outcome, 'passed'); assert.equal((await go(ledger({verification: {outcome: 'failed', by: 'character'}}))).verification.outcome, 'passed');
+});
+
+test('one message of the Owner is a verdict on one run: kept with its source, never used for another, whatever order the runs come in', async () => {
+  const text = '整理会议：通过', earlier = new Date(NOW - 3600000).toISOString(), message = {sessionId: 's', messageId: 'm7', eventSeq: 7, at: new Date(NOW - 1000).toISOString()}, input = said(text);
+  const l = ledger(); assert.deepEqual((await go(l, {}, {input})).verification.message, message); assert.equal((await go(ledger())).verification.message, undefined, 'a check of the character has none');
+  const judged = (id, by = message, over = {}) => ({id, title: '整理会议', endedAt: earlier, verification: {outcome: 'passed', by: 'owner', message: by}, ...over});
+  // The newer run of that name took the message; the older one gets nothing from it, named or not.
+  await refuses({endedAt: earlier, others: [judged('r2', message, {endedAt: ENDED})]}, {evidence: text}, input, /已经用于/);
+  await refuses({others: [judged('r2', message, {title: '整理发票'})]}, {evidence: '验收通过'}, said('验收通过'), /已经用于/);
+  await refuses({others: [judged('r2', {...message, eventSeq: 3, at: 'before'})]}, {evidence: text}, input, /已经用于/); // delivered twice
+  // A later message with the same words means the latest run of that name again, never the one before it.
+  await refuses({endedAt: earlier, others: [judged('r2', {...message, messageId: 'm5'}, {endedAt: ENDED})]}, {evidence: text}, input);
+  // Said again about the same run, to add a lesson: the same verdict.
+  assert.equal((await go(ledger({verification: {outcome: 'passed', by: 'owner', message}}), {}, {input})).verification.by, 'owner');
+  const plain = said('验收通过'); assert.equal((await go(ledger({verification: {outcome: 'passed', by: 'owner', message}}), {}, {input: plain})).verification.by, 'owner', 'without a name too');
+  // It is no hindrance to a check of the other run by what the Host recorded.
+  assert.equal((await go(ledger({others: [judged('r2', message, {title: '整理发票'})]}), {}, {input: plain})).verification.by, 'character');
+  // A run that ended after the message was sent cannot be the one it meant, and is no other candidate either.
+  assert.equal((await go(ledger({others: [{id: 'r3', title: '整理会议', endedAt: new Date(NOW - 500).toISOString()}]}), {}, {input})).verification.by, 'owner');
+  // A name that is part of a longer one.
+  await refuses({others: [{id: 'r4', title: '整理会议 结果', endedAt: ENDED}]}, {evidence: '整理会议 结果：通过'}, said('整理会议 结果：通过'));
+});
+
+test('without a name the message counts only for the one recent run nobody has judged; what the Owner refused needs its name', async () => {
+  const old = new Date(NOW - 3 * 86400000).toISOString(), refused = {outcome: 'failed', by: 'owner', at: old};
+  await refuses({endedAt: old, verification: refused}, {evidence: '验收通过'}, said('验收通过'), /只有 Owner/); await refuses({verification: refused}, {evidence: '验收通过'}, said('验收通过'), /整理会议：通过/); await refuses({endedAt: old}, {evidence: '验收通过'}, said('验收通过'));
+  await refuses({verification: {outcome: 'passed', by: 'character'}}, {outcome: 'failed', evidence: '不通过'}, said('不通过'), /整理会议：不通过/);
+  const again = await go(ledger({endedAt: old, verification: refused}), {}, {input: said('整理会议：通过')}); assert.deepEqual([again.verification.outcome, again.verification.by], ['passed', 'owner'], 'named, however old');
+  assert.equal((await go(ledger({others: [{id: 'r2', title: '整理发票', endedAt: ENDED, verification: {outcome: 'passed', by: 'character'}}]}), {}, {input: said('验收通过')})).verification.by, 'owner', 'judged ones do not wait for a verdict');
 });
 
 test('a run is found in whichever ledger has it; one that did not go through cannot be checked', async () => {
