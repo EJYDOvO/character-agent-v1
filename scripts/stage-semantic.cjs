@@ -28,7 +28,7 @@ const slash=p=>p.split(path.sep).join('/');
  const card=loadCard({cardPath:path.join(root,'characters/template/card.yaml'),systemRulesPath:path.join(root,'characters/template/rules.md'),reminderPath:path.join(root,'characters/template/reminder.md'),parseYaml:require('./card-yaml.cjs').parseCardYaml});
  const character=dialect.load(dialect.dump(creator));character.id='preset-qq-character';character.config.id='qq-character';configureWorkers(character);
  const persona=character.config.plugins.find(p=>p.id==='persona').config;persona.prefix=card.prefix;if(card.suffix)persona.suffix=card.suffix;else delete persona.suffix;
- character.config.plugins.find(p=>p.id==='delegation').config.find(p=>p.id==='tool-subagent').name=local('packages/character-memory-tools/subagent.mjs');
+ require('./official-creator.cjs').delegationRows(character).find(p=>p.id==='tool-subagent').name=local('packages/character-memory-tools/subagent.mjs');
  character.config.plugins.push({id:'character-memory-tools',name:local('packages/character-memory-tools/character.mjs'),config:{workerPresets:[],communityWorkerPresets:[],characterPresetId:'qq-character',...(card.reminder?{reminder:card.reminder}:{})}});
  const binding=path.join(home,'binding.json');fs.writeFileSync(binding,JSON.stringify({appId:'mock-app',ownerId:'mock-owner',characterId:'semantic-fixture',projectId:'semantic-project'}));
  const {semanticSettings,semanticRow}=require('./semantic-settings.cjs');

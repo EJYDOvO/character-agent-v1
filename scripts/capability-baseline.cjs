@@ -32,7 +32,13 @@ const schema=yaml.DEFAULT_SCHEMA.extend([new yaml.Type('tag:yaml.org,2002:js',{k
 // Reviewed classifications. A rule matches a fact path, the changed item and its
 // direction. `since`: the Host version that made the change; the rule applies only
 // when the comparison crosses it, so the same loss in a later upgrade is not hidden.
-const RC4='0.3.0-rc.4';
+const RC4='0.3.0-rc.4',V04='0.4.0-rc.1';
+// The Creator's delegation rows as reviewed in 0.4.0-rc.1; any other content stays unclassified.
+const DELEGATION_04=JSON.stringify([
+ {id:'tool-subagent-control',name:'@deepseek-ai/dsh-tool-subagent-control',config:{interrupt:false}},
+ {id:'tool-subagent',name:'@deepseek-ai/dsh-tool-subagent',config:{provider:'spawn',toolName:'subagent',modelSelection:true,modelDiscovery:true}},
+ {id:'tool-subagent-fork',name:'@deepseek-ai/dsh-tool-subagent',config:{provider:'fork',toolName:'subagent_fork'}}]);
+const exactly=text=>({test:item=>item===text||item===JSON.stringify(text)});
 const CREATOR_TOOLS=/^probe\.(creatorTools|firstRequest\.tools)$/;
 const RULES=[
  {path:'static.version',class:'native',why:'target Host version'},
@@ -48,6 +54,13 @@ const RULES=[
  {path:CREATOR_TOOLS,change:'removed',since:RC4,item:/^exit_plan_mode$/,class:'native',why:'RC.4 offers exit_plan_mode per Agent only while plan mode is active (dsh-plan-mode AgentToolRegistry)'},
  {path:CREATOR_TOOLS,change:'removed',since:RC4,item:/^team_task_(create|get|list|update)$/,class:'native',why:'RC.4 offers Team tools only to Sessions whose root enabled Agent Team mode'},
  {path:CREATOR_TOOLS,change:'removed',since:RC4,item:/^web_(search|fetch)$/,class:'native',why:'RC.4 offers Web tools per Agent only while the route provider has a ready Web backend; the fixture provider has none (affects non-DeepSeek Character routes)'},
+ {path:'static.toolsApi',change:'added',since:V04,item:/^getRegistration$/,class:'native',why:'0.4 makes the registration lookup public'},
+ {path:'static.creator.rows',change:'removed',since:V04,item:/^delegation cordis:group$/,class:'native',why:'0.4 lists the delegation rows directly; official-creator.cjs reads both layouts'},
+ {path:'static.creator.rows',change:'added',since:V04,item:/^tool-subagent(-control|-fork)? @deepseek-ai\/dsh-tool-subagent(-control)?$/,class:'native',why:'0.4 lists the delegation rows directly; official-creator.cjs reads both layouts'},
+ {path:'static.creator.rows',change:'added',since:V04,item:/^progress-updates @deepseek-ai\/dsh-progress-updates$/,class:'native',why:'0.4 asks the Creator for short progress messages in the system prompt'},
+ {path:'static.creator.delegation',change:'added',since:V04,item:exactly(DELEGATION_04),class:'native',why:'the RC.5 delegation rows without the removed workflow rows'},
+ {path:'static.creator.delegation',change:'removed',since:V04,item:/dsh-tool-workflow/,class:'native',why:'0.4 removed workflows'},
+ {path:CREATOR_TOOLS,change:'removed',since:V04,item:/^workflow$/,class:'native',why:'0.4 removed workflows; Character does not use them'},
  {path:'probe.firstRequest.skills',change:'added',class:'native',why:'new official Skill'},
  {path:'probe.firstRequest.contextKinds',change:'added',item:/^(ptc-mode|todo-reminder|latest-reminder|plugin-reference|runtime-context|skill-catalog|time-context|agent-instructions)$/,class:'native',why:'Host context projections; both repositories list them as context, not user input (HOST_CONTEXT_SOURCES)'},
  // A service that appears; one that disappears has no classification.
@@ -105,7 +118,7 @@ function staticFacts(root){
   const creator=findCreator(yaml.load(archive.read(ds+'dsh-web-app/presets/cordis.patch.yml'),{schema}));
   const rows=[...creator.config.plugins.map(p=>p.id+' '+p.name),'order '+creator.config.order];
   const fsRow=creator.config.plugins.find(p=>p.id==='tool-fs');if(fsRow?.config)rows.push('tool-fs config '+Object.keys(fsRow.config).sort().join(','));
-  const delegation=JSON.stringify(creatorDelegation(creator).group.config);
+  const delegation=JSON.stringify(creatorDelegation(creator).rows);
   let subagentSettings=[];
   try{const src=archive.read(ds+'dsh-tool-subagent/src/model-selection-settings.ts'),block=src.slice(src.indexOf('static Config = z.object({'));
    subagentSettings=[...block.slice(0,block.indexOf('})')).matchAll(/^\s+([a-zA-Z]+):/gm)].map(m=>m[1]).sort();}catch{}

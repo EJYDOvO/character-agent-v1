@@ -15,14 +15,17 @@ function findCreator(docs){
  creatorDelegation(creator);
  return creator;
 }
-// The native Spawn row Character narrows to its Worker Presets. Model
-// selection flags stay as the Host ships them.
+// DSH 0.3 keeps the delegation rows in a group "delegation"; DSH 0.4 lists them directly.
+const delegationRows=({config:{plugins}})=>[...(plugins.find(p=>p.id==='delegation')?.config??[]),...plugins.filter(p=>/^tool-subagent/.test(p.id)||p.name===SUBAGENT)];
+// The native Spawn row Character narrows to its Worker Presets.
+// Model selection flags stay as the Host ships them.
 function creatorDelegation(creator){
  const group=creator.config.plugins.find(plugin=>plugin.id==='delegation');
- if(!group||group.name!=='cordis:group'||!Array.isArray(group.config))throw review('Official Creator has no cordis:group "delegation"');
- const spawns=group.config.filter(row=>row?.config?.provider==='spawn'&&row.name===SUBAGENT);
+ if(group&&(group.name!=='cordis:group'||!Array.isArray(group.config)))throw review('Official Creator "delegation" is not a cordis:group');
+ const rows=delegationRows(creator);
+ const spawns=rows.filter(row=>row?.config?.provider==='spawn'&&row.name===SUBAGENT);
  if(spawns.length!==1||spawns[0].id!=='tool-subagent')
-  throw review(`Official Creator Spawn composition changed (spawn rows: ${spawns.map(row=>row.id).join(', ')||'none'}; delegation rows: ${group.config.map(row=>row?.id).join(', ')})`);
- return {group,spawn:spawns[0]};
+  throw review(`Official Creator Spawn composition changed (spawn rows: ${spawns.map(row=>row.id).join(', ')||'none'}; delegation rows: ${rows.map(row=>row?.id).join(', ')||'none'})`);
+ return {rows,spawn:spawns[0]};
 }
-module.exports={findCreator,creatorDelegation,CREATOR_ROW,CREATOR_ID};
+module.exports={findCreator,creatorDelegation,delegationRows,CREATOR_ROW,CREATOR_ID};

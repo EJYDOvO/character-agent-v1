@@ -220,6 +220,8 @@ export class ConversationManager {
         const key = record.sessionKey;
         const sessionsService = this.getSessionsService();
         if (!sessionsService) throw Error('Native Session service unavailable; model switch refused');
+        const sessionData = this.ctx.get('sessionData');
+        if (!sessionData) throw Error('Native Session data service unavailable; model switch refused');
         const parent = record.agent.session;
         let seed, inheritedEventCount;
         try {
@@ -242,17 +244,16 @@ export class ConversationManager {
         const childId = SessionId(randomUUID());
         const effectiveRoute = options.route ?? this.modelResolver.getEffectiveRoute(key);
         const composed = await this.composePreset(record.agentPreset??this.getEffectivePresetByKey(key));
-        const created = await this.agents.create({
-            sessionId: childId,
-            seed,
-            inheritedEventCount,
-            parentSource: { sessionId: record.sessionId, endSeq: inheritedEventCount },
-            meta: {
-                cwd: this.config.cwd || process.cwd(),
-                parentSession: record.sessionId,
-                isSeeded: true,
-                ...(composed.agentPreset ? { agentPreset: composed.agentPreset } : {}),
-            },
+        // agents.create() starts empty Sessions only (DSH 0.4). DSH 0.3 stored a history the same way
+        // inside create(), and still needs the mode. From createFromData() on the Host owns `data`.
+        const data = await sessionData.create(childId, {
+            cwd: this.config.cwd || process.cwd(),
+            parentSession: record.sessionId,
+            isSeeded: true,
+            ...(composed.agentPreset ? { agentPreset: composed.agentPreset } : {}),
+        }, { seed, inheritedEventCount, parentSource: { sessionId: record.sessionId, endSeq: inheritedEventCount } });
+        const created = await this.agents.createFromData(data, {
+            mode: 'create',
             ...(effectiveRoute ? { agentOptions: effectiveRoute } : {}),
             ...(composed.setup ? { setup: composed.setup } : {}),
         });
