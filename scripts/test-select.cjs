@@ -14,7 +14,7 @@
 // scenarios, shared helpers) is read from the sources as well. Which behaviour
 // of the product it checks cannot be read from them: that is RULES. A changed
 // file that neither a rule nor a gate knows is named for a decision by hand.
-const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');
+const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),runner=require('./test-tmp.cjs');
 const root=path.resolve(__dirname,'..');
 const TESTS=/^tests\/(?:audit\/|joint\/)?[^/]+\.test\.mjs$/,CODE=/\.[cm]?js$/;
 // Plain text. Not the texts a character is made of, and not the pinned Host (docs/evidence/*.json).
@@ -133,7 +133,7 @@ const npm=(...args)=>cp.spawnSync('npm',args,{cwd:root,stdio:'inherit',windowsHi
 function stats(files){
  const rows=[];let failed=0;
  for(const file of files){
-  const started=performance.now(),run=cp.spawnSync(process.execPath,['--test','--test-reporter=tap',file],{cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:1<<26});
+  const started=performance.now(),run=runner.run(['--test-reporter=tap',file],{stdio:'pipe',encoding:'utf8',maxBuffer:1<<26});
   const count=name=>Number(run.stdout.match(new RegExp('^# '+name+' (\\d+)','m'))?.[1]??0);
   if(run.status!==0){failed++;console.error('FAILED '+file);}
   rows.push({file,tests:count('tests'),skipped:count('skipped'),seconds:(performance.now()-started)/1000});
@@ -153,7 +153,7 @@ function main(argv){
  if(argv.includes('--list'))console.log(tests.join('\n'));
  let code=0;
  if(!argv.includes('--list')){
-  if(source.length)code||=node(['--test','--test-reporter=dot',...source]);
+  if(source.length)code||=runner.run(['--test-reporter=dot',...source]).status??1;
   // Both need the installed QQTK dependencies.
   if(qqtk)code||=npm('--prefix','qqtk','test');
   if(joint.length)code||=node(['scripts/test-joint.cjs']);

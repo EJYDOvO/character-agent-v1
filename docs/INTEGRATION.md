@@ -106,6 +106,7 @@ node scripts/macos-service.cjs unlock --home <HOME>
 - 改名按新旧两个路径判断，删除的文件按原路径判断。`schedule-migration` 另需一个旧宿主，只在它自己的文件改动时列出。
 - 门禁在同一份检出里顺序运行。要并行时，每条线用独立的代码副本、安装目录和测试 Home。
 - `npm run test:stats` 逐个文件列出数量和耗时，用来找变慢的测试。新测试不要等固定时长：等一个条件，或用可控时钟。
+- 以上命令给每次运行一个专用的临时目录，跑完整个删除。单独跑一个文件用 `node scripts/test-tmp.cjs tests/x.test.mjs`；直接用 `node --test` 会把测试没删的目录留在系统临时目录里。
 
 ## DSH 更新检查
 
