@@ -173,6 +173,8 @@ test('two runs of one name and one "passed" of the Owner: one verdict, whatever 
 });
 
 // ---- When the record of tasks cannot be written.
+/** Waits for something the Host does by itself, however slow the machine is. */
+const until = async (done, what) => { for (const end = Date.now() + 5000; !done(); await new Promise(r => setTimeout(r, 5))) assert(Date.now() < end, 'waited in vain: ' + what); };
 /** Breaks the record in one of the ways a disk does; returns what repairs it. */
 const FAULTS = {
   'folder gone': w => { const away = w.data + '-away'; fs.renameSync(w.data, away); return () => fs.renameSync(away, w.data); },
@@ -193,7 +195,7 @@ for (const [name, fault] of Object.entries(FAULTS)) {
     const seen = await tasks.result(id); assert.deepEqual([seen.status, seen.report, seen.files.map(f => f.path)], ['finished', '做完了', ['list.md']]); assert.deepEqual([tasks.unsaved, tasks.runs.size, tasks.roots(run.childId)], [true, 0, undefined]);
     // A verdict is not taken while it could be lost; the next task waits for the record as well.
     assert.throws(() => tasks.setVerification(id, {outcome: 'passed'})); assert.equal(tasks.get(id).verification, undefined); await assert.rejects(w.give(tasks, {output})); assert.equal(tasks.runs.size, 0); await assert.rejects(tasks.cancel(id), /not running/);
-    repair(); await new Promise(r => setTimeout(r, 40)); assert.equal(tasks.unsaved, false, 'by itself'); assert.deepEqual([stored(tasks)[0].status, stored(tasks)[0].report], ['finished', '做完了']);
+    repair(); await until(() => !tasks.unsaved, 'stored by itself'); assert.deepEqual([stored(tasks)[0].status, stored(tasks)[0].report], ['finished', '做完了']);
     assert.equal(w.start().get(id).status, 'finished'); assert.equal((await w.give(tasks, {output})).output, output); assert.equal(w.runs.length, 2, 'the ended one did not run again');
   });
 }
@@ -234,5 +236,37 @@ test('an Executor that never reacts to a stop blocks nothing for long', async t 
   const y = world(t), again = y.start(); again.graceMs = 20; const go = slowly(y), first = y.give(again, {output: 'out'}); first.catch(() => {}); await new Promise(r => setImmediate(r)); const [{id: lost}] = again.list(); await assert.rejects(again.cancel(lost, 5)); await again.result(lost, 1000);
   y.slow = undefined; const second = await y.give(again, {output: 'out'}); y.refuse = true; go(); await assert.rejects(first, /no provider/); assert(fs.existsSync(second.output)); assert.deepEqual(again.list().map(x => x.status), ['cancelled', 'running']);
   // A task whose time is over is stopped by the Host, not only cut off from its files.
-  const x = world(t), limited = x.start(); limited.maxRunMs = 30; const long = await x.give(limited); await new Promise(r => setTimeout(r, 80)); assert.equal(limited.get(long.id).status, 'cancelled'); assert.equal(x.runs[0].disposed, 1);
+  const x = world(t), limited = x.start(); limited.maxRunMs = 30; const long = await x.give(limited); await until(() => limited.get(long.id).status === 'cancelled', 'stopped at its end'); assert.equal(x.runs[0].disposed, 1);
+});
+
+// Any order of starts, ends, stops, broken disks and restarts. A failure names its seed: the run can be repeated with it.
+test('whatever happens in whatever order: slots, folders and access follow the runs, an end stays what it was, the disk catches up', async t => {
+  for (let seed = 1; seed <= 12; seed++) {
+    let state = seed * 2654435761 >>> 0; const random = n => { state ^= state << 13; state >>>= 0; state ^= state >>> 17; state ^= state << 5; state >>>= 0; return state % n; };
+    const w = world(t), tick = () => new Promise(r => setImmediate(r)), ended = new Map(), trail = []; let tasks = w.start(), repair, accepted = 0; tasks.graceMs = 15;
+    const check = why => {
+      const active = [...tasks.runs.values()].map(run => run.output), at = `seed ${seed}: ${trail.join(' ')} ${why}`; assert(active.length <= 3, at); assert.equal(new Set(active).size, active.length, at);
+      for (const task of tasks.list()) {
+        if (task.status === 'running') { assert(tasks.runs.has(task.id), 'running without a run, ' + at); continue; }
+        assert.equal(tasks.roots(task.childSessionId), undefined, at); assert(!tasks.runs.has(task.id), at);
+        // Known only if it got to the disk before a restart: then the next Host says interrupted, and that stays.
+        if (ended.has(task.id)) assert.equal(task.status, ended.get(task.id), at); ended.set(task.id, task.status);
+      }
+      assert(w.runs.length <= accepted, 'started again, ' + at);
+    };
+    const live = () => w.runs.filter(run => tasks.list().some(x => x.childSessionId === run.childId && x.status === 'running'));
+    for (let step = 0; step < 30; step++) {
+      const act = ['give', 'give', 'end', 'end', 'cancel', 'break', 'repair', 'refuse', 'deaf', 'restart'][random(10)]; trail.push(act);
+      if (act === 'give') { const before = w.runs.length; await w.give(tasks, {output: 'out' + random(4)}).catch(() => {}); accepted += w.runs.length - before > 0 ? 1 : 0; }
+      if (act === 'end' && live().length) { live()[random(live().length)].resolve({stopReason: ['completed', 'error', 'aborted'][random(3)], output: []}); await new Promise(r => setTimeout(r, 3)); }
+      if (act === 'cancel' && tasks.runs.size) await tasks.cancel([...tasks.runs.keys()][random(tasks.runs.size)], 1).catch(() => {});
+      if (act === 'break' && !repair) repair = Object.values(FAULTS)[random(2)](w); if (act === 'repair' && repair) { repair(); repair = undefined; }
+      if (act === 'refuse') w.refuse = !w.refuse; if (act === 'deaf') w.deaf = !w.deaf;
+      if (act === 'restart' && !repair) { tasks.close(); for (const run of live()) run.resolve({stopReason: 'aborted', output: []}); await tick(); tasks = w.start(); tasks.graceMs = 15; assert.equal(tasks.runs.size, 0); }
+      await tick(); check('');
+    }
+    repair?.(); w.deaf = false; w.refuse = false; for (const run of live()) run.resolve({stopReason: 'completed', output: []}); await until(() => !tasks.runs.size && !tasks.unsaved, `everything settled, seed ${seed}`); check('settled');
+    assert.deepEqual([tasks.runs.size, tasks.unsaved, tasks.list().some(x => x.status === 'running')], [0, false, false], `seed ${seed}`); if (tasks.list().length) assert.deepEqual(stored(tasks).map(x => [x.id, x.status]), tasks.list().map(x => [x.id, x.status]), `seed ${seed}`);
+    for (let i = 0; i < 3; i++) await w.give(tasks, {output: 'out' + i}); tasks.close();
+  }
 });
