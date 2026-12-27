@@ -67,7 +67,7 @@ function ledger(over = {}) {
   const run = {id: 'r1', title: '整理会议', endedAt: ENDED, report: '全部完成，日程都有日期', records: ['共 12 条日程' + 'x'.repeat(501)], others: [], ...over}, saved = [];
   return {saved, reviewable: async (_agent, id) => { if (id !== run.id) return undefined; if (run.error) throw Error(run.error); return run; }, finished: async () => [{id: run.id, title: run.title, endedAt: run.endedAt, verification: run.verification}, ...run.others], setVerification: async (_agent, id, v, more) => { saved.push([id, v, more]); }};
 }
-const args = {run: 'r1', outcome: 'passed', by: 'character', evidence: '共 12 条日程'}, OWNER = {by: 'owner', evidence: undefined}, said = (text, over = {}) => ({text, origin: 'direct_user', receivedAt: NOW - 1000, sessionId: 's', eventSeq: 7, messageId: 'm7', ...over});
+const args = {run: 'r1', outcome: 'passed', by: 'character', evidence: '共 12 条日程'}, OWNER = {by: 'owner', evidence: '通过'}, said = (text, over = {}) => ({text, origin: 'direct_user', receivedAt: NOW - 1000, sessionId: 's', eventSeq: 7, messageId: 'm7', ...over});
 const go = (l, a = {}, extra = {}) => review({ledgers: Array.isArray(l) ? l : [l], agent: {}, now: NOW, ...extra}, {...args, ...a});
 const refuses = async (over, a, input, why = Error) => { const l = ledger(over); await assert.rejects(go(l, a, {input}), why, JSON.stringify([over, a, input])); assert.equal(l.saved.length, 0); };
 
@@ -80,9 +80,11 @@ test('the character passes a run only on what the Host recorded; the report of t
 test('what the Owner says in any words is a verdict as the character understood it, kept in the words the Host has; without such words there is none', async () => {
   // The Host reads no meaning: the character states it, tells the Owner what was recorded, and the Owner's next word changes it.
   for (const [outcome, text] of [['passed', '验收通过'], ['passed', '挺好的，就这样吧'], ['passed', '整理会议：不通过，哦看错了，改判为通过'], ['failed', '会议那个日期错了，重做'], ['failed', '都不通过']]) {
-    const {verification: v, tell} = await go(ledger(), {...OWNER, outcome, evidence: '角色自己的话'}, {input: said(` ${text} `)}); assert.deepEqual([v.outcome, v.by, v.evidence], [outcome, 'owner', text]); assert.match(tell, outcome === 'passed' ? /“整理会议”已记为通过；/ : /“整理会议”已记为不通过；/);
+    const {verification: v, tell} = await go(ledger(), {by: 'owner', outcome, evidence: text.slice(-4)}, {input: said(` ${text} `)}); assert.deepEqual([v.outcome, v.by, v.evidence], [outcome, 'owner', text]); assert(tell.includes(`“整理会议”已记为${outcome === 'passed' ? '通过' : '不通过'}，依据是他说的“${text.slice(-4)}”；`), tell);
   }
-  assert.match((await go(ledger({verification: {outcome: 'failed', by: 'character'}}), OWNER, {input: said('其实可以')})).tell, /已记为通过，原来是不通过/); assert.equal((await go(ledger())).tell, undefined, 'its own check is no word of the Owner');
+  // The words on this very task are to be copied: whoever has to look for them reads them. Breaks and marks may differ, words may not.
+  for (const evidence of [undefined, '', '……', '会议通过了', '用户说发票不行']) await refuses({}, {by: 'owner', evidence}, said('会议那个可以，发票那个不行'), /照抄/); assert.equal((await go(ledger(), {by: 'owner', evidence: '会议那个 可以。'}, {input: said('会议那个可以，发票那个不行')})).verification.by, 'owner');
+  assert.match((await go(ledger({verification: {outcome: 'failed', by: 'character'}}), {by: 'owner', evidence: '可以'}, {input: said('其实可以')})).tell, /已记为通过，原来是不通过，依据/); assert.equal((await go(ledger())).tell, undefined, 'its own check is no word of the Owner');
   // No message, one of somebody else, from before the run ended, from the future, or too long ago to be this turn's.
   for (const input of [undefined, ...[{origin: 'verified_tool'}, {receivedAt: NOW - 61000}, {sentAt: Date.parse(ENDED) - 6000}, {receivedAt: NOW + 1}].map(over => said('通过了', over))]) await refuses({}, OWNER, input, /没有 Owner 在这次任务结束之后/);
   await refuses({endedAt: before(900000)}, OWNER, said('通过了', {receivedAt: NOW - 600001}), /十分钟之内/); assert.equal((await go(ledger(), OWNER, {input: said('通过了', {sentAt: Date.parse(ENDED) - 4000})})).verification.by, 'owner', 'two clocks are never quite the same');
@@ -159,7 +161,7 @@ function office(t, kind, extra = []) {
     /** A new message of the Owner; again(it): the platform delivers it once more, perhaps into another Session. */
     say(text, over = {}) { n++; return (w.input = {origin: 'direct_user', text, sessionId: 's', messageId: 'm' + n, eventSeq: n, receivedAt: Date.now(), sentAt: Date.now(), ...over}); },
     again(message, over = {}) { return (w.input = {...message, receivedAt: Date.now(), eventSeq: 100 + ++n, ...over}); },
-    review: (run, outcome, lesson, evidence = 'x', by = 'owner') => w.work.review(agent, {run, outcome, by, evidence, ...(lesson ? {lesson, scope: '整理文件'} : {})}),
+    review: (run, outcome, lesson, evidence = w.input?.text, by = 'owner') => w.work.review(agent, {run, outcome, by, evidence, ...(lesson ? {lesson, scope: '整理文件'} : {})}),
     record: id => (inFile(id) ? JSON.parse(fs.readFileSync(file, 'utf8')).tasks.find(x => x.id === id) : disk.runs.get(id)),
     verdict: id => w.record(id).verification?.outcome, lessons: () => w.store.recall(c, '', 16000).map(r => r.statement.split('（')[0]).sort(),
     /** The disk of the ledger does not take anything. */
@@ -252,10 +254,18 @@ for (const kind of ['Executor', 'Long Tasks', 'both']) test(`${kind}: one senten
   await w.review('r2', 'passed', '先按日期改名'); await w.review('r3', 'failed', '发票缺金额'); assert.deepEqual([state(), w.lessons()], [[undefined, 'passed', 'failed'], ['先按日期改名', '发票缺金额'].sort()]); await assert.rejects(w.review('r1', 'passed'), /已经用于/, 'the older run of that name');
   w.say('记错了，会议也不行'); await w.review('r2', 'failed'); assert.deepEqual([state(), w.lessons()], [[undefined, 'failed', 'failed'], ['发票缺金额']]);
   // Taken back: no verdict, no lesson, and still the Owner's to decide.
-  const back = w.say('发票我还没看呢，先别记'); await assert.rejects(w.review('r3', 'unverified', '不该学到'), /without a lesson/); await assert.rejects(w.review('r3', 'unverified', undefined, 'x', 'character'), /只有 Owner/); assert.match((await w.review('r3', 'unverified')).tell, /结论已撤回，原来是不通过/); assert.deepEqual([state(), w.lessons()], [[undefined, 'failed', 'unverified'], []]);
+  const back = w.say('发票我还没看呢，先别记'); await assert.rejects(w.review('r3', 'unverified', '不该学到'), /without a lesson/); await assert.rejects(w.review('r3', 'unverified', undefined, 'x', 'character'), /只有 Owner/); assert.match((await w.review('r3', 'unverified')).tell, /结论已撤回，原来是不通过，依据/); assert.deepEqual([state(), w.lessons()], [[undefined, 'failed', 'unverified'], []]);
   await assert.rejects(w.review('r1', 'unverified'), /还没有结论/); await w.restart(); w.say('你自己看看'); await assert.rejects(w.review('r3', 'failed', undefined, '有 3 个文件没有读到', 'character'), /只有 Owner/); await assert.rejects(w.review('r3', 'unverified'), /还没有结论/);
   for (const message of [first, back]) { w.again(message); await assert.rejects(w.review('r3', 'failed', '发票缺金额')); } assert.deepEqual([state(), w.lessons()], [[undefined, 'failed', 'unverified'], []]);
   w.say('看完了，发票可以'); await w.review('r3', 'passed', '发票按月份放'); assert.deepEqual([state(), w.lessons()], [[undefined, 'failed', 'passed'], ['发票按月份放']]);
+});
+
+test('the character is shown what has just ended and what was decided on it, by time alone, in the Owner\'s Session only', async t => {
+  const w = office(t, 'both', [['r4', '整理照片', 25], ['r5', '整理附件', 0.5, 'cancelled']]); await w.restart(); w.say('晚上吃什么');
+  const seen = () => w.work.context(w.agent), line = name => seen().split('\n').find(l => l.includes(`「${name}」`));
+  assert.match(seen(), /先用 work_review/); assert.match(line('整理会议'), /run r2 .*还没有结论/); assert.match(line('整理发票'), /run r3 .*还没有结论/, 'a background task too'); assert.doesNotMatch(seen(), /r1|整理照片|整理附件/, 'the latest of a name, of the last day, that went through');
+  w.say('发票不对'); await w.review('r3', 'failed'); await w.review('r2', 'failed', undefined, '有 3 个文件没有读到', 'character'); assert.match(line('整理发票'), /用户说不通过/); assert.match(line('整理会议'), /你核对为不通过/); w.say('发票先撤了'); await w.review('r3', 'unverified'); assert.match(line('整理发票'), /用户撤回了结论/);
+  const quiet = office(t, 'Executor'); await quiet.restart(); for (const agent of [{session: {header: {id: 'other'}}}, undefined]) assert.equal(quiet.work.context(agent), ''); assert.notEqual(quiet.work.context(quiet.agent), ''); quiet.tasks.records = []; assert.equal(quiet.work.context(quiet.agent), '', 'nothing to say, nothing said');
 });
 
 test('messages of tasks that are no longer kept stay used, also those of an older version', async t => {

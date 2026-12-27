@@ -171,12 +171,13 @@ export class LongTasks {
   let records=[];try{records=toolResults(await this.eventsOf(own.run),own.run);}catch{/* the Session is gone: nothing left to check against */}
   return {title:own.run.title??own.task.title,endedAt:own.run.endedAt,report:(await this.replyOf(own.run)).full,records,verification:own.run.verification,judged:own.run.judged,experience:own.run.experience};
  });}
- /** Every kept run that went through, with the verdict on it. */
- async finished(agent){await this.ready;return this.serial(()=>{
+ /** Every kept run that went through, with the verdict on it. ended(): as it is now, without waiting for what is being written. */
+ async finished(agent){await this.ready;return this.serial(()=>this.ended(agent));}
+ ended(agent){
   const scope=this.owner(agent);
   return [...this.h.runs.entries()].flatMap(([,run])=>{const task=this.h.tasks.get(run.taskId);
    return task&&SCOPE_KEYS.every(k=>task.scope[k]===scope[k])&&run.status==='completed'?[{id:run.id,title:run.title??task.title,endedAt:run.endedAt,verification:run.verification,judged:run.judged}]:[];});
- });}
+ }
  // The verdict, the Owner's messages it took and what memory still has to do: one record, one write (character-work/review.mjs). Runs are never deleted.
  async setVerification(agent,runId,verification,{judged,experience}={}){await this.ready;return this.serial(async()=>{
   const own=this.ownRun(agent,runId);if(!own)throw Error('Run not found');

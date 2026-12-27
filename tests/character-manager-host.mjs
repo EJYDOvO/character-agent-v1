@@ -86,7 +86,7 @@ export function apply(ctx,config){
    const tool=async(name,args)=>{const {agent}=record('mock-owner');return JSON.parse(await ctx.tools.get('character_'+name,agent).execute(args,{agent,signal:AbortSignal.timeout(5000)}));};
 
    // The Owner's verdict through the real ingress; the tool runs on what the Host kept of that very message.
-   const judge=async(message,outcome)=>{await say('mock-owner',message.content,message);const {agent}=record('mock-owner');return JSON.parse(await ctx.tools.get('work_review',agent).execute({run:message.run,outcome,by:'owner'},{agent,signal:AbortSignal.timeout(5000)}));};
+   const judge=async(message,outcome)=>{await say('mock-owner',message.content,message);const {agent}=record('mock-owner');return JSON.parse(await ctx.tools.get('work_review',agent).execute({run:message.run,outcome,by:'owner',evidence:message.content},{agent,signal:AbortSignal.timeout(5000)}));};
 
    // Folder grants: real tool calls in real turns, the native approval and the native sandbox.
    const approvals=[],shares=[];let shareAnswer='rejected';ctx.on('approval/request',(req,next)=>{if(req.toolName==='character_share'){shares.push(req.reason);return Promise.resolve(shareAnswer);}if(req.toolName!=='work_grant')return next();approvals.push(req.reason);return Promise.resolve('allowed-once');},{prepend:true});
@@ -201,6 +201,7 @@ export function apply(ctx,config){
     scenario('attention','Attention intents: noted through the model\'s tool; silent and cancelled ones send nothing; a due one asks the model once, outside every Session, and becomes exactly one message that the Owner\'s conversation knows about');
     const reminder=await ctx.schedule.create({title:'A reminder',prompt:REMINDER_PROMPT,timing:{kind:'after',after_seconds:60},target:{kind:'session',sessionId:ownerSession}},ownerSession);
     const sample=await executor.busy('验收样例');await sample.end();const run=ctx.get('characterWork').tasks.list().find(t=>t.title==='验收样例'),yes={run:run.id,content:run.title+'：通过',messageId:'verdict-yes',timestamp:new Date().toISOString()};
+    const shown='「验收样例」 run '+run.id;assert(one(await say('mock-owner','先聊点别的')).body.includes(shown),'what has ended is before the character');assert(!one(await say('mock-friend','hello again')).body.includes(shown),'and before nobody else');
     const passed=(await judge(yes,'passed')).verification;assert.deepEqual([passed.by,passed.message.messageId,passed.message.sentAt],['owner','verdict-yes',yes.timestamp],'the platform\'s own id and time');
     // In any words: what the character understood, kept in the words that came through the ingress. The plain form cannot be turned.
     await assert.rejects(judge({...yes,content:run.title+'：不通过',messageId:'verdict-turned',timestamp:new Date().toISOString()},'passed'),/相反/);
