@@ -8,29 +8,56 @@
 // What a test reaches is read from the sources: imports, requires and the
 // repository paths they name. There is no list to maintain. A changed file that
 // no test reaches runs all of them, so a gap costs time, never a missed test.
+//
+// The native gates a change calls for are decided here and nowhere else; the
+// documents point to this file. What a gate consists of (runner, stage script,
+// scenarios, shared helpers) is read from the sources as well. Which behaviour
+// of the product it checks cannot be read from them: that is RULES. A changed
+// file that neither a rule nor a gate knows is named for a decision by hand.
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');
 const root=path.resolve(__dirname,'..');
-const TESTS=/^tests\/(?:audit\/|joint\/)?[^/]+\.test\.mjs$/,CODE=/\.[cm]?js$/,DOCS=/(?:\.md|^LICENSE|^docs\/.*|\.gitignore|\.DS_Store)$/;
-// Which native gates a change calls for; the paths are prefixes. Gates run one after another (AGENTS.md).
-const GATES={
- lifecycle:['packages/long-tasks/','packages/character-identity/','packages/character-memory','packages/character-qq-adapter/','qqtk/'],
- workers:['packages/character-work/','packages/character-definition/','packages/character-memory-tools/worker'],
- roles:['packages/character-identity/','packages/character-qq-adapter/','qqtk/'],
- 'schedule-restart':['packages/long-tasks/','packages/character-identity/'],
- 'character-manager':['packages/character-manager/','packages/character-definition/','packages/character-work/','packages/character-identity/','packages/character-memory','packages/character-attention/'],
- semantic:['packages/memory-semantic/','packages/character-memory-core/'],inspector:['packages/memory-inspector/'],
- 'web-console':['packages/character-console/'],interaction:['packages/interaction-policy/','qqtk/'],
-};
+const TESTS=/^tests\/(?:audit\/|joint\/)?[^/]+\.test\.mjs$/,CODE=/\.[cm]?js$/;
+// Plain text. Not the texts a character is made of, and not the pinned Host (docs/evidence/*.json).
+const DOCS=/^(?!characters\/)(?:.*\.md|.*LICENSE[^/]*|licenses\/.*|docs\/.*\.(?:png|jpe?g|svg)|(?:.*\/)?\.gitignore|(?:.*\/)?\.DS_Store)$/;
 
-const git=(...args)=>cp.execFileSync('git',args,{cwd:root,encoding:'utf8',maxBuffer:1<<26}).split('\0').filter(Boolean);
-const listed=()=>git('ls-files','-z','-co','--exclude-standard').filter(f=>fs.existsSync(path.join(root,f)));
+// Gates run one after another (AGENTS.md), on an isolated Home.
+const GATES=Object.fromEntries(['lifecycle','workers','roles','schedule-restart','character-manager','semantic','inspector','web-console','interaction','communication'].map(g=>[g,'node scripts/run-gate.cjs '+g]));
+Object.assign(GATES,{setup:'node scripts/run-setup.mjs','macos-switch':'node scripts/run-macos-switch.mjs','schedule-migration':'node scripts/run-gate.cjs schedule-migration'});
+const ON_REQUEST=['schedule-migration']; // needs an older Host as well; only when its own files change
+// The least for permission, identity, storage, Schedule and the character switch.
+const CORE=['lifecycle','roles','character-manager','macos-switch'],EVERY=Object.keys(GATES).filter(g=>!ON_REQUEST.includes(g));
+// Path prefix -> gates; the longest prefix decides.
+const RULES={
+ 'packages/character-identity/':[...CORE,'schedule-restart','communication'],'packages/character-qq-adapter/':[...CORE,'communication'],
+ 'packages/character-memory-core/':[...CORE,'semantic','inspector'],'packages/character-memory-tools/':[...CORE,'workers'],'packages/memory-semantic/':['semantic'],'packages/memory-inspector/':['inspector','character-manager'],
+ 'packages/long-tasks/':[...CORE,'schedule-restart'],'packages/character-attention/':CORE,
+ 'packages/character-work/':[...CORE,'workers'],'packages/character-definition/':[...CORE,'workers'],'packages/character-manager/':CORE,
+ 'packages/character-console/':['web-console'],'packages/interaction-policy/':['interaction','communication'],
+ 'qqtk/':[...CORE,'interaction','communication'],'qqtk/maintenance/':[...CORE,'setup'],
+ 'characters/':['character-manager','setup'],'bundles/':[...CORE,'workers','setup'],'package.json':[...CORE,'setup'],'package-lock.json':[...CORE,'setup'],'.npmrc':['setup'],
+ // Installing, switching and going back.
+ 'scripts/switch-profile.cjs':[...CORE,'setup'],'scripts/installation.cjs':[...CORE,'setup'],'scripts/portable.cjs':['setup','macos-switch'],'scripts/macos-service.cjs':['setup','macos-switch'],'scripts/rollback':CORE,'scripts/migrate-memory.mjs':CORE,'scripts/prepare-':['setup','macos-switch'],'scripts/offline-checkpoint.ps1':CORE,'scripts/adopt-character.cjs':['character-manager','setup'],
+ 'scripts/worker-upgrade.cjs':['workers','setup'],'scripts/inspector-declaration.cjs':['inspector'],'scripts/provision-semantic.cjs':['semantic'],'tests/semantic-real-model.mjs':['semantic'],'tests/role-presets-host.mjs':['roles'],
+ // What every gate stands on.
+ 'scripts/run-gate.cjs':[...EVERY,...ON_REQUEST],'scripts/run-native-gates':EVERY,'scripts/native-gates.cjs':EVERY,'scripts/host-runtime.cjs':EVERY,'scripts/verify-host.cjs':EVERY,'scripts/toolkit-path.cjs':EVERY,'docs/evidence/native-host-pin.json':EVERY,'docs/evidence/reviewed-hosts.json':EVERY,
+ // Neither part of the product nor of a gate: the source tests are enough.
+ '.github/':[],'.gitattributes':[],'evaluation/':[],'examples/':[],'docs/':[],'scripts/test-':[],'scripts/check-':[],'scripts/audit-':[],'scripts/smoke-evidence.mjs':[],'scripts/capability-baseline.cjs':[],'scripts/host-prompt.cjs':[],'scripts/validate.cjs':[],'tests/inspector-benchmark.mjs':[],'tests/memory-upgrade-compat.mjs':[],'tests/audit/':[],'tests/fixtures/semantic-eval/':[],
+};
+const ruleOf=file=>RULES[Object.keys(RULES).filter(p=>file.startsWith(p)).sort((a,b)=>b.length-a.length)[0]];
+// The harness: scripts and test helpers. Only the gates of these follow from the sources.
+const HARNESS=f=>/^(?:scripts|tests)\//.test(f)&&!TESTS.test(f);
+/** The files a gate names itself: its section of run-gate.cjs, its own script or its launcher for Windows. */
+function startOf(gate,read,known){
+ const own=gate==='workers'?'inspector':gate,text=f=>known.has(f)?read(f):'',section=text('scripts/run-gate.cjs').split(/^(?= async )/m).find(part=>/^ async '?([\w-]+)'?\(/.exec(part)?.[1]===own)?.split(/^ \}/m)[0]??'';
+ const files=[`scripts/run-${own}.mjs`,`scripts/run-${own}.ps1`,`scripts/stage-${own}.cjs`,`tests/${own}-host.mjs`,`tests/${gate}-host.mjs`].filter(f=>known.has(f));
+ return {files,text:section+files.filter(f=>f.endsWith('.ps1')).map(text).join('\n')};
+}
+
+const git=(dir,...args)=>cp.execFileSync('git',args,{cwd:dir,encoding:'utf8',maxBuffer:1<<26}).split('\0').filter(Boolean);
+const listed=()=>git(root,'ls-files','-z','-co','--exclude-standard').filter(f=>fs.existsSync(path.join(root,f)));
 const posix=p=>p.split(path.sep).join('/');
 
-// Used by the native gates alone; no source test can run them.
-const NATIVE=/^(?:tests\/[^/]+(?:-host|-probe|-gate|-fixture|-scenarios|-model)\.mjs|scripts\/(?:run|stage)-[^/]+)$/;
-const gatesOf=files=>Object.keys(GATES).filter(g=>[...GATES[g],`tests/${g}-host.mjs`,`scripts/run-${g}`,`scripts/stage-${g}`].some(p=>files.some(f=>f.startsWith(p))));
-
-/** For every test the files it can reach. `read` gives a file's text. */
+/** For every test the files it can reach; `gates`: for every gate its part of the harness. `read` gives a file's text. */
 function reach(files,read){
  const known=new Set(files),folders=new Map(),memo=new Map(),byName=new Map();
  for(const f of files){const name=path.posix.basename(f);byName.set(name,byName.has(name)?null:f);}
@@ -38,11 +65,16 @@ function reach(files,read){
  function refs(file){
   if(memo.has(file))return memo.get(file);
   const found=new Set();memo.set(file,found);if(!CODE.test(file))return found;
+  return namedIn(read(file),file,found);
+ }
+ function namedIn(text,file,found){
   // The way every script finds QQTK, wherever it lies.
   if(file==='scripts/toolkit-path.cjs')for(const f of files)if(f.startsWith('qqtk/'))found.add(f);
-  const text=read(file),names=[...text.matchAll(/(['"`])((?:(?!\1)[^\\\n$]){2,200})\1/g)].map(m=>m[2]);
+  const names=[...text.matchAll(/(['"`])((?:(?!\1)[^\\\n$]){2,200})\1/g)].map(m=>m[2]);
   // join(root,'scripts','x.cjs'): the pieces belong together.
   for(const [,args] of text.matchAll(/\b(?:join|resolve)\(([^()\n]*)\)/g)){const parts=[...args.matchAll(/(['"])(.*?)\1/g)].map(m=>m[2]);if(parts.length>1)names.push(parts.join('/'));}
+  // `${project}/tests/x.mjs`
+  for(const [,name] of text.matchAll(/\$\{\w+\}\/((?:scripts|tests)\/[\w./-]+)/g))names.push(name);
   for(const [,name] of text.matchAll(/require\('([^'\n]+)'\)/g))names.push(name); // inside another string, too
   for(const name of names){
    if(/\s/.test(name))continue;
@@ -58,14 +90,26 @@ function reach(files,read){
   }
   return found;
  }
- return new Map(files.filter(f=>TESTS.test(f)).map(test=>{const seen=new Set([test]),work=[test];while(work.length)for(const next of refs(work.pop()))if(!seen.has(next)){seen.add(next);work.push(next);}return [test,seen];}));
+ const closure=(start,within=()=>true)=>{const seen=new Set(start),work=[...seen];while(work.length)for(const next of refs(work.pop()))if(!seen.has(next)&&within(next)){seen.add(next);work.push(next);}return seen;};
+ const graph=new Map(files.filter(f=>TESTS.test(f)).map(test=>[test,closure([test])]));
+ graph.gates=new Map(Object.keys(GATES).map(gate=>{const {files:own,text}=startOf(gate,read,known);return [gate,closure([...own,...[...namedIn(text,'scripts/run-gate.cjs',new Set())].filter(HARNESS)],HARNESS)];}));
+ return graph;
 }
 
-/** @returns {{tests: string[], qqtk: boolean, all: string[], gates: string[]}} all: changed files no test reaches */
+/** @returns {{tests: string[], qqtk: boolean, all: string[], gates: string[], manual: string[]}}
+ *   all: changed files no test and no gate reaches, so every test runs; manual: files nobody has decided the gates for */
 function select(changed,graph,{widen=true}={}){
  const code=changed.filter(f=>!DOCS.test(f)),own=code.filter(f=>!f.startsWith('qqtk/')),hit=f=>[...graph].filter(([,seen])=>seen.has(f)).map(([test])=>test);
- const all=own.filter(f=>!NATIVE.test(f)&&!hit(f).length),tests=widen&&all.length?[...graph.keys()]:[...new Set(code.flatMap(hit))];
- return {tests:tests.sort(),qqtk:code.length>own.length,all,gates:gatesOf(code)};
+ const gates=new Set(),manual=[],inGate=new Set();
+ for(const file of code){
+  const rule=ruleOf(file),parts=[...graph.gates].filter(([,seen])=>seen.has(file)).map(([gate])=>gate);
+  if(parts.length)inGate.add(file);
+  for(const gate of [...rule??[],...parts])gates.add(gate);
+  // A test and a helper of tests need no gate. Anything else without a rule may be part of the product.
+  if(!rule&&!parts.length&&!TESTS.test(file)&&!(HARNESS(file)&&hit(file).length)){manual.push(file);if(!HARNESS(file))for(const gate of EVERY)gates.add(gate);}
+ }
+ const all=own.filter(f=>!inGate.has(f)&&!hit(f).length),tests=widen&&all.length?[...graph.keys()]:[...new Set(code.flatMap(hit))];
+ return {tests:tests.sort(),qqtk:code.length>own.length,all,gates:Object.keys(GATES).filter(g=>gates.has(g)),manual};
 }
 
 function named(words,files){
@@ -73,9 +117,10 @@ function named(words,files){
  const none=picked.filter(([,list])=>!list.length).map(([word])=>word);if(none.length)throw Error('No such module: '+none.join(', '));
  return [...new Set(picked.flatMap(([,list])=>list))];
 }
-function changedFiles(base){
- const from=cp.spawnSync('git',['merge-base',base,'HEAD'],{cwd:root,encoding:'utf8'});if(from.status!==0)throw Error(`${base} is unknown here; name the modules instead, or pass --base=<commit>`);
- return [...new Set([...git('diff','-z','--name-only',from.stdout.trim()),...git('ls-files','-z','-o','--exclude-standard')])];
+/** Committed since `base`, staged, unstaged and new files. A renamed one counts under both names, a deleted one under its own. */
+function changedFiles(base,dir=root){
+ const from=cp.spawnSync('git',['merge-base',base,'HEAD'],{cwd:dir,encoding:'utf8'});if(from.status!==0)throw Error(`${base} is unknown here; name the modules instead, or pass --base=<commit>`);
+ return [...new Set([...git(dir,'diff','-z','--name-only','--no-renames',from.stdout.trim()),...git(dir,'ls-files','-z','-o','--exclude-standard')])];
 }
 
 const node=(args,options={})=>cp.spawnSync(process.execPath,args,{cwd:root,stdio:'inherit',windowsHide:true,...options}).status??1;
@@ -98,7 +143,7 @@ function stats(files){
 function main(argv){
  const words=argv.filter(a=>!a.startsWith('--')),base=argv.find(a=>a.startsWith('--base='))?.slice(7)??'origin/main',files=listed().map(posix);
  if(argv.includes('--stats'))return stats(files.filter(f=>TESTS.test(f)&&!f.startsWith('tests/joint/')));
- const changed=words.length?named(words,files):changedFiles(base),{tests,qqtk,all,gates}=select(changed,reach(files,f=>fs.readFileSync(path.join(root,f),'utf8')),{widen:!words.length});
+ const changed=words.length?named(words,files):changedFiles(base),{tests,qqtk,all,gates,manual}=select(changed,reach(files,f=>fs.readFileSync(path.join(root,f),'utf8')),{widen:!words.length});
  const joint=tests.filter(f=>f.startsWith('tests/joint/')),source=tests.filter(f=>!joint.includes(f));
  if(all.length)console.log((words.length?'No source test reaches these: ':'No test reaches these, so all run: ')+all.join(', '));
  console.log(`${changed.length} files -> ${source.length} test files${joint.length?', joint':''}${qqtk?', QQTK':''}`);
@@ -110,8 +155,9 @@ function main(argv){
   if(qqtk)code||=npm('--prefix','qqtk','test');
   if(joint.length)code||=node(['scripts/test-joint.cjs']);
  }
- if(gates.length)console.log('Native gates to run when this batch is done: '+gates.join(', '));
+ if(manual.length)console.log('No rule says which native gates these need; decide by hand and add a rule (scripts/test-select.cjs): '+manual.join(', '));
+ if(gates.length)console.log('Native gates to run when this batch is done:\n'+gates.map(g=>'  '+g.padEnd(20)+GATES[g]).join('\n'));
  return code;
 }
-module.exports={reach,select,named,GATES};
+module.exports={reach,select,named,changedFiles,GATES,RULES,CORE};
 if(require.main===module)try{process.exitCode=main(process.argv.slice(2));}catch(error){console.error(error.message);process.exitCode=1;}

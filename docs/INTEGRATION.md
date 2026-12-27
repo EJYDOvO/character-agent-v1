@@ -98,10 +98,12 @@ node scripts/macos-service.cjs unlock --home <HOME>
 |---|---|---|---|
 | 1 快速 | 改动过程中 | `npm run test:quick`：相对 `origin/main` 改过的文件能影响到的测试。`npm run test:quick -- work memory` 按模块名选，`-- --list` 只列出 | 单个模块 2–5 秒 |
 | 2 源码回归 | 每批完整改动之后一次，推送前 | `npm run test:all`：源码、审计、QQTK、补丁、联合审计 | 约 15 秒 |
-| 3 原生门禁 | 改动碰到宿主行为时，按 `test:quick` 末尾列出的名单。权限、身份、存储、Schedule、切换的改动至少跑 lifecycle、roles、character-manager 和 macOS 切换 | `node scripts/run-gate.cjs <门禁>`，见 [macOS 原生门禁](#macos-原生门禁) | 每项 6–116 秒，切换约 95 秒 |
+| 3 原生门禁 | 改动碰到宿主行为时，按 `test:quick` 末尾列出的名单和命令 | 名单上的命令，见 [macOS 原生门禁](#macos-原生门禁) | 每项 6–116 秒，切换约 95 秒 |
 | 4 发布验收 | 发布候选、换宿主、更新实例前 | 双平台 CI、全部原生门禁、切换与恢复、部署前检查。真机、真实模型和收费服务另行授权 | 门禁顺序运行约 8 分钟 |
 
 - 快速层从源码读出每个测试会用到哪些文件（import、require 和写在代码里的仓库路径），不需要维护名单。改动的文件没有任何测试用到时会全部运行。它不能代替第二层。
+- 需要哪些原生门禁只由 [test-select.cjs](../scripts/test-select.cjs) 决定：产品文件按其中的 `RULES`，权限、身份、存储、Schedule 和切换至少是 `CORE` 里的四项；门禁自己的脚本、场景和共用工具从源码读出。没有规则的文件会点名要求人工判断，并先列出全部门禁。新增模块或门禁时在这里补一行。
+- 改名按新旧两个路径判断，删除的文件按原路径判断。`schedule-migration` 另需一个旧宿主，只在它自己的文件改动时列出。
 - 门禁在同一份检出里顺序运行。要并行时，每条线用独立的代码副本、安装目录和测试 Home。
 - `npm run test:stats` 逐个文件列出数量和耗时，用来找变慢的测试。新测试不要等固定时长：等一个条件，或用可控时钟。
 
