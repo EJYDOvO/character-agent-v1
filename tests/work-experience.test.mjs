@@ -148,7 +148,7 @@ test('a run is found in whichever ledger has it; one that did not go through can
 test('the lesson is saved after the verdict; a refused lesson keeps the verdict and says why', async () => {
   const order = [], l = ledger(), store = {settle: (run, lessons) => { order.push(['memory', run, lessons]); return [{id: 'm1', statement: 's'}]; }}; l.setVerification = async (_a, _id, _v, {experience}) => order.push(['verdict', experience]); l.setExperience = async (_a, id, at, experience) => order.push(['done', id, at, experience]);
   const at = new Date(NOW).toISOString(), taught = {lesson: '先改名', scope: '会议', by: 'character', evidence: '共 12 条日程', at};
-  const done = await go(l, {lesson: '先改名', scope: '会议'}, {memory: store}); assert.deepEqual(order, [['verdict', {pending: true, lessons: [taught], taught: true}], ['memory', {id: 'r1', title: '整理会议', outcome: 'passed'}, [taught]], ['done', 'r1', at, {taught: true}]]); assert.deepEqual(done.lesson, {saved: true, id: 'm1', statement: 's'});
+  const done = await go(l, {lesson: '先改名', scope: '会议'}, {memory: store}); assert.deepEqual(order, [['verdict', {pending: true, lessons: [taught], taught: true}], ['memory', {id: 'r1', title: '整理会议', outcome: 'passed', turned: false}, [taught]], ['done', 'r1', at, {taught: true}]]); assert.deepEqual(done.lesson, {saved: true, id: 'm1', statement: 's'});
   const refused = await go(ledger(), {lesson: 'x', scope: 'y'}, {memory: {settle: () => [{refused: 'An approval is no lesson'}]}}); assert.deepEqual([refused.verification.outcome, refused.lesson], ['passed', {saved: false, reason: 'An approval is no lesson'}]);
   assert.equal((await go(ledger())).lesson, undefined); assert.deepEqual((await go(ledger(), {lesson: 'x', scope: 'y'})).lesson, {saved: false, reason: 'No long-term memory is available'});
 });
@@ -236,14 +236,35 @@ for (const kind of ['Executor', 'Long Tasks']) {
       const w = office(t, kind); await w.restart(); w.say('整理会议：通过'); await w.review('r2', 'passed', '先按日期改名'); w.say('整理会议：不通过');
       // The process is gone: from that point on nothing more is written.
       const ledger = kind === 'Executor' ? w.tasks : w.long; ledger.setExperience = async () => {}; if (stage === 'before memory') w.store.settleVerdict = () => { throw Error('gone'); };
-      await w.review('r2', 'failed', '改名会丢顺序'); assert(w.record('r2').experience.pending, stage); assert(!w.lessons().includes('先按日期改名'), stage);
+      await w.review('r2', 'failed', '改名会丢顺序'); assert(w.record('r2').experience.pending, stage); assert.deepEqual(w.lessons(), stage === 'before memory' ? [] : ['改名会丢顺序'], stage);
       for (let i = 0; i < 2; i++) { await w.restart(); w.work.sync(w.agent); await w.work.reviewing; assert.deepEqual([w.verdict('r2'), w.lessons(), w.record('r2').experience], ['failed', ['改名会丢顺序'], {taught: true}], stage); }
       // Changed back while the last change still waits for memory: only the verdict in force teaches.
-      w.store.settleVerdict = () => { throw Error('busy'); }; w.say('整理会议：通过'); await w.review('r2', 'passed', '第一次'); w.say('整理会议：不通过'); await w.review('r2', 'failed', '第二次'); assert.deepEqual(w.lessons(), ['改名会丢顺序'], 'what the same verdict taught before still holds');
-      await w.restart(); w.work.sync(w.agent); await w.work.reviewing; assert(w.lessons().includes('第二次') && !w.lessons().includes('第一次'), stage);
+      w.store.settleVerdict = () => { throw Error('busy'); }; w.say('整理会议：通过'); await w.review('r2', 'passed', '第一次'); w.say('整理会议：不通过'); await w.review('r2', 'failed', '第二次'); assert.deepEqual(w.lessons(), [], 'turned twice: what the first of the two taught does not come back');
+      await w.restart(); w.work.sync(w.agent); await w.work.reviewing; assert.deepEqual(w.lessons(), ['第二次'], stage);
     }
   });
 }
+
+// Any order of verdicts, redeliveries, late messages, broken disks and restarts, against a small model of what has to come out. A failure names its seed.
+test('whatever is delivered, repeated, lost or restarted in whatever order: the last word of the Owner stands, and only its lessons are recalled', async t => {
+  for (const kind of ['Executor', 'Long Tasks']) for (let seed = 1; seed <= 15; seed++) {
+    let state = seed * 2654435761 >>> 0; const random = n => { state ^= state << 13; state >>>= 0; state ^= state >>> 17; state ^= state << 5; state >>>= 0; return state % n; };
+    const w = office(t, kind), told = [], trail = []; await w.restart(); let truth, broken, clock = Date.now() - 60000; // truth: the message in force
+    for (let step = 0; step < 40; step++) {
+      const act = ['new', 'new', 'again', 'again', 'late', 'ledger', 'memory', 'restart', 'sync'][random(9)], before = structuredClone(w.record('r3')); trail.push(act); const at = `${kind}, seed ${seed}: ${trail.join(' ')}`;
+      if (act === 'new' || act === 'late') {
+        const outcome = random(2) ? 'passed' : 'failed', sentAt = act === 'late' ? clock - 1 - random(500) : (clock += 1000), lesson = random(2) ? '经验' + step : undefined, message = {...w.say(`整理发票：${outcome === 'passed' ? '通过' : '不通过'}`, {sentAt}), outcome};
+        const ok = await w.review('r3', outcome, lesson).then(r => r, () => null), taken = !!ok && !ok.repeated;
+        assert.equal(taken, broken !== 'ledger' && (!truth || sentAt >= truth.sentAt), at); if (taken) { if (truth?.outcome !== outcome) told.forEach(m => { m.lesson = undefined; }); truth = message; told.push(Object.assign(message, {lesson})); } else assert.deepEqual(w.record('r3'), before, at);
+      }
+      if (act === 'again' && told.length) { const message = told[random(told.length)]; w.again(message, {sessionId: 's' + random(3)}); const ok = await w.review('r3', message.outcome, '重投' + step).then(() => true, () => false); assert.equal(ok, message === truth, at); assert.deepEqual([w.record('r3').verification, w.record('r3').judged], [before.verification, before.judged], at); }
+      if (act === 'ledger' && !broken) { broken = 'ledger'; w.repair = w.breakLedger(); } else if (act === 'memory' && !broken) { broken = 'memory'; w.repair = w.breakMemory(); } else if (act === 'ledger' || act === 'memory') { w.repair(); broken = undefined; }
+      if (act === 'restart') await w.restart(); if (act === 'sync') { w.work.sync(w.agent); await w.work.reviewing; }
+      if (truth) assert.equal(w.verdict('r3'), truth.outcome, at); const allowed = new Set(told.map(m => m.lesson).filter(Boolean)); for (const lesson of w.lessons()) assert(allowed.has(lesson), `${lesson} is recalled, ${at}`);
+    }
+    if (broken) w.repair(); await w.restart(); w.work.sync(w.agent); await w.work.reviewing; assert.deepEqual(w.lessons(), told.map(m => m.lesson).filter(Boolean).sort(), `nothing is lost, ${kind}, seed ${seed}`); assert(!w.record('r3').experience?.pending);
+  }
+});
 
 test('messages of tasks that are no longer kept stay used, also those of an older version', async t => {
   const w = office(t, 'Executor'), saved = JSON.parse(fs.readFileSync(w.file, 'utf8')), more = (n, from) => Array.from({length: n}, (_, i) => ({...saved.tasks[0], id: 'x' + from + i, title: '别的' + i, verification: undefined}));

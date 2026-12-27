@@ -119,7 +119,9 @@ export async function review({ledgers, agent, input, conversation, memory, now =
     const proposed = lesson !== undefined && memory ? [{lesson, scope, by: verdict.by, evidence: verdict.evidence, at: verdict.at}] : [];
     // What an earlier verdict of the same outcome taught and memory has not taken yet is still true.
     const lessons = [...(experience?.pending && earlier?.outcome === outcome ? experience.lessons ?? [] : []), ...proposed];
-    const next = earlier || lessons.length ? {pending: true, lessons, ...(proposed.length ? {taught: true} : {})} : undefined;
+    // Once the verdict turned, nothing taught before that holds, whichever verdict taught it; also when it turned twice before memory could follow.
+    const turned = (!!earlier && earlier.outcome !== outcome) || !!(experience?.pending && experience.turned);
+    const next = turned || lessons.length ? {pending: true, lessons, ...(turned ? {turned} : {}), ...(proposed.length ? {taught: true} : {})} : undefined;
     await ledger.setVerification(agent, id, verdict, {judged: messages, experience: next});
     let results;
     if (next && memory) try { results = await settle({ledger, agent, memory}, {id, title, verification: verdict, experience: next}); } catch { /* it stays in the record and is done later */ }
@@ -132,11 +134,11 @@ export async function review({ledgers, agent, input, conversation, memory, now =
 }
 
 /**
- * Brings long-term memory in line with the verdict on a run: what the opposite verdict taught goes, its own lessons come. `memory.settle` does
+ * Brings long-term memory in line with the verdict on a run: what was taught before the verdict turned goes, its own lessons come. `memory.settle` does
  * this as one synchronous transaction and gives the same end however often it runs, so a mark that cannot be written only means doing it again.
  */
 export async function settle({ledger, agent, memory}, {id, title, verification, experience}) {
-  const results = memory.settle({id, title, outcome: verification.outcome}, experience.lessons ?? []);
+  const results = memory.settle({id, title, outcome: verification.outcome, turned: !!experience.turned}, experience.lessons ?? []);
   try { await ledger.setExperience?.(agent, id, verification.at, experience.taught && results.at(-1)?.refused === undefined ? {taught: true} : undefined); } catch { /* still pending: done once more */ }
   return results;
 }

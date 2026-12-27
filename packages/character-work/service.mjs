@@ -120,7 +120,7 @@ export class WorkService {
   }
 
   /** The verdicts that long-term memory has not followed yet. Memory asks before it reads, so what they took away is not recalled meanwhile. */
-  unsettled() { return this.#ledgers().flatMap(ledger => (ledger.unsettled?.() ?? []).map(({id, verification}) => ({id, outcome: verification.outcome}))); }
+  unsettled() { return this.#ledgers().flatMap(ledger => (ledger.unsettled?.() ?? []).map(({id, verification, experience}) => ({id, outcome: verification.outcome, turned: !!experience.turned, lessons: experience.lessons}))); }
   /** After a crash or a failed write: before the Owner's next step, then every half minute. */
   #catchUp(agent) {
     if (Date.now() < this.settleAt || !this.memory?.() || !this.unsettled().length) return;

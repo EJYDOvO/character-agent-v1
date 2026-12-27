@@ -6,6 +6,10 @@ import {CATEGORIES,earlier,sharedUntil} from './shared.mjs';
 const hash=x=>createHash('sha256').update(typeof x==='string'?x:JSON.stringify(x)).digest('hex');
 const now=()=>new Date().toISOString();
 const sourceKey=e=>`${e.originalSessionId??e.sessionId}:${e.messageId??e.eventSeq}`;
+// The name a lesson of a finished run is kept under: its verdict, its words and when it was taught.
+const plainLesson=text=>text.trim().replace(/[。；;，,]+$/u,'');
+const lessonKey=({id,outcome,lesson,at})=>'task-run:'+id+':'+outcome+':'+hash([plainLesson(lesson),at??'']).slice(0,16);
+const lessonKeys=({id,outcome,lessons=[]})=>lessons.map(({lesson,at})=>lessonKey({id,outcome,lesson,at}));
 const validStatus=r=>['active','uncertain'].includes(r.status)&&(!r.expires_at||r.expires_at>now());
 const parse=s=>JSON.parse(s.trim().replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,''));
 
@@ -24,7 +28,7 @@ export class LayeredMemory extends MemoryStore {
     });
     this.#authorize=authorize;this.#delegates=delegates;this.#estimate=estimateTokens;this.#interval=consolidateIntervalMs;this.#shared=shared;
     this.db.function('memory_assistant_compatible',{deterministic:true},text=>assistantCompatible(text)?1:0);
-    this.db.function('memory_withheld',text=>this.#withheld.some(marks=>marks.some(mark=>text.includes(mark)))?1:0);
+    this.db.function('memory_withheld',text=>this.#withheld.some(({gone,keep})=>gone.some(mark=>text.includes(mark))&&!keep.some(mark=>text.includes(mark)))?1:0);
     this.transaction(()=>{this.db.exec(`
       CREATE TABLE IF NOT EXISTS experiences(id TEXT PRIMARY KEY,scope TEXT NOT NULL,source_key TEXT NOT NULL,session TEXT NOT NULL,seq INTEGER NOT NULL,agent_key TEXT NOT NULL,origin TEXT NOT NULL,kind TEXT NOT NULL,body TEXT NOT NULL,body_hash TEXT NOT NULL,status TEXT NOT NULL,at TEXT NOT NULL,UNIQUE(scope,source_key));
       CREATE INDEX IF NOT EXISTS experience_scope ON experiences(scope,status,at);
@@ -309,7 +313,7 @@ export class LayeredMemory extends MemoryStore {
   /** @param {{lesson: string, scope: string, run: {id: string, title: string, outcome: 'passed'|'failed', by: 'owner'|'character', evidence: string, at: string}}} learned */
   learn(ctx,{lesson,scope,run},eventSeq){
     const part=(value,name,max)=>{const text=typeof value==='string'?value.trim():'';if(!text||text.length>max)throw Error(`${name} must be 1 to ${max} characters`);return text;};
-    const text=part(lesson,'lesson',300).replace(/[。；;，,]+$/u,''),where=part(scope,'scope',60),{id,title,outcome,by,evidence,at}=run;
+    const text=plainLesson(part(lesson,'lesson',300)),where=part(scope,'scope',60),{id,title,outcome,by,evidence,at}=run;
     part(id,'run',100);part(evidence,'evidence',500);
     if(!['passed','failed'].includes(outcome)||!['owner','character'].includes(by))throw Error('Only a checked run teaches something');
     // Permission is decided each time by the native approval; it is never experience.
@@ -317,35 +321,36 @@ export class LayeredMemory extends MemoryStore {
     const verdict=(by==='owner'?'用户验收':'核对')+(outcome==='passed'?'通过':'未通过'),statement=`${text}（适用：${where}；来自一次${verdict}的任务）`;
     // Evidence of its own for every lesson: forgetting one must not take the others of the same run along. And of its own
     // for every verdict: what a changed verdict retired cannot come back through it, a later check can teach the same again.
-    return this.remember(ctx,{kind:'procedural',statement},{sessionId:ctx.sessionId,eventSeq,messageId:'task-run:'+id+':'+outcome+':'+hash([text,at??'']).slice(0,16),origin:'verified_tool',quote:`任务“${title}”${verdict}（${by==='owner'?'用户确认':'角色核对'}）。依据：${evidence}`,taskRun:{id,outcome,by}});
+    return this.remember(ctx,{kind:'procedural',statement},{sessionId:ctx.sessionId,eventSeq,messageId:lessonKey({id,outcome,lesson:text,at}),origin:'verified_tool',quote:`任务“${title}”${verdict}（${by==='owner'?'用户确认':'角色核对'}）。依据：${evidence}`,taskRun:{id,outcome,by}});
   }
   /**
    * What the stored verdict on a run means here, in one transaction: lessons of the opposite one go, its own come. Doing it again changes nothing.
+   * `turned`: the verdict was another one before. Then everything this run taught goes but `lessons`.
    * A lesson that is refused for what it says is reported; a failed write undoes all of it and is thrown.
    */
-  settleVerdict(ctx,{id,title,outcome},lessons,eventSeq){this.#following=true;try{return this.transaction(()=>{
-    this.reviewed(ctx,{id,outcome});
+  settleVerdict(ctx,{id,title,outcome,turned=false},lessons,eventSeq){this.#following=true;try{return this.transaction(()=>{
+    this.reviewed(ctx,{id,outcome,...(turned?{keep:lessonKeys({id,outcome,lessons})}:{})});
     return lessons.map(({lesson,scope,by,evidence,at})=>{
       try{const row=this.learn(ctx,{lesson,scope,run:{id,title,outcome,by,evidence,at}},eventSeq);return {id:row.id,statement:row.statement};}
       catch(error){if(error.code==='ERR_SQLITE_ERROR')throw error;return {refused:error.message};}
     });
   });}finally{this.#following=false;}}
-  /** `pending()` gives the verdicts this memory has not followed yet, {id, outcome}[]. What the opposite ones taught is withheld until it has. */
+  /** `pending()` gives the verdicts this memory has not followed yet, {id, outcome, turned, lessons}[]. What they take away is withheld until it has. */
   followVerdicts(pending){this.#verdicts=pending;}
   #withhold(){
     let list=[];try{if(!this.#following)list=this.#verdicts?.()??[];}catch{return;} // While it follows, it has to find what goes. Unknown: as before.
-    const marks=list.map(({id,outcome})=>{const gone=outcome==='passed'?'failed':'passed';return [`:task-run:${id}:${gone}:`,`"taskRun":${JSON.stringify({id,outcome:gone}).slice(0,-1)}`];});
+    const marks=list.flatMap(({id,outcome,turned,lessons=[]})=>(turned?['passed','failed']:[outcome==='passed'?'failed':'passed']).map(gone=>({gone:[`task-run:${id}:${gone}:`,`"taskRun":${JSON.stringify({id,outcome:gone}).slice(0,-1)}`],keep:turned?lessonKeys({id,outcome,lessons}):[]})));
     if(JSON.stringify(marks)===JSON.stringify(this.#withheld))return;
     this.#withheld=marks;this.#validCache.clear();this.#projectionCache.clear();
   }
   /** The verdict on a run. Lessons drawn from the opposite one no longer hold, nor does anything concluded from them. */
-  reviewed(ctx,{id,outcome}){return this.transaction(()=>{
-    const p=this.policy(ctx,'write'),taught=r=>JSON.parse(r.source).taskRun;
-    const old=this.#rows(ctx).filter(r=>taught(r)?.id===id&&taught(r).outcome!==outcome);
+  reviewed(ctx,{id,outcome,keep}){return this.transaction(()=>{
+    const p=this.policy(ctx,'write'),taught=r=>JSON.parse(r.source).taskRun,gone=(text,opposite)=>keep?!keep.some(key=>text.includes(key)):opposite;
+    const old=this.#rows(ctx).filter(r=>taught(r)?.id===id&&gone(r.source,taught(r).outcome!==outcome));
     // By its name too: the lesson may have been merged into another one. Records from before the name had an outcome are found by their link.
     const evidence=this.db.prepare("SELECT * FROM experiences WHERE scope=? AND origin='verified_tool' AND status='active' AND instr(source_key,?)>0").all(p.key,':task-run:'+id+':');
     const linked=e=>old.some(r=>this.db.prepare('SELECT 1 FROM memory_evidence WHERE memory_id=? AND evidence_id=?').get(r.id,e.id));
-    const retired=evidence.filter(e=>e.source_key.includes(':task-run:'+id+':'+(outcome==='passed'?'failed':'passed')+':')||linked(e));
+    const retired=evidence.filter(e=>gone(e.source_key,e.source_key.includes(':task-run:'+id+':'+(outcome==='passed'?'failed':'passed')+':'))||linked(e));
     for(const r of old){
       this.db.prepare("UPDATE memories SET status='superseded',revision=revision+1,updated_at=? WHERE id=?").run(now(),r.id);this.snapshot(r.id);
       this.db.prepare('DELETE FROM memory_evidence WHERE memory_id=?').run(r.id);this.#semanticNotify(r.id);
