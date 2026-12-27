@@ -17,6 +17,7 @@ const CREATOR = [{insert: [{id: 'preset-cordis', name: '@deepseek-ai/dsh-agent-p
   {id: 'persona', name: OFFICIAL_PERSONA, config: {prefix: 'official prefix'}},
   {id: 'delegation', name: 'cordis:group', group: true, config: [{id: 'tool-subagent', name: '@deepseek-ai/dsh-tool-subagent', config: {provider: 'spawn'}}]},
   {id: 'skill-filesystem', name: '@deepseek-ai/dsh-skill-filesystem', config: {customSkillDirs: ['/official/skills']}},
+  {id: 'time-context', name: '@deepseek-ai/dsh-time-context'},
 ]}}]}];
 
 function asar(files) {
@@ -164,7 +165,7 @@ test('the character reads skills only from its own folder', () => {
   // The old Owner Preset id keeps the same limits as the current one.
   const roles = build({...onConfig, roles: {enabled: true, legacyOwnerPreset: 'qq-character'}});
   assert(!roles.failure, roles.failure);
-  for (const id of ['character', 'qq-character']) assert.equal(roles.plugin(id, 'skill-filesystem').config.includeDefaultRoots, false, id);
+  for (const id of ['character', 'qq-character']) { assert.equal(roles.plugin(id, 'skill-filesystem').config.includeDefaultRoots, false, id); assert.equal(roles.plugin(id, 'time-context').config.refreshIntervalMs, 30000, 'a clock reading is never old'); }
 });
 
 test('manager build retains explicit D1 overrides', () => {

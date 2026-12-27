@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {scheduleToolDenial,verifyScheduleCall,CREATE_TARGET_DENIED,RETARGET_DENIED,UNVERIFIED_TASK,UNAVAILABLE,STALE_REVISION} from '../packages/character-identity/schedule-scope.mjs';
+import {scheduleToolDenial,verifyScheduleCall,CREATE_TARGET_DENIED,RETARGET_DENIED,UNVERIFIED_TASK,UNAVAILABLE,STALE_REVISION,utcTimeDenied} from '../packages/character-identity/schedule-scope.mjs';
 import {protectSession} from '../packages/character-identity/boundary.mjs';
 import {scheduledEvents} from '../packages/character-identity/schedule.mjs';
 const task=(id,target,updatedAt)=>({id,kind:'rrule',rrule:'x',title:'t',prompt:'p',status:'active',target,...updatedAt===undefined?{}:{updatedAt}});
@@ -71,4 +71,12 @@ test('Character reminders ignore DSH 0.2.2 change notices; reminder framing is u
  const due={source:{kind:'schedule'},content:[{type:'text',text:'[SCHEDULE REMINDER]\nframing\nschedule_id_json: "s"\noccurrence_at: 2030-01-01T00:00:00.000Z\nreminder_prompt_json: "drink water"'}]};
  const [event]=scheduledEvents(due);assert.equal(event.kind,'scheduled_reminder');assert.match(event.text,/drink water/);
  assert.throws(()=>scheduledEvents({source:{kind:'schedule'},content:[{type:'text',text:'[SCHEDULE CHANGEX]\n'}]}),/Unknown official schedule framing/);
+});
+
+test('a reminder time names its zone; a UTC start is refused together with the current time',()=>{
+ const clock={now:Date.parse('2026-12-27T03:30:12Z'),timeZone:'Asia/Shanghai'},create=rrule=>scheduleToolDenial(call('schedule_create',{title:'t',prompt:'p',target:'this_session',rrule}),clock);
+ const refused=create('DTSTART:20261227T112801Z\nRRULE:FREQ=DAILY;COUNT=1');assert.match(refused,/现在是 2026-12-27 11:30:12（Asia\/Shanghai）/);assert.match(refused,/DTSTART;TZID=Asia\/Shanghai:/);
+ assert.equal(create('DTSTART;TZID=Asia/Shanghai:20261227T113212\nRRULE:FREQ=DAILY;COUNT=1'),undefined);assert.equal(create('DTSTART;TZID=Asia/Shanghai:20261227T080000\nRRULE:FREQ=DAILY;UNTIL=20270101T000000Z'),undefined,'UNTIL is UTC by definition');
+ assert.equal(scheduleToolDenial(call('schedule_edit',{id:'a',action:'update',rrule:'DTSTART:20261227T112801Z\nRRULE:FREQ=DAILY'}),clock),refused);assert.equal(scheduleToolDenial(call('schedule_edit',{id:'a',action:'delete'}),clock),undefined);
+ assert.match(utcTimeDenied(),/现在是 \d{4}-\d\d-\d\d \d\d:\d\d:\d\d（.+）/);
 });

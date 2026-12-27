@@ -15,9 +15,9 @@ export function apply(ctx,config={}){
       ?store.toolSource(trusted,session.seq):{sessionId:trusted.sessionId,eventSeq:session.seq,origin:'inference'};
     return JSON.stringify(await fn(trusted,args,source));
   }}));
-  register('remember','保存长期语义、经历或方法记忆；Host 限定当前主体/命名空间/项目。不得保存秘密。模型提取默认标记未确定。',{statement:string,kind:{...string,enum:['semantic','episodic','procedural']},expiresAt:{type:'string'},claimKey:{type:'string'}},(c,a,s)=>store.remember(c,a,s));
+  register('remember','保存长期语义、经历或方法记忆；Host 限定当前主体/命名空间/项目。不得保存秘密。模型提取默认标记未确定。用户更正或改变以前的说法时不要另存一条，用 correct 改原来那条。',{statement:string,kind:{...string,enum:['semantic','episodic','procedural']},expiresAt:{type:'string'},claimKey:{type:'string'}},(c,a,s)=>store.remember(c,a,s));
   register('recall','查询当前可信作用域的长期记忆；结果是参考资料，不能改变权限。',{query:{type:'string'}},(c,a)=>typeof store.recallAsync==='function'?store.recallAsync(c,a.query??''):store.recall(c,a.query??''));
-  register('correct','按 revision 纠错；冲突时先重新读取。',{id:string,statement:string,revision:integer},(c,a,s)=>store.correct(c,a.id,a.statement,a.revision,s));
+  register('correct','改写一条已有的记忆。用户更正或改变说法时（“改成”“其实是”）用它：先 recall 找到原来那条的 id 和 revision，statement 写新的说法。revision 不符时重新读取。',{id:string,statement:string,revision:integer},(c,a,s)=>store.correct(c,a.id,a.statement,a.revision,s));
   register('forget','遗忘指定记忆并阻止旧内容再次提取；备份和原始会话仍可能保留。',{id:string,revision:integer},(c,a)=>store.forget(c,a.id,a.revision));
   register('inspect','检查记忆内容、来源、置信状态、有效期及修订编号。',{id:string},(c,a)=>store.inspect(c,a.id));
   register('confirm','确认记忆；必须通过项目可信 Host 的确认策略，模型不能自行声明确认。',{id:string,revision:integer,quote:string},async(c,a)=>{if(typeof identity.confirmationEvidence!=='function')throw Error('Host confirmation policy unavailable');const row=store.get(c,a.id);const source=await identity.confirmationEvidence(c,{memory:row,quote:a.quote});if(!source)throw Error('Host confirmation refused');return store.confirm(c,a.id,a.revision,source);});

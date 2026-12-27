@@ -171,6 +171,7 @@ export function apply(ctx,config){
     await say('mock-owner','所有角色都记住：'+SHARED);await tool('share',{id:(await tool('remember',{kind:'semantic',statement:SHARED})).id,category:'basic'});
     scenario('share','A shares two facts through its tools, only after the Owner asked for it');
     assert.equal(await canWrite('before',granted),false,'control: refused before the grant');assert.equal(approvals.length,0);
+    assert.match(await use('write',{file_path:granted+'/escalated.txt',content:'x',sandbox_permissions:'danger-full-access',justification:'gate'}),/work_grant/);assert.equal(approvals.length,0,'full access is not even asked for');assert(!fs.existsSync(granted+'/escalated.txt'));
     assert.match(await use('work_grant',{purpose:'门禁',folders:[config.data]}),/cannot be granted/);assert.equal(approvals.length,0,'the installation cannot even be asked for');
     assert.match(await use('work_grant',{purpose:'整理会议',folders:[granted]}),/granted/);assert.equal(approvals.length,1);assert(approvals[0].includes(granted)&&approvals[0].includes('整理会议'));
     assert.equal(await canWrite('after',granted),true,'written after one approval');assert.equal(approvals.length,1,'and not asked again');
