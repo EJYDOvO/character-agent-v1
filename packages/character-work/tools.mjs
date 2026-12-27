@@ -10,12 +10,17 @@ export function apply(ctx) {
   ctx.inject(['characterWork'], inner => {
     const work = inner.get('characterWork');
     inner.on('agent/pre-step', ({agent}, next) => { work.sync(agent); return next(); });
-    inner.on('tools/execute', (exec, next) => { if (exec.agent) work.sync(exec.agent); return next(); });
+    inner.on('tools/execute', (exec, next) => {
+      if (!exec.agent) return next();
+      work.sync(exec.agent);
+      const denied = work.escalationDenied(exec.agent, exec);
+      return denied ? {content: [{type: 'text', text: 'Error: ' + denied}], isError: true, error: {message: denied}} : next();
+    });
     const register = (name, description, parameters, run) => inner.tools.register(defineTool({
       name, description, parameters, output: {schema: {type: 'string'}, render: (_args, value) => [{type: 'text', text: value}]},
       async execute(args, execution) { return JSON.stringify(await run(args, execution)); },
     }));
-    register('work_grant', '请 Owner 批准写入工作目录以外的文件夹。要在别处新建、修改、移动多个文件时先用它，一次说清要用的文件夹；只读不需要。会弹出原生审批，批准后在期限内对这些文件夹及其内容有效，重启后仍有效。产物没有指定位置时，放在当前工作目录下以任务命名的文件夹里，不需要授权。被拒绝就停下说明，不要换路径绕过。',
+    register('work_grant', '请 Owner 批准写入工作目录以外的文件夹。要在别处新建、修改或移动文件时先用它，哪怕只有一个文件，一次说清要用的文件夹；只读不需要。会弹出原生审批，批准后在期限内对这些文件夹及其内容有效，重启后仍有效。产物没有指定位置时，放在当前工作目录下以任务命名的文件夹里，不需要授权。被拒绝就停下说明，不要换路径绕过。',
       {
         purpose: {type: 'string', required: true, description: '用途，一句话，Owner 会看到'},
         folders: {type: 'array', required: true, items: {type: 'string'}, description: '已存在的文件夹的绝对路径，1–5 个，范围越小越好'},

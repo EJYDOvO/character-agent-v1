@@ -3,7 +3,9 @@
 // one that enforces. This class keeps the current Owner Session's list of extra
 // writable folders equal to the grants in force.
 
-import {realFolder} from './paths.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import {futurePath, realFolder} from './paths.mjs';
 import {review} from './review.mjs';
 
 const brief = t => ({id: t.id, title: t.title, status: t.status, output: t.output, startedAt: t.startedAt, endedAt: t.endedAt, ...(t.verification ? {verification: t.verification} : {})});
@@ -24,7 +26,7 @@ export class WorkService {
     const until = new Date(this.grants.now() + plan.hours * 3600000).toLocaleString('zh-CN');
     const reason = `允许角色写入下面的文件夹（包括里面的全部内容），到 ${until} 为止：\n${plan.folders.join('\n')}\n用途：${plan.purpose}`;
     const outcome = await this.approval.request({agent, toolName: 'work_grant', ...(callId === undefined ? {} : {callId}), reason, ...(signal ? {signal} : {})});
-    if (outcome !== 'allowed-once') return {status: outcome, folders: plan.folders};
+    if (outcome !== 'allowed-once') return {status: outcome, folders: plan.folders, note: '没有得到授权。停下来告诉用户，不要改用其他办法写入；用户再次要求时才重新申请。'};
     // The Owner's answer takes time: the Session and the folders must still be the ones asked about.
     this.#owner(agent);
     const again = this.grants.plan(args);
@@ -32,6 +34,21 @@ export class WorkService {
     const grant = this.grants.add(args);
     this.sync(agent);
     return {status: 'granted', folders: plan.folders, expiresAt: grant.expiresAt};
+  }
+
+  /**
+   * Refuses a file tool that asks for full access to write where a folder grant would do, and says so.
+   * The native denial tells the model to ask for a wider mode; that opens the whole computer for one file.
+   * Places that cannot be granted stay with the native approval.
+   */
+  escalationDenied(agent, {name, arguments: args}) {
+    if (!['write', 'edit'].includes(name) || args?.sandbox_permissions !== 'danger-full-access' || typeof args.file_path !== 'string') return undefined;
+    try { if (this.identity.isCurrentAgent(agent) !== true) return undefined; } catch { return undefined; }
+    let folder = futurePath(path.resolve(this.workspaceOf(agent.session), args.file_path));
+    if (!folder) return undefined;
+    do folder = path.dirname(folder); while (!fs.existsSync(folder));
+    try { this.grants.plan({purpose: name, folders: [folder]}); } catch { return undefined; }
+    return `不要为写文件申请完全访问权限。先用 work_grant 申请这个文件夹：${folder}。批准后用原来的参数重试，不带 sandbox_permissions；没有批准就停下来告诉用户`;
   }
 
   release(agent, {folder} = {}) {

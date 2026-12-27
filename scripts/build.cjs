@@ -32,6 +32,10 @@ async function main(){
  const skills=character.config.plugins.find(x=>x.id==='skill-filesystem');
  if(!skills)throw Error('Official Creator has no skill-filesystem row to limit');
  skills.config={includeDefaultRoots:false,customSkillDirs:settings.skillsDirectory?[settings.skillsDirectory]:[]};
+ // Native default: a new clock reading at most every 10 minutes. "In 2 minutes" was counted from an old one.
+ const clock=character.config.plugins.find(x=>x.id==='time-context');
+ if(!clock)throw Error('Official Creator has no time-context row to refresh');
+ clock.config={...clock.config,refreshIntervalMs:30000};
  const workerIds=selectedWorkerIds(settings.specialistWorkers,settings.communityWorkerPresets,{characterPresetId:settings.presetId,rootPresetIds:[creator.config.id]});
  const externalIds=new Set(communityWorkerIds(settings.communityWorkerPresets,{characterPresetId:settings.presetId,rootPresetIds:[creator.config.id]}));
  character.config.plugins.push({id:'character-memory-tools',name:'dsh-character-memory-tools/character.mjs',config:{workerPresets:workerIds,communityWorkerPresets:settings.communityWorkerPresets,characterPresetId:settings.presetId,...(card?.reminder?{reminder:card.reminder}:{})}});

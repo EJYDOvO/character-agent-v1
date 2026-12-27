@@ -198,7 +198,7 @@ export class LayeredMemory extends MemoryStore {
     return this.transaction(()=>{
       const {row}=this.#resolve(ctx,id);if(!this.#valid(row,ctx)||row.revision!==revision)throw Error('Revision conflict');
       const peers=row.claim_key?this.#rows(ctx).filter(r=>r.id!==id&&r.claim_key===row.claim_key&&r.fingerprint!==row.fingerprint):[];
-      if(!peers.length)throw Error('No conflicting memory');
+      if(!peers.length)throw Error('No conflicting memory; if the user changed what this one says, correct it instead of saving another');
       if(others==='both_true'){
         const group=[row,...peers],resolutionScope=this.#resolutionScope(ctx);
         // Every row of the group moves one revision on, so the digests name the revisions after this change.

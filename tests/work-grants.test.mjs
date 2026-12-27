@@ -167,3 +167,16 @@ test('a character switch sees and stops every running Executor task, and only th
   work.tasks = {list: () => [task('a', 'running'), task('b', 'finished'), task('c', 'running')], cancel: async id => { stopped.push(id); if (id === 'c') throw Error('has not stopped yet'); }};
   assert.deepEqual(work.running(), [{id: 'a', title: 'a', startedAt: 'x'}, {id: 'c', title: 'c', startedAt: 'x'}]); await assert.rejects(work.stopAll(), /not stopped yet/); assert.deepEqual(stopped, ['a', 'c']);
 });
+
+test('a file tool may not ask for full access where a folder grant would do', async t => {
+  const w = world(t), work = w.start(), agent = w.agent('s1'); w.current.add('s1'); work.workspaceOf = () => w.other;
+  const ask = (file_path, more = {}) => work.escalationDenied(agent, {name: 'write', arguments: {file_path, sandbox_permissions: 'danger-full-access', ...more}});
+  for (const file of ['todo.md', 'new/deeper/todo.md']) { const text = ask(path.join(w.docs, file)); assert.match(text, /work_grant/); assert(text.includes(w.docs + '。'), 'names the nearest folder that exists'); }
+  assert.match(ask('todo.md'), /Desktop/); assert.match(work.escalationDenied(agent, {name: 'edit', arguments: {file_path: path.join(w.docs, 'a'), sandbox_permissions: 'danger-full-access'}}), /work_grant/);
+  for (const place of [w.instance, w.source, w.home]) assert.equal(ask(path.join(place, 'x')), undefined, 'not grantable: the native approval decides');
+  assert.equal(ask(path.join(w.docs, 'a'), {sandbox_permissions: undefined}), undefined); assert.equal(ask(undefined), undefined);
+  assert.equal(work.escalationDenied(agent, {name: 'bash', arguments: {command: 'x', sandbox_permissions: 'danger-full-access'}}), undefined);
+  assert.equal(work.escalationDenied(agent, {name: 'read', arguments: {file_path: path.join(w.docs, 'a'), sandbox_permissions: 'danger-full-access'}}), undefined, 'a grant is for writing');
+  assert.equal(work.escalationDenied(w.agent('stranger'), {name: 'write', arguments: {file_path: path.join(w.docs, 'a'), sandbox_permissions: 'danger-full-access'}}), undefined);
+  w.answer = 'cancelled'; assert.match((await work.request(agent, {purpose: 'x', folders: [w.docs]}, {})).note, /不要改用其他办法/);
+});
