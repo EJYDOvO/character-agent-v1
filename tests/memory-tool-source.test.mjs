@@ -105,7 +105,7 @@ test('the share tool asks the Owner about exactly this memory, with the end the 
   assert.doesNotMatch(f.text('remember'),/没有办法告诉其他角色/);
   const share=(row,over={})=>f.call('share',{id:row.id,revision:row.revision,category:'basic',until:'forever',...over}),facts=()=>f.store.sharedFacts(f.handle).map(x=>[x.text,x.sourceMemoryId,x.sourceRevision]);
   say(1,'所有角色都记住我喜欢蓝色。我周五去复诊，这件事仅限你知道。');const visit=await f.call('remember',{kind:'semantic',statement:'用户周五去复诊。',expiresAt:'2099-01-02T00:00:00Z'}),blue=await f.call('remember',{kind:'semantic',statement:'用户喜欢蓝色。'});
-  await assert.rejects(share(visit),/没有同意/);assert.equal(asked.length,1);assert(asked[0].includes('用户周五去复诊。')&&asked[0].includes('2099'),asked[0]);assert.deepEqual(facts(),[]);assert(asked[0].includes('“所有角色都记住我喜欢蓝色。我周五去复诊，这件事仅限你知道。”'),'the Owner sees what was said');
+  await assert.rejects(share(visit),/Owner 拒绝了/);assert.equal(asked.length,1);assert(asked[0].includes('用户周五去复诊。')&&asked[0].includes('2099'),asked[0]);assert.deepEqual(facts(),[]);assert(asked[0].includes('“所有角色都记住我喜欢蓝色。我周五去复诊，这件事仅限你知道。”'),'the Owner sees what was said');
   answer='allowed-once';const fact=await share(blue);assert.match(asked[1],/用户喜欢蓝色。/);assert.match(asked[1],/撤回/);assert.deepEqual(facts(),[['用户喜欢蓝色。',blue.id,1]]);
   assert.equal((await share(blue)).id,fact.id);assert.equal(asked.length,2,'not asked twice for what is already shared');
   // What is checked after the answer is what was shown before it.
@@ -117,8 +117,8 @@ test('the share tool asks the Owner about exactly this memory, with the end the 
   }
   asked.length=3;
   await assert.rejects(share(visit),/Revision/);await assert.rejects(share(blue,{revision:9}),/Revision conflict/);await assert.rejects(share(blue,{category:'secret'}),/category/i);assert.equal(asked.length,3,'nothing is asked for what cannot be shared');
-  say(8,'所有角色都记住：用户住在杭州');const home=await f.call('remember',{kind:'semantic',statement:'用户住在杭州。'});const day=new Date(Date.now()+86400000).toISOString();assert.equal((await share(home,{until:day})).expiresAt,day);assert.equal(asked.length,4,'the plainest request is asked about too');assert(asked[3].includes(new Date(day).toLocaleString('zh-CN')));
-  const hour=new Date(Date.now()+3600000).toISOString();assert.equal((await share(home,{until:hour})).expiresAt,hour);assert.equal(asked.length,4,'an earlier end is not asked about');answer='rejected';await assert.rejects(share(home),/没有同意/);assert.equal(asked.length,5,'a later one is');
+  say(8,'所有角色都记住：用户住在杭州');const home=await f.call('remember',{kind:'semantic',statement:'用户住在杭州。'});const day=new Date(Date.now()+86400000).toISOString();assert.equal((await share(home,{until:day})).expiresAt,day);assert.equal(asked.length,4,'the plainest request is asked about too');assert(asked[3].includes(new Date(day).toLocaleString('zh-CN',{dateStyle:'full',timeStyle:'medium'})));
+  const hour=new Date(Date.now()+3600000).toISOString();assert.equal((await share(home,{until:hour})).expiresAt,hour);assert.equal(asked.length,4,'an earlier end is not asked about');answer='rejected';await assert.rejects(share(home),/Owner 拒绝了/);assert.equal(asked.length,5,'a later one is');
   assert.equal(f.store.sharedFacts(f.handle).find(x=>x.sourceMemoryId===home.id).expiresAt,hour);await assert.rejects(share(home,{until:'明天'}),/until must be/);
   assert.equal((await f.call('unshare',{id:fact.id})).revoked,true);
  }finally{f.store.close();}

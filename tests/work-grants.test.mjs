@@ -51,7 +51,7 @@ test('approved once, the folder is writable until the grant ends', async t => {
   w.clock.now += 1; work.sync(agent); assert.deepEqual(writable(w), []);
 });
 
-const shownEnd = w => { const [, y, m, d, h, min, sec] = /到 (\d+)\/(\d+)\/(\d+) (\d+):(\d+):(\d+) 为止/.exec(w.asked.at(-1).reason).map(Number); return new Date(y, m - 1, d, h, min, sec).toISOString(); };
+const shownEnd = w => { const [, y, m, d, h, min, sec] = /到 (\d+)年(\d+)月(\d+)日星期. (\d+):(\d+):(\d+) 为止/.exec(w.asked.at(-1).reason).map(Number); return new Date(y, m - 1, d, h, min, sec).toISOString(); };
 
 test('a grant ends at the moment the Owner was shown, however long the answer took', async t => {
   const w = world(t), work = w.start(), agent = w.agent('s1'), start = w.clock.now += 345; w.current.add('s1');
@@ -82,7 +82,7 @@ test('several folders: one that is not granted is asked for, the earliest end is
 
 test('a grant given back while a new question is open stays given back unless the new one is approved', async t => {
   const w = world(t), work = w.start(), agent = w.agent('s1'); w.current.add('s1'); await work.request(agent, {purpose: 'x', folders: [w.docs], hours: 1}, {});
-  w.meanwhile = () => work.release(agent, {}); w.answer = 'rejected'; assert.equal((await work.request(agent, {purpose: 'x', folders: [w.docs], hours: 9}, {})).status, 'rejected'); assert.deepEqual([writable(w), w.open().active()], [[], []]);
+  w.meanwhile = () => work.release(agent, {}); w.answer = 'rejected'; const no = await work.request(agent, {purpose: 'x', folders: [w.docs], hours: 9}, {}); assert.equal(no.status, 'rejected'); assert.match(no.note, /^Owner 拒绝了，所以没有授权/); assert.deepEqual([writable(w), w.open().active()], [[], []]);
 });
 
 test('any other answer grants and stores nothing', async t => {
@@ -212,5 +212,5 @@ test('a file tool may not ask for full access where a folder grant would do', as
   assert.equal(work.escalationDenied(agent, {name: 'bash', arguments: {command: 'x', sandbox_permissions: 'danger-full-access'}}), undefined);
   assert.equal(work.escalationDenied(agent, {name: 'read', arguments: {file_path: path.join(w.docs, 'a'), sandbox_permissions: 'danger-full-access'}}), undefined, 'a grant is for writing');
   assert.equal(work.escalationDenied(w.agent('stranger'), {name: 'write', arguments: {file_path: path.join(w.docs, 'a'), sandbox_permissions: 'danger-full-access'}}), undefined);
-  w.answer = 'cancelled'; assert.match((await work.request(agent, {purpose: 'x', folders: [w.docs]}, {})).note, /不要改用其他办法/);
+  w.answer = 'cancelled'; assert.match((await work.request(agent, {purpose: 'x', folders: [w.docs]}, {})).note, /^没有得到 Owner 的回答，所以没有授权.*不要改用其他办法/);
 });

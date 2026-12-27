@@ -48,13 +48,12 @@ export function options(input={}) {
   return Object.freeze(result);
 }
 
-// A drafted hang-on is one short plain line. Digits, links and Markdown are
-// rejected so a model cannot invent progress, ETAs or formatted content.
+// A drafted hang-on is one short line. What it says is asked for in the prompt,
+// not checked here: a list of forbidden characters also refused honest lines.
 export function hangOnLine(text) {
   if(typeof text!=='string')return null;
   const line=text.replace(/\s+/gu,' ').trim().replace(/^["'“”‘’「」『』]+|["'“”‘’「」『』]+$/gu,'').trim();
-  if(!line||[...line].length>60||/[`#*_~\[\]<>|{}]|https?:\/\/|[0-9０-９%％]/u.test(line))return null;
-  return line;
+  return line&&[...line].length<=60?line:null;
 }
 
 // Only committed text is segmented. Markdown blocks and inline constructs are

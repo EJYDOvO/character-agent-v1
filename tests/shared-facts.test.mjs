@@ -115,13 +115,13 @@ test('no wording in the chat shares anything: the Owner sees text, audience and 
   const ask = value => async text => { asked.push(text); return value; }, input = text => ({origin: 'direct_user', receivedAt: Date.now(), sessionId: 's', eventSeq: 1, messageId: 'q', text});
   // Limits, conditions, exceptions, denials, several facts, and the plainest request there is.
   for (const statement of ['我在杭州限时共享一天', '本周我在上海', '我出差到周五截止', '永久记住我喜欢蓝色', '我住院时才能说我对花生过敏', '除了 Boris 都可以知道我喜欢蓝色', '我不想让人知道我周五去复诊', '我喜欢蓝色我周五去复诊', '我喜欢蓝色']) {
-    asked.length = 0; await assert.rejects(sharePermission(input('所有角色都记住：' + statement), {...memory, statement}, ask('rejected')), /没有同意/, statement); assert.equal(asked.length, 1, statement); assert(asked[0].includes(statement) && asked[0].includes('你的全部角色') && asked[0].includes('长期有效') && asked[0].includes('不会自动生效'), statement);
+    asked.length = 0; await assert.rejects(sharePermission(input('所有角色都记住：' + statement), {...memory, statement}, ask('rejected')), /Owner 拒绝了/, statement); assert.equal(asked.length, 1, statement); assert(asked[0].includes(statement) && asked[0].includes('你的全部角色') && asked[0].includes('长期有效') && asked[0].includes('不会自动生效'), statement);
     assert(!asked[0].includes('你刚才说的是'), 'the request is nothing but this text');
   }
-  for (const value of ['cancelled', 'unavailable', undefined]) await assert.rejects(sharePermission(input('x'), memory, ask(value)), /没有同意/, String(value));
+  for (const value of ['cancelled', 'unavailable', undefined]) await assert.rejects(sharePermission(input('x'), memory, ask(value)), e => /没有得到 Owner 的回答/.test(e.message) && !e.message.includes('拒绝'), `${value}: no answer is not a refusal`);
   asked.length = 0; const given = await sharePermission(input('这周之内让大家知道我对花生过敏'), memory, ask('allowed-once'), {until: end, category: 'basic'});
   assert.deepEqual([given.origin, given.channel, given.quote, given.grant], ['direct_user', 'native-approval', asked[0], {memoryId: 'm', revision: 2, statement: '我对花生过敏', category: 'basic', until: end}]);
-  assert(asked[0].includes(new Date(end).toLocaleString('zh-CN')) && !asked[0].includes('长期有效')); assert(asked[0].includes('“这周之内让大家知道我对花生过敏”'), 'other words of the Owner are shown beside the proposal');
+  assert(asked[0].includes(new Date(end).toLocaleString('zh-CN', {dateStyle: 'full', timeStyle: 'medium'})) && /星期/.test(asked[0]) && !asked[0].includes('长期有效')); assert(asked[0].includes('“这周之内让大家知道我对花生过敏”'), 'other words of the Owner are shown beside the proposal');
   await assert.rejects(sharePermission(input('所有角色都记住：我对花生过敏'), memory), /\/character\//, 'without an approval there is still the page');
 });
 
