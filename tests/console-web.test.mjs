@@ -184,14 +184,25 @@ test('the task view lists the folders the character may write and withdraws one 
   const without = await page(); await without.nav('任务'); assert(!without.text().includes('可写文件夹')); assert.equal(without.notice(), '');
 });
 
-test('the task view shows what the character would ask about, says that nothing is sent, and cancels after a second click', async () => {
-  const intent = (id, over) => ({id, revision: 2, topic: '话题' + id, status: 'pending', dueAt: '2026-12-27T07:00:00Z', expiresAt: '2026-12-28T07:00:00Z', attempts: 0, lastReason: null, checkedAt: null, ...over});
-  let intents = [intent('late', {dueAt: '2026-12-29T07:00:00Z', topic: EVIL}), intent('soon', {attempts: 1, lastReason: 'quiet_hours', checkedAt: '2026-12-27T07:00:00Z'}), ...Array.from({length: 12}, (_, i) => intent('old' + i, {status: 'fired', lastReason: 'ok', checkedAt: '2026-12-20T07:00:00Z'}))], unreadable = false;
-  const api = {list: () => ({unreadable, intents}), cancel: () => { intents = []; return {unreadable, intents}; }};
+test('the task view shows what the character wants to ask about and what it sent, and cancels after a second click', async () => {
+  const settings = {mode: 'natural', quietFrom: '23:00', quietTo: '08:00', dailyLimit: 2, minIntervalHours: 4};
+  const intent = (id, over) => ({id, revision: 2, topic: '话题' + id, note: '', text: null, sentAt: null, status: 'pending', dueAt: '2026-12-27T07:00:00Z', expiresAt: '2026-12-28T07:00:00Z', attempts: 0, lastReason: null, checkedAt: null, ...over});
+  let intents = [intent('late', {dueAt: '2026-12-29T07:00:00Z', topic: EVIL}), intent('soon', {attempts: 1, lastReason: 'quiet_hours', checkedAt: '2026-12-27T07:00:00Z'}), ...Array.from({length: 12}, (_, i) => intent('old' + i, {status: 'sent', lastReason: i ? 'ok' : 'unknown', text: '问候' + i + EVIL, sentAt: '2026-12-20T07:00:00Z', checkedAt: '2026-12-20T07:00:00Z'}))], unreadable = false;
+  const api = {list: () => ({unreadable, settings, intents}), cancel: () => { intents = []; return {unreadable, settings, intents}; }};
   const p = await page({'/character-attention/api': api}); await p.nav('任务');
-  const text = p.text(); for (const want of [EVIL, '不会主动发消息', '在休息时段', '当时会联系你', '话题old11']) assert(text.includes(want), want);
+  const text = p.text(); for (const want of [EVIL, '自然：每天最多 2 次', '在休息时段', '已经问过你', '话题old11', '问候11' + EVIL]) assert(text.includes(want), want);
   assert(text.indexOf('话题soon') < text.lastIndexOf(EVIL), 'the nearest first'); assert(!text.includes('话题old1 ') && !text.includes('话题old0'), 'only the last ten that ended');
   await p.click('不用关心'); assert(!p.calls.some(c => c.operation === 'cancel')); await p.click('确定不用');
   assert.deepEqual(p.calls.filter(c => c.operation === 'cancel'), [{path: '/character-attention/api', operation: 'cancel', id: 'soon', revision: 2}]); assert(p.text().includes('还没有。聊到以后的安排时'));
   unreadable = true; await p.nav('任务'); assert(p.text().includes('读不出来')); const without = await page(); await without.nav('任务'); assert(!without.text().includes('想关心的事'));
+});
+
+test('how often the character may write is saved from the task view, with its own numbers only when chosen', async () => {
+  const settings = {mode: 'natural', quietFrom: '23:00', quietTo: '08:00', dailyLimit: 2, minIntervalHours: 4};
+  const p = await page({'/character-attention/api': {list: () => ({unreadable: false, settings, intents: []}), settings: request => { if (request.quietFrom === '01:00') throw Error('Invalid request'); return {}; }}}); await p.nav('任务');
+  const control = label => p.document.body.all(n => n.attributes['aria-label'] === label)[0], form = () => p.document.body.all(n => n.tagName === 'form')[0], saved = () => p.calls.filter(c => c.operation === 'settings').at(-1);
+  assert.deepEqual(['休息开始', '休息结束', '每天最多几次', '至少间隔几小时'].map(l => control(l).value), ['23:00', '08:00', '2', '4']);
+  control('主动联系').value = 'low'; await form().fire('submit'); assert.deepEqual(saved(), {path: '/character-attention/api', operation: 'settings', mode: 'low', quietFrom: '23:00', quietTo: '08:00'}); assert.match(p.notice(), /已保存/);
+  control('主动联系').value = 'custom'; await control('主动联系').fire('change'); control('每天最多几次').value = '3'; await form().fire('submit');
+  assert.deepEqual(saved(), {path: '/character-attention/api', operation: 'settings', mode: 'custom', quietFrom: '23:00', quietTo: '08:00', dailyLimit: 3, minIntervalHours: 4});
 });

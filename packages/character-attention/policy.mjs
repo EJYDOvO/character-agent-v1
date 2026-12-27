@@ -1,7 +1,7 @@
 // Whether the character would contact the Owner about one intent now. Pure:
-// everything it knows is in its arguments, so the same rules decide a record
-// today and a real message later.
-const MINUTE = 60000, DAY_MINUTES = 1440;
+// everything it knows is in its arguments, so the same rules decide before the
+// model is asked and again when the message is handed over.
+const MINUTE = 60000, DAY_MINUTES = 1440, DAY = DAY_MINUTES * MINUTE;
 
 const formats = new Map();
 function wall(ms, timeZone) {
@@ -32,8 +32,10 @@ export function sameTopic(a, b) {
 /**
  * @param {{status: string, topic: string, dueAt: string, expiresAt: string}} intent
  * @param {{now: number, timeZone: string, quiet: {from: string, to: string} | null, lastInputAt: number | null, contacts: number[],
- *   refusedTopics: string[], dailyLimit: number, minIntervalMs: number, quietAfterTalkMs: number, maxUnanswered: number}} context
- *   contacts: when the Owner was contacted before; lastInputAt: when the Owner last wrote
+ *   refusedTopics: string[], dailyLimit: number, minIntervalMs: number, quietAfterTalkMs: number, maxUnanswered: number,
+ *   silent?: boolean, busy?: boolean, refusedAt?: number}} context
+ *   contacts: when the Owner was contacted before; lastInputAt: when the Owner last wrote;
+ *   silent: the Owner wants no contacts; busy: the character is working; refusedAt: when QQ last refused one
  * @returns {{allow: boolean, reason: string, retryAt?: number}} no retryAt: this intent is over
  */
 export function evaluate(intent, context) {
@@ -42,8 +44,12 @@ export function evaluate(intent, context) {
   if (now >= Date.parse(intent.expiresAt)) return no('expired');
   if (context.refusedTopics.some(topic => sameTopic(topic, intent.topic))) return no('topic_refused');
   if (now < Date.parse(intent.dueAt)) return no('not_due', Date.parse(intent.dueAt));
+  // Changing the setting clears the wait.
+  if (context.silent) return no('silent', now + 15 * MINUTE);
   if (quiet && inside(wall(now, timeZone).minute, minuteOf(quiet.from), minuteOf(quiet.to))) return no('quiet_hours', nextAt(now, minuteOf(quiet.to), timeZone));
+  if (context.busy) return no('busy', now + 5 * MINUTE);
   if (lastInputAt !== null && now - lastInputAt < context.quietAfterTalkMs) return no('recent_conversation', lastInputAt + context.quietAfterTalkMs);
+  if (context.refusedAt && now - context.refusedAt < DAY) return no('platform_refused', context.refusedAt + DAY);
   // Only the Owner's next message ends this one; look again now and then.
   if (contacts.filter(time => lastInputAt === null || time > lastInputAt).length >= context.maxUnanswered) return no('unanswered', now + 15 * MINUTE);
   const today = wall(now, timeZone).day;

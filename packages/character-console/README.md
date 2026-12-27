@@ -9,7 +9,7 @@
 | 页面 | 内容 | 数据来自 |
 |---|---|---|
 | 概览 | Host、QQ、角色、任务数、异常投递、最近 7 天用量 | 本插件 `/character/api` |
-| 任务 | 每个长期任务的状态、下次和最近一次执行；角色想关心的事，可以取消；已批准的可写文件夹，可以收回 | 本插件、`/character-attention/api`、`/character-work/api` |
+| 任务 | 每个长期任务的状态、下次和最近一次执行；角色想关心的事和已经发出的主动消息，可以取消，也可以改频率；已批准的可写文件夹，可以收回 | 本插件、`/character-attention/api`、`/character-work/api` |
 | 记忆 | 分层查看、搜索、来源；`inspector.writable: true` 时可以共享和撤回，其余只能查看 | `/memory-inspector/api` |
 | 角色 | 角色列表，确认后切换 | `/character-manager/api` |
 

@@ -6,16 +6,17 @@ const REFRESH_MS = 30000, PAGE = 20, USAGE_DAYS = 7;
 const UNAVAILABLE = {not_loaded: '未启用', failed: '读取失败', timeout: '读取超时'};
 const CONNECTION = {ready: '已连接', connecting: '正在连接', disconnected: '已断开，等待重连', detached: '未接入', unknown: '状态未知'};
 const DELIVERY = {unknown: '结果未知', partial: '只发出一部分', 'not-sent': '没有发出', pending: '长时间没有发出'};
-const EVENTS = {scheduled_reminder: '提醒', task_activity: '任务进度', task_completed: '任务结果'};
+const EVENTS = {scheduled_reminder: '提醒', task_activity: '任务进度', task_completed: '任务结果', proactive_message: '主动联系'};
 const TASK = {running: '运行中', active: '等待下次', paused: '已暂停', ended: '已结束', cancelled: '已取消', failed: '创建失败', creating: '正在创建', schedule_mismatch: '计划不一致'};
 const RUN = {running: '运行中', completed: '已完成', failed: '失败', interrupted: '已中断', needs_review: '需要检查', cancelled: '已取消', unrecorded: '没有记录'};
-const INTENT = {pending: '等待', fired: '当时会联系你', dropped: '已放弃', cancelled: '已取消', expired: '已过期'};
+const INTENT = {pending: '等待', sending: '正在发', sent: '已经问过你', not_sent: 'QQ 没有接受', fired: '当时会联系你', dropped: '已放弃', cancelled: '已取消', expired: '已过期'};
 const HANDED = {running: '进行中', finished: '已结束', failed: '失败', cancelled: '已停止', interrupted: '已中断'};
 const RUNS = {background: '后台任务', executor: '执行者'};
 const CHECKED = {passed: '核对通过', failed: '核对未通过'};
-const WHY = {quiet_hours: '在休息时段', recent_conversation: '刚聊过', unanswered: '前几次还没有回应', daily_limit: '当天次数已满', min_interval: '离上次太近'};
+const MODE = {silent: '静默：不主动联系', low: '低频：每天最多 1 次', natural: '自然：每天最多 2 次', active: '活跃：每天最多 4 次', custom: '自定义'};
+const WHY = {silent: '现在是静默', busy: '它正在忙', model_later: '它想晚点再问', model_failed: '模型没有给出答案，稍后再试', not_delivered: '当时发不出去，稍后再试', platform_refused: 'QQ 最近没有接受主动消息，停一天', quiet_hours: '在休息时段', recent_conversation: '刚聊过', unanswered: '前几次还没有回应', daily_limit: '当天次数已满', min_interval: '离上次太近'};
 const USE = {chat: '聊天', task: '长期任务', visitor: '其他账号', other: '未归属'};
-const PURPOSE = {'memory-extraction': '记忆整理', 'memory-consolidation': '记忆整理', 'interaction-hang-on': '提示和插话判断', 'interaction-judge': '提示和插话判断'};
+const PURPOSE = {'memory-extraction': '记忆整理', 'memory-consolidation': '记忆整理', 'attention-contact': '主动联系', 'interaction-hang-on': '提示和插话判断', 'interaction-judge': '提示和插话判断'};
 const LAYERS = [['l1', 'L1 经历'], ['l2', 'L2 长期'], ['l3', 'L3 核心']];
 const CATEGORY = {basic: '基本情况', preference: '长期偏好', work: '工作资料'};
 const MEMORY_WORDS = {interaction: '互动经历', task_result: '任务结果', semantic: '语义事实', episodic: '经历记忆', procedural: '操作方法', active: '有效', confirmed: '已确认', supported: '有证据支持', uncertain: '待确认',
@@ -103,21 +104,40 @@ export function start({document, fetch, setInterval, clearInterval}) {
 
   async function tasks() { return [await taskList(), await attention(), await work()]; }
 
-  // What the character would ask about later. Nothing is sent yet; the page says so.
+  // What the character wants to ask about later, what it did, and how often it may.
   async function attention() {
     let list;
     try { list = await call(ATTENTION, 'list'); } catch (error) { if (error instanceof Disabled) return null; throw error; }
-    const waiting = list.intents.filter(i => i.status === 'pending').sort((a, b) => (a.dueAt < b.dueAt ? -1 : 1));
-    const ended = list.intents.filter(i => i.status !== 'pending').slice(-10).reverse();
-    return [el('h2', {}, '想关心的事'), el('p', {class: 'muted'}, '目前只记录判断结果，不会主动发消息。'),
+    const live = i => i.status === 'pending' || i.status === 'sending', waiting = list.intents.filter(live).sort((a, b) => (a.dueAt < b.dueAt ? -1 : 1));
+    const ended = list.intents.filter(i => !live(i)).slice(-10).reverse();
+    return [el('h2', {}, '想关心的事'), !list.unreadable && contactSettings(list.settings),
       list.unreadable && el('p', {class: 'bad'}, '这份记录读不出来，现在不做判断。'),
       !list.unreadable && !list.intents.length && el('p', {}, '还没有。聊到以后的安排时，角色会记在这里。'),
       [...waiting, ...ended].map(intent => {
         const box = el('div', {}), open = intent.status === 'pending';
         return el('article', {class: 'item'}, el('div', {class: 'row'}, el('h3', {}, intent.topic), el('span', {class: 'tag'}, word(INTENT, intent.status))),
           el('div', {class: 'row'}, muted(`${time(intent.dueAt)} 起，${time(intent.expiresAt)} 前有效`), open && button('不用关心', () => askThen(box, '取消后角色不再关心这件事。', [['确定不用', 'cancel', {id: intent.id, revision: intent.revision}]], {path: ATTENTION, view: 'tasks'}))),
+          intent.note && el('p', {class: 'text'}, intent.note), intent.text && el('p', {class: 'text'}, `${time(intent.sentAt)}：${intent.text}${intent.lastReason === 'unknown' ? '（回执不明，可能没有收到）' : ''}`),
           intent.checkedAt && open && muted(`${time(intent.checkedAt)} 看过：${word(WHY, intent.lastReason)}`), box);
       })];
+  }
+
+  // Shown and saved together; the numbers count only with `custom`.
+  function contactSettings(now) {
+    const field = (label, input) => el('label', {}, muted(label), ' ', input), clock = (label, value) => el('input', {type: 'time', 'aria-label': label, value, required: true});
+    const amount = (label, value, min, max) => el('input', {type: 'number', 'aria-label': label, value: String(value), min: String(min), max: String(max), step: '1', required: true});
+    const from = clock('休息开始', now.quietFrom), to = clock('休息结束', now.quietTo), daily = amount('每天最多几次', now.dailyLimit || 2, 1, 20), hours = amount('至少间隔几小时', now.minIntervalHours, 0, 72);
+    const own = el('span', {class: 'row', hidden: now.mode !== 'custom'}, field('每天最多', daily), field('至少隔几小时', hours));
+    const mode = el('select', {'aria-label': '主动联系', onchange: () => { own.hidden = mode.value !== 'custom'; }}, Object.entries(MODE).map(([value, label]) => el('option', {value, selected: value === now.mode}, label)));
+    const save = async event => {
+      event.preventDefault();
+      try {
+        await call(ATTENTION, 'settings', {mode: mode.value, quietFrom: from.value, quietTo: to.value, ...(mode.value === 'custom' ? {dailyLimit: Number(daily.value), minIntervalHours: Number(hours.value)} : {})});
+        asking = false; await open('tasks'); notice('已保存。');
+      } catch (error) { notice(error.message); }
+    };
+    return el('form', {class: 'item', onsubmit: save, onchange: () => { asking = true; }}, el('div', {class: 'row'}, field('主动联系', mode), own), el('div', {class: 'row'}, field('休息', from), field('到', to), el('button', {type: 'submit'}, '保存')),
+      el('p', {class: 'muted'}, '到时角色还会再判断一次该不该问，不一定会发。两次没有回应就停到你下次说话。提醒和任务通知不受这里影响。'));
   }
 
   // Folders the Owner lets the character write. Withdrawing is the only change made here.

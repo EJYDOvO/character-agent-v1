@@ -1,4 +1,4 @@
-// Attention intents: when the character would have contacted the Owner, and why not. Nothing here sends.
+// Attention intents: when the character contacts the Owner on its own, and why not. The model and QQ are stand-ins.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,6 +8,7 @@ import {evaluate, sameTopic} from '../packages/character-attention/policy.mjs';
 import {Intents} from '../packages/character-attention/intents.mjs';
 import {AttentionService} from '../packages/character-attention/service.mjs';
 import {rulesOf} from '../packages/character-attention/index.mjs';
+import {decider, readDecision, transcript} from '../packages/character-attention/contact.mjs';
 
 const at = text => Date.parse(text), iso = ms => new Date(ms).toISOString();
 const RULES = {timeZone: 'Asia/Shanghai', quiet: {from: '23:00', to: '08:00'}, dailyLimit: 2, minIntervalMs: 4 * 3600000, quietAfterTalkMs: 30 * 60000, maxUnanswered: 2};
@@ -61,51 +62,143 @@ test('topics are compared by what they name', () => {
   assert(sameTopic('前任', '前任 的近况')); assert(sameTopic('Job Interview', 'job interview')); assert(!sameTopic('体检', '面试')); assert(!sameTopic('病', '病历整理'), 'one character names too much');
 });
 
+test('silence, a working character and a refusal by QQ hold a contact back', () => {
+  const now = '2030-01-02T07:00:00Z', n = at(now), check = over => evaluate(intent(), context(now, over));
+  assert.deepEqual([check({silent: true}).reason, check({busy: true}).reason], ['silent', 'busy']);
+  const refused = check({refusedAt: n - 3600000}); assert.deepEqual([refused.reason, iso(refused.retryAt)], ['platform_refused', '2030-01-03T06:00:00.000Z']);
+  assert.equal(check({refusedAt: n - 24 * 3600000}).allow, true); assert.equal(evaluate(intent(), context('2030-01-04T07:00:00Z', {silent: true})).reason, 'expired', 'silence does not keep it alive');
+});
+
 function world(t, {characterId = 'a'} = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'attention-')); t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
   const clock = {now: at('2030-01-01T04:00:00Z')}, file = path.join(dir, 'attention.json');
-  const w = {dir, file, clock, input: {messageId: 'm1', origin: 'direct_user', text: '明天下午面试'}};
+  const w = {dir, file, clock, input: {messageId: 'm1', origin: 'direct_user', text: '明天下午面试'}, asked: [], delivered: [], rows: new Map(), attached: true, busy: false};
   w.agent = {session: {header: {id: 's1'}}};
-  w.start = (id = characterId) => new AttentionService({intents: new Intents({file, characterId: id, now: () => clock.now}), rules: RULES,
+  w.answer = {action: 'send', text: '面试怎么样？'}; w.platform = 'sent';
+  // The Outbox as attention sees it: a row is handed over only while the check still allows it.
+  w.port = allowed => ({attached: () => w.attached, status: id => w.rows.get(id) ?? null, close() {},
+    withdraw(id) { if (w.rows.get(id) !== 'pending') return false; w.rows.set(id, 'cancelled'); return true; },
+    async send({eventId, text}) {
+      w.rows.set(eventId, 'pending'); await w.beforeSending?.();
+      if (w.crash) throw Error('process ended');
+      if (allowed(eventId) && w.platform !== 'pending') { w.rows.set(eventId, w.platform); if (w.platform !== 'not-sent') w.delivered.push(text); }
+      return w.rows.get(eventId);
+    }});
+  w.start = (id = characterId, rules = RULES) => new AttentionService({intents: new Intents({file, characterId: id, now: () => clock.now}), rules, open: w.port, busy: () => w.busy,
+    decide: async item => { w.asked.push(item); const answer = typeof w.answer === 'function' ? await w.answer(item) : w.answer; if (answer instanceof Error) throw answer; return answer; },
     identity: {forSession(session) { if (session !== 's1') throw Error('Unauthorized'); return {sessionId: session}; }, latestInput: () => w.input}});
   w.add = (service, over = {}) => service.act(w.agent, {action: 'add', topic: '面试', due_at: '2030-01-02T15:00:00+08:00', ...over});
-  w.to = (service, time) => { clock.now = at(time); service.check(); };
+  w.to = (service, time) => { clock.now = at(time); return service.check(); };
+  w.seen = service => service.list().map(i => `${i.topic}:${i.status}:${i.lastReason}`);
   return w;
 }
+const DUE = '2030-01-02T07:00:30Z';
 
-test('an intent is noted with the message it came from, fires once and says what would have happened', t => {
-  const w = world(t), service = w.start(), {intent: added} = w.add(service);
-  assert.deepEqual([added.topic, added.status, added.dueAt, added.expiresAt, added.revision], ['面试', 'pending', '2030-01-02T07:00:00.000Z', '2030-01-03T07:00:00.000Z', 1]);
+test('an intent is noted with the message it came from and becomes one message at its time', async t => {
+  const w = world(t), service = w.start(), {intent: added} = w.add(service, {note: '第二轮，\n有点紧张'});
+  assert.deepEqual([added.topic, added.note, added.status, added.dueAt, added.expiresAt, added.revision], ['面试', '第二轮， 有点紧张', 'pending', '2030-01-02T07:00:00.000Z', '2030-01-03T07:00:00.000Z', 1]);
   const stored = JSON.parse(fs.readFileSync(w.file, 'utf8')); assert.equal(stored.intents[0].evidenceId, 'm1'); assert(!JSON.stringify(stored).includes('明天下午'), 'the message itself is not copied');
-  w.to(service, '2030-01-02T06:59:00Z'); assert.equal(service.list()[0].status, 'pending'); assert.equal(service.list()[0].attempts, 0, 'waiting for the time is not an attempt');
-  w.to(service, '2030-01-02T07:00:30Z'); assert.deepEqual([service.list()[0].status, service.list()[0].lastReason, service.list()[0].attempts], ['fired', 'ok', 1]);
-  const again = w.start(); w.to(again, '2030-01-02T07:01:30Z'); assert.deepEqual([again.list()[0].status, again.list()[0].attempts], ['fired', 1], 'a restart does not repeat it');
+  await w.to(service, '2030-01-02T06:59:00Z'); assert.deepEqual([w.seen(service), w.asked.length], [['面试:pending:null'], 0], 'before its time no model is asked');
+  await w.to(service, DUE); assert.deepEqual([w.seen(service), w.delivered, service.list()[0].text], [['面试:sent:ok'], ['面试怎么样？'], '面试怎么样？']);
+  assert.deepEqual([w.asked[0].topic, w.asked[0].note], ['面试', '第二轮， 有点紧张']);
+  for (let i = 0; i < 3; i++) await w.to(w.start(), `2030-01-02T07:0${i + 2}:00Z`);
+  assert.deepEqual([w.delivered.length, w.asked.length], [1, 1], 'three restarts repeat nothing');
 });
 
-test('cancelled, expired and switched-away intents never fire', t => {
+test('cancelled, silent, resting, expired and switched-away: no model, no message', async t => {
   const w = world(t), service = w.start(), one = w.add(service).intent;
-  service.act(w.agent, {action: 'cancel', id: one.id, revision: 1}); w.to(service, '2030-01-02T07:01:00Z'); assert.equal(service.list()[0].status, 'cancelled');
-  const two = w.add(service, {topic: '体检', due_at: '2030-01-03T15:00:00+08:00'}).intent;
-  const other = w.start('b'); w.to(other, '2030-01-03T07:01:00Z'); assert.deepEqual(other.list(), []);
-  const back = w.start(); w.to(back, '2030-01-09T07:01:00Z'); assert.equal(back.list().find(i => i.id === two.id).status, 'expired');
+  service.act(w.agent, {action: 'cancel', id: one.id, revision: 1}); await w.to(service, DUE);
+  service.act(w.agent, {action: 'mode', mode: 'silent'}); w.add(service, {topic: '搬家', due_at: '2030-01-02T16:00:00+08:00', expires_at: '2030-01-02T18:00:00+08:00'});
+  await w.to(service, '2030-01-02T08:01:00Z'); assert.deepEqual(w.seen(service), ['面试:cancelled:null', '搬家:pending:silent']);
+  await w.to(service, '2030-01-02T10:01:00Z'); assert.deepEqual(w.seen(service), ['面试:cancelled:null', '搬家:expired:expired']);
+  service.act(w.agent, {action: 'mode', mode: 'natural'}); const two = w.add(service, {topic: '体检', due_at: '2030-01-03T23:30:00+08:00'}).intent;
+  await w.to(service, '2030-01-03T15:31:00Z'); assert.equal(w.seen(service).at(-1), '体检:pending:quiet_hours');
+  const other = w.start('b'); await w.to(other, '2030-01-04T02:00:00Z'); assert.deepEqual(other.list(), []);
+  const back = w.start(); await w.to(back, '2030-01-09T07:01:00Z'); assert.equal(back.list().find(i => i.id === two.id).status, 'expired');
+  assert.deepEqual([w.asked.length, w.delivered.length], [0, 0]);
 });
 
-test('a postponed intent waits for its next time and counts one attempt for each look', t => {
+test('the model may put it off or let it go', async t => {
+  const w = world(t), service = w.start(); w.add(service);
+  w.answer = {action: 'later', hours: 3}; await w.to(service, DUE); assert.deepEqual(w.seen(service), ['面试:pending:model_later']);
+  await w.to(service, '2030-01-02T09:59:00Z'); assert.equal(w.asked.length, 1, 'not asked again before that');
+  w.answer = {action: 'drop'}; await w.to(service, '2030-01-02T10:01:00Z'); assert.deepEqual([w.seen(service), w.asked.length, w.delivered.length], [['面试:dropped:model_drop'], 2, 0]);
+});
+
+test('a failing model is asked again at growing intervals, then given up', async t => {
+  const w = world(t), service = w.start('a', {...RULES, quiet: null}); w.add(service, {expires_at: '2030-01-09T00:00:00Z'}); w.answer = Error('no answer');
+  const times = []; for (let now = at(DUE); times.length < 9 && now < at('2030-01-08T00:00:00Z'); now += 60000) { const before = w.asked.length; await w.to(service, iso(now)); if (w.asked.length > before) times.push(now); }
+  assert.deepEqual(times.slice(1).map((x, i) => (x - times[i]) / 60000), [15, 30, 60, 120, 240, 480, 960]); assert.deepEqual([w.seen(service), w.delivered.length], [['面试:dropped:model_failed'], 0]);
+});
+
+test('whatever happens while the model is thinking counts', async t => {
+  const during = async act => { const w = world(t), service = w.start(), {intent: one} = w.add(service); w.answer = () => { act(service, one, w); return {action: 'send', text: '嗨'}; }; await w.to(service, DUE); return [w.seen(service)[0], w.delivered.length]; };
+  assert.deepEqual(await during((s, one, w) => s.act(w.agent, {action: 'cancel', id: one.id, revision: 1})), ['面试:cancelled:ok', 0]);
+  assert.deepEqual(await during((s, one, w) => s.heard(w.clock.now)), ['面试:pending:recent_conversation', 0]);
+  assert.deepEqual(await during((s, one, w) => s.act(w.agent, {action: 'mode', mode: 'silent'})), ['面试:pending:silent', 0]);
+  assert.deepEqual(await during((s, one, w) => s.act(w.agent, {action: 'change', id: one.id, revision: 1, due_at: '2030-01-04T10:00:00+08:00'})), ['面试:pending:null', 0]);
+  assert.deepEqual(await during(s => s.close()), ['面试:pending:ok', 0], 'the character was switched away');
+});
+
+test('the last check is made when the message is handed over', async t => {
+  const w = world(t), service = w.start(); w.add(service); w.beforeSending = () => service.heard(w.clock.now);
+  await w.to(service, DUE); assert.deepEqual([w.seen(service), w.delivered, [...w.rows.values()]], [['面试:pending:not_delivered'], [], ['cancelled']], 'withdrawn, not left waiting');
+  const v = world(t), leaving = v.start(); v.add(leaving); v.beforeSending = () => leaving.close(); await v.to(leaving, DUE); assert.deepEqual(v.delivered, [], 'the character was switched away meanwhile');
+  w.beforeSending = undefined; await w.to(service, '2030-01-02T07:31:30Z'); assert.deepEqual([w.seen(service), w.delivered.length], [['面试:sent:ok'], 1]);
+});
+
+test('a message after a change never takes the number of one that was withdrawn', async t => {
+  const w = world(t), service = w.start(), {intent: one} = w.add(service); w.beforeSending = () => service.heard(w.clock.now); await w.to(service, DUE);
+  w.beforeSending = undefined; service.act(w.agent, {action: 'change', id: one.id, revision: 1, due_at: '2030-01-03T15:00:00+08:00'}); await w.to(service, '2030-01-03T07:01:00Z');
+  assert.deepEqual([...w.rows.values()], ['cancelled', 'sent']);
+});
+
+test('an uncertain delivery counts as sent; a refusal by QQ stops contacts for a day', async t => {
+  const w = world(t), service = w.start(); w.platform = 'unknown'; w.add(service); await w.to(service, DUE); await w.to(service, '2030-01-02T07:02:00Z');
+  assert.deepEqual([w.seen(service), w.asked.length], [['面试:sent:unknown'], 1], 'never sent twice');
+  const v = world(t), second = v.start(); v.platform = 'not-sent'; v.add(second); v.add(second, {topic: '搬家', expires_at: '2030-01-05T00:00:00Z'}); await v.to(second, DUE); await v.to(second, '2030-01-02T07:02:00Z');
+  assert.deepEqual([v.seen(second), v.asked.length], [['面试:not_sent:platform_refused', '搬家:pending:platform_refused'], 1]);
+  v.platform = 'sent'; await v.to(second, '2030-01-03T07:01:00Z'); assert.equal(v.seen(second)[1], '搬家:sent:ok');
+});
+
+test('a process that ends while sending is settled from the Outbox', async t => {
+  for (const [left, status, delivered] of [['sent', '面试:sent:ok', 0], ['unknown', '面试:sent:unknown', 0], ['pending', '面试:sent:ok', 1], [null, '面试:sent:ok', 1]]) {
+    const w = world(t), service = w.start(); w.add(service); w.crash = true;
+    await w.to(service, DUE).catch(() => {}); const id = [...w.rows.keys()][0]; w.crash = false; if (left === null) w.rows.delete(id); else w.rows.set(id, left);
+    const saved = JSON.parse(fs.readFileSync(w.file, 'utf8')); Object.assign(saved.intents[0], {status: 'sending', eventId: id, text: '面试怎么样？', sentAt: DUE}); fs.writeFileSync(w.file, JSON.stringify(saved));
+    const again = w.start(); await w.to(again, '2030-01-02T07:05:00Z'); await w.to(again, '2030-01-02T07:30:00Z');
+    assert.deepEqual([w.seen(again), w.delivered.length], [[status], delivered], String(left));
+  }
+});
+
+test('nothing is asked while QQ is not attached or the character is working', async t => {
+  const w = world(t), service = w.start(); w.add(service); w.attached = false; await w.to(service, DUE); w.attached = true; w.busy = true; await w.to(service, '2030-01-02T07:01:00Z');
+  assert.deepEqual([w.seen(service), w.asked.length], [['面试:pending:busy'], 0]); w.busy = false; await w.to(service, '2030-01-02T07:07:00Z'); assert.equal(w.delivered.length, 1);
+});
+
+test('a postponed intent waits for its next time and counts one attempt for each look', async t => {
   const w = world(t), service = w.start(); w.add(service, {due_at: '2030-01-02T23:30:00+08:00'});
-  w.to(service, '2030-01-02T15:31:00Z'); w.to(service, '2030-01-02T15:32:00Z'); w.to(service, '2030-01-02T23:59:00Z');
+  for (const time of ['2030-01-02T15:31:00Z', '2030-01-02T15:32:00Z', '2030-01-02T23:59:00Z']) await w.to(service, time);
   assert.deepEqual([service.list()[0].status, service.list()[0].lastReason, service.list()[0].attempts], ['pending', 'quiet_hours', 1]);
-  w.to(service, '2030-01-03T00:00:00Z'); assert.equal(service.list()[0].status, 'fired');
+  await w.to(service, '2030-01-03T00:00:00Z'); assert.equal(service.list()[0].status, 'sent');
 });
 
-test('what would have been sent counts against the limits, and an answer lifts them', t => {
+test('one message at a time; an answer lifts the limit on unanswered ones', async t => {
   const w = world(t), service = w.start();
-  for (const [topic, time] of [['甲事', '09:00'], ['乙事', '14:00'], ['丙事', '19:00']]) w.add(service, {topic, due_at: `2030-01-02T${time}:00+08:00`, expires_at: '2030-01-06T00:00:00Z'});
-  const status = topic => { const i = service.list().find(x => x.topic === topic); return i.status + ':' + i.lastReason; };
-  w.to(service, '2030-01-02T01:00:00Z'); w.to(service, '2030-01-02T06:00:00Z'); assert.deepEqual([status('甲事'), status('乙事')], ['fired:ok', 'fired:ok']);
-  w.to(service, '2030-01-02T11:00:00Z'); assert.equal(status('丙事'), 'pending:unanswered');
-  service.heard(w.clock.now + 1000); w.to(service, '2030-01-02T11:05:00Z'); assert.equal(status('丙事'), 'pending:recent_conversation', 'an answer is taken up at the next check');
-  w.to(service, '2030-01-02T12:00:00Z'); assert.equal(status('丙事'), 'pending:daily_limit');
-  const again = w.start(); w.to(again, '2030-01-03T01:00:00Z'); assert.equal(again.list().find(i => i.topic === '丙事').status, 'fired', 'the answer is remembered over a restart');
+  for (const [topic, time] of [['甲事', '09:00'], ['乙事', '09:00'], ['丙事', '14:00']]) w.add(service, {topic, due_at: `2030-01-02T${time}:00+08:00`, expires_at: '2030-01-06T00:00:00Z'});
+  const status = topic => w.seen(service).find(x => x.startsWith(topic)).slice(3);
+  await w.to(service, '2030-01-02T01:00:00Z'); await w.to(service, '2030-01-02T01:01:00Z'); assert.deepEqual([status('甲事'), status('乙事')], ['sent:ok', 'pending:min_interval']);
+  await w.to(service, '2030-01-02T06:00:00Z'); assert.deepEqual([status('乙事'), w.delivered.length], ['sent:ok', 2]);
+  await w.to(service, '2030-01-02T11:00:00Z'); assert.equal(status('丙事'), 'pending:unanswered');
+  service.heard(w.clock.now + 1000); await w.to(service, '2030-01-02T11:05:00Z'); assert.equal(status('丙事'), 'pending:recent_conversation', 'an answer is taken up at the next check');
+  await w.to(service, '2030-01-02T12:00:00Z'); assert.equal(status('丙事'), 'pending:daily_limit');
+  const again = w.start(); await w.to(again, '2030-01-03T01:00:00Z'); assert.equal(again.list().find(i => i.topic === '丙事').status, 'sent', 'the answer is remembered over a restart');
+});
+
+test('records of the time before contacts were sent do not count as contacts', async t => {
+  const w = world(t); let service = w.start(); w.add(service, {topic: '旧事'}); w.add(service, {expires_at: '2030-01-04T00:00:00Z'});
+  const saved = JSON.parse(fs.readFileSync(w.file, 'utf8')); delete saved.settings; Object.assign(saved.intents[0], {status: 'fired', firedAt: '2030-01-02T06:59:00Z', lastReason: 'ok'}); for (const i of saved.intents) { delete i.note; delete i.asked; } fs.writeFileSync(w.file, JSON.stringify(saved));
+  service = w.start(); await w.to(service, DUE); assert.deepEqual(w.seen(service), ['旧事:fired:ok', '面试:sent:ok']); assert.equal(service.dispatch({operation: 'list'}).settings.mode, 'natural', 'the default');
 });
 
 test('a refused topic is closed, now and for later', t => {
@@ -115,42 +208,81 @@ test('a refused topic is closed, now and for later', t => {
   assert.throws(() => w.add(service, {topic: '前任 近况'}), /不想/); assert.throws(() => w.start().act(w.agent, {action: 'add', topic: '前任', due_at: '2030-01-05T00:00:00Z'}), /不想/);
 });
 
-test('a change needs the current revision and starts the count anew', t => {
-  const w = world(t), service = w.start(), one = w.add(service, {due_at: '2030-01-02T23:30:00+08:00'}).intent; w.to(service, '2030-01-02T15:31:00Z');
+test('a change needs the current revision and starts the count anew', async t => {
+  const w = world(t), service = w.start(), one = w.add(service, {due_at: '2030-01-02T23:30:00+08:00', note: '旧'}).intent; await w.to(service, '2030-01-02T15:31:00Z');
   const now = service.list()[0]; assert.equal(now.revision, 1, 'a check is not a change');
   assert.throws(() => service.act(w.agent, {action: 'change', id: one.id, revision: 7, topic: 'x'}), /Revision conflict/);
   const {intent: changed} = service.act(w.agent, {action: 'change', id: one.id, revision: 1, due_at: '2030-01-04T10:00:00+08:00'});
-  assert.deepEqual([changed.revision, changed.topic, changed.dueAt, changed.expiresAt, changed.attempts, changed.lastReason], [2, '面试', '2030-01-04T02:00:00.000Z', '2030-01-05T02:00:00.000Z', 0, null]);
+  assert.deepEqual([changed.revision, changed.topic, changed.note, changed.dueAt, changed.expiresAt, changed.attempts, changed.lastReason], [2, '面试', '旧', '2030-01-04T02:00:00.000Z', '2030-01-05T02:00:00.000Z', 0, null]);
   service.act(w.agent, {action: 'cancel', id: one.id, revision: 2}); assert.throws(() => service.act(w.agent, {action: 'change', id: one.id, revision: 3, topic: 'x'}), /ended/);
 });
 
 test('bad requests change nothing', t => {
-  const w = world(t), service = w.start(), bad = [{topic: ''}, {topic: 'x'.repeat(101)}, {due_at: '2030-01-02T15:00'}, {due_at: 'tomorrow'}, {due_at: '2029-12-31T00:00:00Z'}, {due_at: '2030-06-01T00:00:00Z'}, {expires_at: '2030-01-02T00:00:00Z'}, {expires_at: '2030-02-02T00:00:00Z'}];
+  const w = world(t), service = w.start(), bad = [{topic: ''}, {topic: 'x'.repeat(101)}, {note: 'x'.repeat(201)}, {note: 5}, {due_at: '2030-01-02T15:00'}, {due_at: 'tomorrow'}, {due_at: '2029-12-31T00:00:00Z'}, {due_at: '2030-06-01T00:00:00Z'}, {expires_at: '2030-01-02T00:00:00Z'}, {expires_at: '2030-02-02T00:00:00Z'}];
   for (const over of bad) assert.throws(() => w.add(service, over), Error, JSON.stringify(over));
   assert.throws(() => service.act(w.agent, {action: 'send'}), /action/); assert.throws(() => service.act({session: {header: {id: 'stranger'}}}, {action: 'list'}), /Unauthorized/);
-  w.input = undefined; assert.throws(() => w.add(service), /Owner/); assert.deepEqual(service.list(), []);
+  for (const mode of ['loud', 'custom', undefined]) assert.throws(() => service.act(w.agent, {action: 'mode', mode}), /mode/);
+  w.input = undefined; assert.throws(() => w.add(service), /Owner/); assert.throws(() => service.act(w.agent, {action: 'mode', mode: 'active'}), /Owner/); assert.deepEqual(service.list(), []);
   w.input = {messageId: 'm', origin: 'direct_user'}; for (let i = 0; i < 50; i++) w.add(service, {topic: '第' + i + '件'}); assert.throws(() => w.add(service, {topic: '再来'}), /50/);
 });
 
-test('an unreadable record is reported and left as it is', t => {
+test('an unreadable record is reported and left as it is', async t => {
   const w = world(t); fs.writeFileSync(w.file, '{broken'); const service = w.start();
-  w.to(service, '2030-01-02T07:01:00Z'); assert.throws(() => w.add(service, {due_at: '2030-01-03T15:00:00+08:00'}), /unreadable/); assert.equal(fs.readFileSync(w.file, 'utf8'), '{broken'); assert.equal(service.dispatch({operation: 'list'}).unreadable, true);
+  await w.to(service, DUE); assert.throws(() => w.add(service, {due_at: '2030-01-03T15:00:00+08:00'}), /unreadable/); assert.equal(fs.readFileSync(w.file, 'utf8'), '{broken'); assert.equal(service.dispatch({operation: 'list'}).unreadable, true);
 });
 
-test('the Owner page reads and cancels, nothing else', t => {
-  const w = world(t), service = w.start(), one = w.add(service).intent;
-  assert.deepEqual(service.dispatch({operation: 'list'}).intents.map(i => Object.keys(i).sort().join()), ['attempts,checkedAt,dueAt,expiresAt,id,lastReason,revision,status,topic']);
-  for (const request of [null, {operation: 'add'}, {operation: 'list', x: 1}, {operation: 'cancel', id: one.id}]) assert.throws(() => service.dispatch(request), /Invalid request/);
+test('the Owner page reads, cancels and sets how often', async t => {
+  const w = world(t), service = w.start('a', {timeZone: 'Asia/Shanghai'}), one = w.add(service).intent, save = settings => service.dispatch({operation: 'settings', ...settings});
+  assert.deepEqual(service.dispatch({operation: 'list'}).intents.map(i => Object.keys(i).sort().join()), ['attempts,checkedAt,dueAt,expiresAt,id,lastReason,note,revision,sentAt,status,text,topic']);
+  assert.deepEqual(service.dispatch({operation: 'list'}).settings, {mode: 'natural', quietFrom: '23:00', quietTo: '08:00', dailyLimit: 2, minIntervalHours: 4});
+  for (const [mode, daily, hours] of [['low', 1, 20], ['active', 4, 2], ['silent', 0, 0]]) { const {settings} = save({mode, quietFrom: '22:00', quietTo: '09:00'}); assert.deepEqual([settings.mode, settings.dailyLimit, settings.minIntervalHours, settings.quietFrom], [mode, daily, hours, '22:00']); }
+  assert.deepEqual(save({mode: 'custom', quietFrom: '00:00', quietTo: '00:00', dailyLimit: 3, minIntervalHours: 1}).settings, {mode: 'custom', quietFrom: '00:00', quietTo: '00:00', dailyLimit: 3, minIntervalHours: 1});
+  for (const request of [null, {operation: 'add'}, {operation: 'list', x: 1}, {operation: 'cancel', id: one.id}, {operation: 'settings', mode: 'custom'}, {operation: 'settings', mode: 'low', quietFrom: '25:00', quietTo: '08:00'},
+    {operation: 'settings', mode: 'custom', quietFrom: '23:00', quietTo: '08:00', dailyLimit: 21, minIntervalHours: 1}, {operation: 'settings', mode: 'custom', quietFrom: '23:00', quietTo: '08:00', dailyLimit: 1.5, minIntervalHours: 1}]) assert.throws(() => service.dispatch(request), /Invalid request/, JSON.stringify(request));
+  assert.equal(w.start().dispatch({operation: 'list'}).settings.mode, 'custom', 'kept over a restart');
   assert.equal(service.dispatch({operation: 'cancel', id: one.id, revision: 1}).intents[0].status, 'cancelled');
+});
+
+test('a new setting is looked at at once', async t => {
+  const w = world(t), service = w.start('a', {timeZone: 'Asia/Shanghai'}); service.act(w.agent, {action: 'mode', mode: 'silent'}); w.add(service); await w.to(service, DUE); assert.equal(w.seen(service)[0], '面试:pending:silent');
+  service.act(w.agent, {action: 'mode', mode: 'low'}); await w.to(service, '2030-01-02T07:01:30Z'); assert.equal(w.seen(service)[0], '面试:sent:ok');
+});
+
+test('the character is told what it said on its own, for three days', async t => {
+  const w = world(t), service = w.start(); assert.equal(service.context(w.agent), ''); w.add(service); await w.to(service, DUE);
+  const text = service.context(w.agent); assert.match(text, /主动/); assert(text.includes('面试怎么样？') && text.includes('1月2日 15:00'), text);
+  assert.equal(service.context({session: {header: {id: 'stranger'}}}), ''); assert.equal(service.context(undefined), '');
+  w.clock.now = at('2030-01-05T07:01:00Z'); assert.equal(service.context(w.agent), '');
+});
+
+test('the answer of the model is taken only in the agreed form', () => {
+  assert.deepEqual(readDecision('{"action":"send","text":" 面试\\n怎么样？ "}'), {action: 'send', text: '面试\n怎么样？'});
+  assert.deepEqual(readDecision('```json\n{"action":"later","hours":2}\n```'), {action: 'later', hours: 2}); assert.deepEqual(readDecision('好的。{"action":"drop"}'), {action: 'drop'});
+  assert.deepEqual([readDecision('{"action":"later"}').hours, readDecision('{"action":"later","hours":999}').hours, readDecision('{"action":"later","hours":-1}').hours], [4, 72, 1]);
+  for (const text of ['', '面试怎么样？', '{"action":"send"}', '{"action":"send","text":"  "}', JSON.stringify({action: 'send', text: 'x'.repeat(301)}), '{"action":"call"}', '{"action":', '[1]']) assert.throws(() => readDecision(text), Error, text);
+});
+
+test('only what the two said to each other is shown to the model', () => {
+  const user = (text, kind = 'user') => ({type: 'user/message', time: 1, data: {source: {kind}, content: [{type: 'text', text}]}}), role = content => ({type: 'assistant/message', time: 2, data: {message: {content}}});
+  const lines = transcript([user('早'), user('SYSTEM', 'runtime-context'), role([{type: 'text', text: '早呀'}, {type: 'tool-call', name: 'bash'}]), role([{type: 'tool-call', name: 'x'}]), {type: 'tool/result', data: {}}, user('长'.repeat(500))]);
+  assert.deepEqual(lines.map(l => [l.who, l.text.length]), [['user', 1], ['character', 2], ['user', 201]]);
+  assert.equal(transcript(Array.from({length: 40}, (_, i) => user('m' + i))).length, 12);
+});
+
+test('the model gets the persona, the matter and the recent talk, and no tools', async () => {
+  const calls = [], stream = chunks => ({async *stream(request) { calls.push(request); yield* chunks; }}), text = value => ({type: 'text-delta', text: value}), stop = {type: 'finish', reason: {kind: 'stop'}};
+  const make = (chunks, over) => decider({llm: stream(chunks), route: () => ({provider: 'p', model: 'm'}), persona: () => 'PERSONA', talk: async () => [{who: 'user', at: at('2030-01-02T01:00:00Z'), text: '下午去面试'}], timeZone: 'Asia/Shanghai', now: () => at(DUE), ...over});
+  const item = {topic: '面试', note: '第二轮', createdAt: '2030-01-01T04:00:00Z', dueAt: '2030-01-02T07:00:00Z'}, signal = new AbortController().signal;
+  assert.deepEqual(await make([text('{"action":"send",'), text('"text":"怎么样？"}'), stop])(item, signal), {action: 'send', text: '怎么样？'});
+  const [request] = calls, body = request.messages[0].content[0].text; assert(request.system.startsWith('PERSONA')); assert.equal(request.tools, undefined); assert.equal(request.sessionId, undefined); assert.equal(request.messages[0].source.kind, 'attention-contact');
+  for (const want of ['面试', '第二轮', '下午去面试', '1月2日 15:00', '1月2日 09:00']) assert(body.includes(want), want);
+  await assert.rejects(make([text('{"action":"drop"}'), {type: 'finish', reason: {kind: 'length'}}])(item, signal), /incomplete/); await assert.rejects(make([{type: 'tool-call-delta'}])(item, signal), /tool/);
+  await make([text('{"action":"drop"}'), stop], {talk: async () => { throw Error('no file'); }})(item, signal); assert(calls.at(-1).messages[0].content[0].text.includes('没有最近的聊天'), 'the talk is a help, not a condition');
+  await assert.rejects(make([stop], {persona: () => { throw Error('no persona'); }})(item, signal), /persona/);
 });
 
 test('rules take known, possible values only', () => {
   const rules = rulesOf({dailyLimit: 4, timeZone: 'Asia/Tokyo'}); assert.deepEqual([rules.dailyLimit, rules.timeZone, rules.maxUnanswered], [4, 'Asia/Tokyo', 2]);
   assert(rulesOf().timeZone, 'the zone of this machine'); assert.equal(rulesOf({quiet: null}).quiet, null);
   for (const change of [{dayLimit: 1}, {dailyLimit: -1}, {dailyLimit: '2'}, {timeZone: 'Mars/Base'}, {quiet: {from: '25:00', to: '08:00'}}, {quiet: 'night'}]) assert.throws(() => rulesOf(change), /Invalid character attention rule/, JSON.stringify(change));
-});
-
-test('the package has no way to send', () => {
-  const dir = new URL('../packages/character-attention/', import.meta.url);
-  for (const name of fs.readdirSync(dir).filter(f => f.endsWith('.mjs'))) assert(!/notify|sendMessage|followup|steer|outbox|agentIO|qqGateway|\.stream\(/i.test(fs.readFileSync(new URL(name, dir), 'utf8')), name);
 });

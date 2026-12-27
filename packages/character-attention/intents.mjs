@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {sameTopic} from './policy.mjs';
 
+const FRESH = {attempts: 0, asked: 0, lastReason: null, checkedAt: null, nextCheckAt: null, eventId: null, text: null, sentAt: null};
 const HOUR = 3600000, DAY = 24 * HOUR;
-const MAX_PENDING = 50, KEEP_ENDED = 100, MAX_REFUSED = 200, MAX_TOPIC = 100, MAX_AHEAD = 90 * DAY, MAX_VALID = 7 * DAY;
+const MAX_PENDING = 50, KEEP_ENDED = 100, MAX_REFUSED = 200, MAX_TOPIC = 100, MAX_NOTE = 200, MAX_AHEAD = 90 * DAY, MAX_VALID = 7 * DAY;
 
 function moment(text, name) {
   // Without an offset the same text means different moments on different machines.
@@ -12,32 +13,36 @@ function moment(text, name) {
   return Date.parse(text);
 }
 
+export const clean = text => text.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').trim();
+// Not over yet: waiting for its time, or a message on its way.
+const open = i => i.status === 'pending' || i.status === 'sending';
+
 export class Intents {
   constructor({file, characterId, now = Date.now}) {
     Object.assign(this, {file, characterId, now, broken: false});
-    this.state = {version: 1, lastInputAt: null, refusedTopics: [], intents: []};
+    this.state = {version: 1, lastInputAt: null, refusedTopics: [], settings: {mode: 'natural'}, intents: []};
     try {
       const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (saved.version !== 1 || !Array.isArray(saved.intents) || !Array.isArray(saved.refusedTopics) || !saved.intents.every(valid)) throw Error('Unknown format');
-      this.state = saved;
+      this.state = {settings: this.state.settings, ...saved};
     } catch (error) { this.broken = error.code !== 'ENOENT'; }
   }
 
   list() { return this.state.intents.filter(i => i.characterId === this.characterId); }
   get(id) { return this.list().find(i => i.id === id); }
 
-  add({topic, dueAt, expiresAt, evidenceId}) {
-    const intent = {id: randomUUID(), characterId: this.characterId, evidenceId, ...this.#checked({topic, dueAt, expiresAt}), status: 'pending', attempts: 0, lastReason: null, checkedAt: null, nextCheckAt: null, firedAt: null, revision: 1};
+  add({topic, note, dueAt, expiresAt, evidenceId}) {
+    const intent = {id: randomUUID(), characterId: this.characterId, evidenceId, createdAt: new Date(this.now()).toISOString(), ...this.#checked({topic, note, dueAt, expiresAt}), status: 'pending', ...FRESH, revision: 1};
     if (this.list().filter(i => i.status === 'pending').length >= MAX_PENDING) throw Error(`At most ${MAX_PENDING} intents can wait at a time`);
     this.save({intents: [...this.state.intents, intent]});
     return intent;
   }
 
-  change(id, revision, {topic, dueAt, expiresAt}) {
+  change(id, revision, {topic, note, dueAt, expiresAt}) {
     const old = this.#open(id, revision);
     // A new time without its own end keeps the default length.
-    const next = this.#checked({topic: topic ?? old.topic, dueAt: dueAt ?? old.dueAt, expiresAt: expiresAt ?? (dueAt === undefined ? old.expiresAt : undefined)}, {moved: dueAt !== undefined});
-    return this.put({...old, ...next, attempts: 0, lastReason: null, checkedAt: null, nextCheckAt: null, revision: old.revision + 1});
+    const next = this.#checked({topic: topic ?? old.topic, note: note ?? old.note, dueAt: dueAt ?? old.dueAt, expiresAt: expiresAt ?? (dueAt === undefined ? old.expiresAt : undefined)}, {moved: dueAt !== undefined});
+    return this.put({...old, ...next, ...FRESH, revision: old.revision + 1});
   }
 
   cancel(id, revision, {neverAgain = false} = {}) {
@@ -54,7 +59,7 @@ export class Intents {
 
   save(change) {
     if (this.broken) throw Error('The record of attention intents is unreadable; nothing was saved');
-    const next = {...this.state, ...change}, ended = next.intents.filter(i => i.status !== 'pending'), old = new Set(ended.slice(0, -KEEP_ENDED));
+    const next = {...this.state, ...change}, ended = next.intents.filter(i => !open(i)), old = new Set(ended.slice(0, -KEEP_ENDED));
     next.intents = next.intents.filter(i => !old.has(i));
     const temporary = this.file + '.tmp', handle = fs.openSync(temporary, 'w', 0o600);
     try { fs.writeFileSync(handle, JSON.stringify(next, null, 1)); fs.fsyncSync(handle); } finally { fs.closeSync(handle); }
@@ -70,14 +75,15 @@ export class Intents {
     return intent;
   }
 
-  #checked({topic, dueAt, expiresAt}, {moved = true} = {}) {
-    const text = typeof topic === 'string' ? topic.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').trim() : '', now = this.now();
+  #checked({topic, note = '', dueAt, expiresAt}, {moved = true} = {}) {
+    const text = typeof topic === 'string' ? clean(topic) : '', now = this.now();
+    if (typeof note !== 'string' || clean(note).length > MAX_NOTE) throw Error(`note must be at most ${MAX_NOTE} characters`);
     if (!text || text.length > MAX_TOPIC) throw Error(`topic must be 1 to ${MAX_TOPIC} characters`);
     if (this.state.refusedTopics.some(refused => sameTopic(refused, text))) throw Error('Owner 说过不想被问起这个话题');
     const due = moment(dueAt, 'due_at'), end = expiresAt === undefined ? due + DAY : moment(expiresAt, 'expires_at');
     if (moved && (due <= now || due > now + MAX_AHEAD)) throw Error('due_at must lie in the next 90 days');
     if (end <= due || end > due + MAX_VALID) throw Error('expires_at must be at most 7 days after due_at');
-    return {topic: text, dueAt: new Date(due).toISOString(), expiresAt: new Date(end).toISOString()};
+    return {topic: text, note: clean(note), dueAt: new Date(due).toISOString(), expiresAt: new Date(end).toISOString()};
   }
 }
 

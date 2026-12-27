@@ -276,3 +276,21 @@ test('the Host console reads the connection and abnormal deliveries without a cu
   f.service.attach(f.runtime);assert.equal(f.service.gateway().connection,'unknown','a Gateway without connection events');
  }finally{await f.dispose();}
 });
+test('a proactive message goes to the Owner only while its one source allows it, and never beside it',async()=>{
+ const f=identity();try{
+  let allow=true;const asked=[],port=f.service.proactive(id=>{asked.push(id);if(allow==='throw')throw Error('broken');return allow;});
+  assert.equal(port.attached(),false);f.service.attach(f.runtime);await f.manager.getOrCreate('c2c','owner','owner',{scope:'c2c',targetId:'owner'});assert.equal(port.attached(),true);assert.equal(typeof port.session(),'string');
+  assert.throws(()=>f.service.proactive(()=>true),/one source/);await assert.rejects(port.send({eventId:'long-task:x',text:'x'}),/event id/);assert.throws(()=>port.status('scheduled:x'),/event id/);
+  assert.equal(await port.send({eventId:'attention:a:1',text:'面试怎么样？'}),'sent');assert.equal(await port.send({eventId:'attention:a:1',text:'面试怎么样？'}),'sent');
+  assert.deepEqual(f.n.sent,['面试怎么样？']);assert(asked.length>=2,'asked before the claim and again at the hand-over');
+  // Refused at the claim, or by a source that fails: nothing leaves, and the source can take it back.
+  for(const [answer,id] of [[false,'attention:b:1'],['throw','attention:c:1'],['yes','attention:d:1']]){allow=answer;assert.equal(await port.send({eventId:id,text:id}),'pending');assert.equal(port.withdraw(id),true);assert.equal(port.status(id),'cancelled');}
+  // Allowed at the claim, refused at the hand-over.
+  allow=true;let release;const gate=new Promise(r=>{release=r;});const slow=notifier({before:()=>gate});f.runtime.notifications=slow;const sending=port.send({eventId:'attention:e:1',text:'e'});await tick(5);allow=false;release();
+  assert.equal(await sending,'pending');assert.equal(slow.sent.length,0);assert.equal(port.withdraw('attention:e:1'),true);
+  // The other kinds do not ask this source; without it a proactive message stays where it is.
+  asked.length=0;assert.deepEqual(await f.service.notifyConversation(f.service.conversationScope(),{eventId:'long-task:r1',kind:'task_completed',text:'完成'}),{status:'sent'});assert.deepEqual(asked,[]);
+  await assert.rejects(f.service.notifyConversation(f.service.conversationScope(),{eventId:'attention:f:1',kind:'proactive_message',text:'x'}),/event id/i);
+  allow=true;port.close();await assert.rejects(port.send({eventId:'attention:g:1',text:'g'}),/closed/);const next=f.service.proactive(()=>true);assert.equal(await next.send({eventId:'attention:g:1',text:'g'}),'sent');
+ }finally{await f.dispose();}
+});

@@ -68,6 +68,7 @@ Character Adapter 通过 QQ 自有入口的 Host-only `integration.qqGatewayLife
 | Character 通知 Outbox 与来源 | `character-identity/outbox.mjs`；Remote Ops 只委托并记录交接摘要 |
 | 独立 Remote Ops 的通知 JSON Ledger | Remote Ops；不能作为 Character Outbox 的第二个发送者 |
 | Memory/修订/治理/L1-L3 | Memory Core；Inspector 和 Tools 都调用 Core |
+| 主动联系的意图、频率和结果 | `character-attention`；发送只经 Identity 的 `proactive()` 和同一个 Outbox，交接前由它再次确认 |
 | 长任务 task/run 记录 | Long Tasks 的原生 storageDomain；调度仍由原生 Schedule 执行 |
 
 诊断为可选、进程内有界观察，规范见 QQTK 的 `docs/DIAGNOSTICS.md`。同一 I/O 实例共享 HMAC 关联，原始身份/正文/凭据不进入事件；观察异常不改变授权或发送结果。SDK 默认错误中间件的直发异常路径已移除：进入 I/O 前的异常只记录固定 Host 提示，不能在没有输入授权时恢复旧 Sender 回退。
