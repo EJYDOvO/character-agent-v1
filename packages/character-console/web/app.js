@@ -20,7 +20,7 @@ const WHY = {silent: '现在是静默', topics_off: '已设为不自己找话题
 const USE = {chat: '聊天', task: '长期任务', visitor: '其他账号', other: '未归属'};
 const PURPOSE = {'memory-extraction': '记忆整理', 'memory-consolidation': '记忆整理', 'attention-contact': '主动联系', 'attention-topic': '自己找话题', 'interaction-hang-on': '提示和插话判断', 'interaction-judge': '提示和插话判断'};
 const LAYERS = [['l1', 'L1 经历'], ['l2', 'L2 长期'], ['l3', 'L3 核心']];
-const CATEGORY = {basic: '基本情况', preference: '长期偏好', work: '工作资料'};
+const CATEGORY = {basic: '基本情况', preference: '长期偏好', work: '工作资料'}, PERIOD = {0: '长期有效', 1: '1 天', 7: '7 天', 30: '30 天'};
 const MEMORY_WORDS = {interaction: '互动经历', task_result: '任务结果', semantic: '语义事实', episodic: '经历记忆', procedural: '操作方法', active: '有效', confirmed: '已确认', supported: '有证据支持', uncertain: '待确认',
   retired: '已失效', invalidated: '证据已失效', forgotten: '已遗忘', superseded: '已被取代', expired: '已过期', merged: '已合并', character: '角色模式', assistant: '助手模式', off: '通用模式'};
 const word = (words, value) => (Object.hasOwn(words, value) ? words[value] : String(value ?? ''));
@@ -203,20 +203,20 @@ export function start({document, fetch, setInterval, clearInterval}) {
   }
 
   // Two clicks for a change; the page then shows the state the Host reports.
-  function askThen(box, question, choices, {path = MEMORY, view = 'memory'} = {}) {
+  function askThen(box, question, choices, {path = MEMORY, view = 'memory', extra} = {}) {
     let sent = false;
     asking = true;
-    box.replaceChildren(el('div', {class: 'confirm', role: 'group', 'aria-label': question}, el('p', {}, question), el('div', {class: 'row'},
+    box.replaceChildren(el('div', {class: 'confirm', role: 'group', 'aria-label': question}, el('p', {}, question), extra, el('div', {class: 'row'},
       choices.map(([label, operation, args]) => button(label, () => {
         if (sent) return undefined;
         sent = true;
-        return guarded(async () => { try { await call(path, operation, {...(path === MEMORY ? {context: memory.context} : {}), ...args}); } catch (error) { sent = false; throw error; } await open(view); });
+        return guarded(async () => { try { await call(path, operation, {...(path === MEMORY ? {context: memory.context} : {}), ...(typeof args === 'function' ? args() : args)}); } catch (error) { sent = false; throw error; } await open(view); });
       })), button('取消', () => { asking = false; box.replaceChildren(); }))));
   }
   function sharedItems(items, writable) {
-    if (!items.length) return el('p', {}, '还没有共享资料。在 QQ 里说“所有角色都记住：……”，或在“L2 长期”里选一条共享。');
+    if (!items.length) return el('p', {}, '还没有共享资料。在 QQ 里说“所有角色都记住：……”并在审批里确认，或在“L2 长期”里选一条共享。');
     return items.map(item => { const box = el('div', {}); return el('article', {class: 'item'}, el('p', {class: 'text'}, item.text),
-      el('div', {class: 'row'}, muted([word(CATEGORY, item.category), '来自 ' + item.sourceCharacterId, time(item.sharedAt)].join(' · ')), writable && button('撤回', () => askThen(box, '撤回后所有角色都看不到这条。来源角色自己的记忆会保留。', [['确定撤回', 'unshare', {id: item.id}]]))), box); });
+      el('div', {class: 'row'}, muted([word(CATEGORY, item.category), '来自 ' + item.sourceCharacterId, time(item.sharedAt), item.expiresAt ? `到 ${time(item.expiresAt)} 为止` : '长期'].join(' · ')), writable && button('撤回', () => askThen(box, '撤回后所有角色都看不到这条。来源角色自己的记忆会保留。', [['确定撤回', 'unshare', {id: item.id}]]))), box); });
   }
 
   function memoryItem(item, {shared = [], share = false} = {}) {
@@ -229,8 +229,10 @@ export function start({document, fetch, setInterval, clearInterval}) {
     });
     const isShared = shared.some(fact => fact.sourceMemoryId === item.id), box = el('div', {});
     const canShare = share && !isShared && memory.layer === 'l2' && item.valid && ['general', 'user'].includes(item.purpose) && item.statement.length <= 300 && shared.length < 50;
+    const period = el('select', {'aria-label': '有效期'}, Object.entries(PERIOD).map(([days, label]) => el('option', {value: days, selected: days === '0'}, label)));
+    const until = () => (Number(period.value) ? {until: new Date(Date.now() + Number(period.value) * 86400000).toISOString()} : {});
     return el('article', {class: 'item'}, el('p', {class: 'text'}, text || '正文已隐藏'), el('div', {class: 'row'}, muted(words), isShared && el('span', {class: 'tag'}, '已共享'), item.conflict_with && el('span', {class: 'tag'}, '说法不一'), memory.layer !== 'l1' && button('查看来源', sources),
-      canShare && button('共享给所有角色', () => askThen(box, '让所有角色都知道这一条？选择类别：', Object.entries(CATEGORY).map(([category, label]) => [label, 'share', {id: item.id, revision: item.revision, category}])))), box, more);
+      canShare && button('共享给所有角色', () => askThen(box, '让所有角色都知道这一条？选择有效期，再选类别：', Object.entries(CATEGORY).map(([category, label]) => [label, 'share', () => ({id: item.id, revision: item.revision, category, ...until()})]), {extra: el('div', {class: 'row'}, period)}))), box, more);
   }
 
   async function characters() {

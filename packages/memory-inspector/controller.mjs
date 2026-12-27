@@ -9,8 +9,8 @@ export function controller(memory,identity,{writable=false}={}){
  }
  return (request)=>{
   if(!request||typeof request!=='object'||Array.isArray(request))throw Error('Invalid request');
-  const {operation='contexts',context,filter,id,revision,targetRevision,statement,category}=request;
-  if(Object.keys(request).some(k=>!['operation','context','filter','id','revision','targetRevision','statement','category'].includes(k)))throw Error('Unknown request field');
+  const {operation='contexts',context,filter,id,revision,targetRevision,statement,category,until}=request;
+  if(Object.keys(request).some(k=>!['operation','context','filter','id','revision','targetRevision','statement','category','until'].includes(k)))throw Error('Unknown request field');
   const entries=contexts();
   if(operation==='contexts')return {writable,sharing:memory.sharing===true,state:entries.size?'ready':'no_active_context',contexts:[...entries].map(([id,{p}])=>({id,agent:p.agentId,mode:p.mode,scope:JSON.parse(p.key)}))};
   const selected=entries.get(context);if(!selected)throw Error('Unauthorized memory context');
@@ -27,7 +27,7 @@ export function controller(memory,identity,{writable=false}={}){
   // This endpoint is admitted only for the authenticated native Host owner.
   // Its input is a new explicit management action, not a forged QQ event.
   const source={sessionId:c.sessionId,eventSeq:0,messageId:'inspector:'+randomUUID(),origin:'direct_user',channel:'memory-inspector',quote:operation==='correct'?statement:operation+':'+id,confirmedAt:new Date().toISOString()};
-  if(operation==='share')return memory.share(c,id,{category,source,revision});
+  if(operation==='share')return memory.share(c,id,{category,source,revision,until});
   if(operation==='forget')return memory.forget(c,id,revision);
   if(operation==='correct')return memory.correct(c,id,statement,revision,source);
   if(operation==='confirm')return memory.confirm(c,id,revision,source);

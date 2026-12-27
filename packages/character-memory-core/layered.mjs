@@ -2,7 +2,7 @@ import {MemoryStore,validateStatement,similarity,relevance,recallTerms,selective
 import {createHash} from 'node:crypto';
 import {memoryPolicy,purposes,policyPrompt,assistantCompatible} from './personality.mjs';
 import {estimateTokens as defaultEstimator} from './token-budget.mjs';
-import {CATEGORIES} from './shared.mjs';
+import {CATEGORIES,earlier,sharedUntil} from './shared.mjs';
 const hash=x=>createHash('sha256').update(typeof x==='string'?x:JSON.stringify(x)).digest('hex');
 const now=()=>new Date().toISOString();
 const sourceKey=e=>`${e.originalSessionId??e.sessionId}:${e.messageId??e.eventSeq}`;
@@ -353,20 +353,27 @@ export class LayeredMemory extends MemoryStore {
     const {key}=this.policy(ctx),own=JSON.parse(key)[1],heard=this.db.prepare('SELECT body FROM experiences WHERE scope=? AND source_key=?').get(key,sourceKey(source))?.body.toLowerCase()??'';
     return this.sharedFacts(ctx).some(f=>{const words=selectiveRecallTerms(f.text.slice(0,200));return f.sourceCharacterId!==own&&similarity(f.text,statement)>=0.6&&words.filter(w=>heard.includes(w)).length<words.length/2;});
   }
-  /** Whether this memory, at this revision, may be shared at all; `known` is the entry that already covers it. */
-  shareable(ctx,id,{category,revision}={}){
+  /** Whether this memory, at this revision, may be shared at all. `until`: the end asked for, or that of the memory itself when it comes first. `known`: the entry that already says this for as long or longer. */
+  shareable(ctx,id,{category,revision,until}={}){
     const p=this.policy(ctx,'write');if(!this.#shared)throw Error('Sharing between characters is not enabled');
     if(!Object.hasOwn(CATEGORIES,category??''))throw Error('Unknown shared category');
     const {row,purpose}=this.#resolve(ctx,id);if(revision!==undefined&&row.revision!==revision)throw Error('Revision conflict: read the memory again');
     if(!this.#valid(row,ctx))throw Error('Invalidated or expired memory cannot be shared');
     if(!['general','user'].includes(purpose))throw Error('A '+purpose+' memory belongs to this character alone');
-    this.#settleShared(ctx);return {memory:this.#public(row),known:this.#shared.known(JSON.parse(p.key),row)};
+    this.#settleShared(ctx);const end=earlier(sharedUntil(until),row.expires_at),entry=this.#shared.entry(JSON.parse(p.key),row);
+    return {memory:this.#public(row),until:end,known:entry&&earlier(entry.expiresAt,end)===end?entry:undefined};
   }
-  /** Let every character know one memory. `source` is the Owner's own permission for this revision, checked by the Host. */
-  share(ctx,id,{category,source,revision}={}){
-    const {memory}=this.shareable(ctx,id,{category,revision});
+  /** An earlier end for what is shared already; it takes away only. */
+  shortenShared(ctx,id,{category,revision,until}={}){
+    const {known,until:end}=this.shareable(ctx,id,{category,revision,until});if(!known)throw Error('Nothing to shorten');
+    return known.expiresAt===end?known:this.#shared.shorten(JSON.parse(this.policy(ctx,'write').key),known.id,end);
+  }
+  /** Let every character know one memory. `source` is the Owner's own permission for this revision, checked by the Host. One given in an approval names what the Owner saw. */
+  share(ctx,id,{category,source,revision,until}={}){
+    const {memory,until:end}=this.shareable(ctx,id,{category,revision,until}),seen=source?.grant;
+    if(seen&&(seen.memoryId!==id||seen.revision!==memory.revision||seen.statement!==memory.statement||seen.category!==category||seen.until!==end))throw Error('The memory is not what the Owner agreed to any more; nothing was shared');
     this.evidence(ctx,source);if(source.origin!=='direct_user')throw Error('Only the Owner can share a memory');
-    return this.#shared.add(JSON.parse(this.policy(ctx).key),memory,category);
+    return this.#shared.add(JSON.parse(this.policy(ctx).key),memory,category,end);
   }
   /** Any character of the same Owner can withdraw a shared fact; the source memory itself stays. */
   unshare(ctx,id){const p=this.policy(ctx,'write');if(!this.#shared)throw Error('Sharing between characters is not enabled');return this.#shared.revoke(JSON.parse(p.key),id);}

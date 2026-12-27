@@ -106,6 +106,7 @@ test('shared facts: listed for everyone, changed only where the memory page may 
   p = await page({'/memory-inspector/api': api(true)}); await p.nav('记忆'); assert.equal(p.text().split('共享给所有角色').length, 2, 'only the one valid, short, general memory');
   await p.click('共享给所有角色'); assert(!p.calls.some(c => c.operation === 'share')); const pick = p.document.button('长期偏好'); await Promise.all([pick.fire('click'), pick.fire('click')]); await p.app.idle();
   assert.deepEqual(p.calls.filter(c => c.operation === 'share'), [{path: '/memory-inspector/api', operation: 'share', context: 'c1', id: 'm1', revision: 3, category: 'preference'}]);
+  await p.click('共享给所有角色'); p.document.body.all(n => n.attributes['aria-label'] === '有效期')[0].value = '7'; await p.click('基本情况'); const week = Date.parse(p.calls.filter(c => c.operation === 'share').at(-1).until) - Date.now(); assert(week > 6.9 * 86400000 && week <= 7 * 86400000);
   await p.click('共享'); await p.click('撤回'); await p.click('取消'); assert(!p.calls.some(c => c.operation === 'unshare')); await p.click('撤回'); await p.click('确定撤回');
   assert.deepEqual(p.calls.filter(c => c.operation === 'unshare'), [{path: '/memory-inspector/api', operation: 'unshare', context: 'c1', id: 'shared:1'}]);
   p = await page(); await p.nav('记忆'); assert(!p.document.button('共享')); assert(!p.calls.some(c => c.operation === 'shared'));

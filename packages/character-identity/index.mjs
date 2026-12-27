@@ -305,13 +305,13 @@ export function apply(ctx,config) {
    current(scope){const trusted=service.current();if(scope&&JSON.stringify([trusted.principalId,trusted.characterId,trusted.projectId])!==JSON.stringify(scope))throw Error('No current session for memory scope');return trusted;},
    onEvidence:fn=>service.onIngress(fn),
    confirmationEvidence(c,{memory,quote}){authorize(c,'write');return confirmationEvidence(service.latestInput(c),memory,quote);},
-   // Permission of the Owner to let every character know this memory. The question goes through the native
+   // Permission of the Owner to let every character know this memory until then. The question goes through the native
    // approval in the Owner's own current turn; afterwards the caller must still be the Owner's Session.
-   async shareEvidence(c,{memory,agent,callId,signal,toolName}){
+   async shareEvidence(c,{memory,until,category,agent,callId,signal,toolName}){
     authorize(c,'write');const approval=ctx.get?.('approval'),asking=approval&&agent?.id===c.sessionId&&service.isCurrentAgent(agent);
-    const source=await sharePermission(service.latestInput(c),memory,asking?reason=>approval.request({agent,toolName,reason,...(callId===undefined?{}:{callId}),...(signal?{signal}:{})}):undefined);
-    authorize(c,'write');
-    return source.channel?{...source,sessionId:c.sessionId,eventSeq:agent.session.seq,messageId:'approval:'+(callId??randomUUID())}:source;
+    const source=await sharePermission(service.latestInput(c),memory,asking?reason=>approval.request({agent,toolName,reason,...(callId===undefined?{}:{callId}),...(signal?{signal}:{})}):undefined,{until,category});
+    authorize(c,'write');if(!service.isCurrentAgent(agent))throw Error('The Owner Session changed while waiting; nothing was shared');
+    return {...source,sessionId:c.sessionId,eventSeq:agent.session.seq,messageId:'approval:'+(callId??randomUUID())};
    }
   }));
  // Close order: no new pumps, Gateway detached, queued hand-overs cancelled and

@@ -167,12 +167,12 @@ export function apply(ctx,config){
     const trusted=identity.forSession(ownerSession);
     memory.remember(trusted,{kind:'semantic',statement:MEMORY},{sessionId:ownerSession,eventSeq:1,messageId:'character-manager-memory',origin:'direct_user',quote:MEMORY});
     assert(JSON.stringify(memory.recall(identity.forSession(ownerSession),'A_PRIVATE_MEMORY_MARK')).includes('A_PRIVATE_MEMORY_MARK'),'A recalls its own memory');
-    // Shared facts: the Owner sees the exact text in a native approval, or has sent exactly that request.
-    await say('mock-owner','所有角色都记住我喜欢蓝色。还有 '+WITHDRAWN);const kept=await tool('remember',{kind:'semantic',statement:WITHDRAWN}),shareOne=row=>use('character_share',{id:row.id,revision:row.revision,category:'basic'}),given=()=>memory.sharedFacts(identity.forSession(ownerSession)).map(f=>f.text);
-    assert.match(await shareOne(kept),/没有同意/);assert.equal(shares.length,1);assert(shares[0].includes(WITHDRAWN)&&!shares[0].includes('蓝色'));assert.deepEqual(given(),[],'refused: nothing is shared');
+    // Shared facts: the Owner sees text and end in a native approval, however plain the request was.
+    await say('mock-owner','所有角色都记住我喜欢蓝色。还有 '+WITHDRAWN);const kept=await tool('remember',{kind:'semantic',statement:WITHDRAWN}),shareOne=(row,over={})=>use('character_share',{id:row.id,revision:row.revision,category:'basic',until:'forever',...over}),given=()=>memory.sharedFacts(identity.forSession(ownerSession)).map(f=>f.text);
+    assert.match(await shareOne(kept),/没有同意/);assert.equal(shares.length,1);assert(shares[0].includes(WITHDRAWN)&&shares[0].includes('你刚才说的是')&&shares[0].includes('长期有效'));assert.deepEqual(given(),[],'refused: nothing is shared');
     shareAnswer='allowed-once';assert.match(await shareOne(kept),/shared:/);assert.deepEqual([shares.length,given()],[2,[WITHDRAWN]]);
-    await say('mock-owner','所有角色都记住：'+SHARED);await tool('share',{...await tool('remember',{kind:'semantic',statement:SHARED}).then(({id,revision})=>({id,revision})),category:'basic'});assert.equal(shares.length,2,'the exact request is not asked about again');
-    scenario('share','A shares two facts: one after a native approval that shows its text (a refusal shares nothing), one on the Owner\'s exact request');
+    await say('mock-owner','所有角色都记住：'+SHARED);const until=new Date(Date.now()+86400000).toISOString();assert.match(await shareOne(await tool('remember',{kind:'semantic',statement:SHARED}),{until}),/shared:/);assert.equal(shares.length,3);assert(shares[2].includes(SHARED)&&shares[2].includes(new Date(until).toLocaleString('zh-CN')));assert.deepEqual(memory.sharedFacts(identity.forSession(ownerSession)).map(f=>f.expiresAt).sort(),[until,null].sort());
+    scenario('share','A shares two facts: each only after a native approval that shows its text and end (a refusal shares nothing), one of them for a day');
     assert.equal(await canWrite('before',granted),false,'control: refused before the grant');assert.equal(approvals.length,0);
     assert.match(await use('write',{file_path:granted+'/escalated.txt',content:'x',sandbox_permissions:'danger-full-access',justification:'gate'}),/work_grant/);assert.equal(approvals.length,0,'full access is not even asked for');assert(!fs.existsSync(granted+'/escalated.txt'));
     assert.match(await use('work_grant',{purpose:'门禁',folders:[config.data]}),/cannot be granted/);assert.equal(approvals.length,0,'the installation cannot even be asked for');
