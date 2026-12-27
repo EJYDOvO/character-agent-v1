@@ -105,7 +105,8 @@ export class AttentionService {
     if (now < Date.parse(nextTopicAt) || now - own > TOPIC_AWAY_MS || silence < this.#rules().topicAfterTalkMs) return;
     // There is something to talk about already.
     if (this.intents.list().some(i => i.status === 'pending' && Date.parse(i.dueAt) < now + DAY)) return;
-    const result = this.#judge({topic: '', dueAt: new Date(now).toISOString(), expiresAt: new Date(now + 1).toISOString()});
+    // Whether a contact is allowed at all. Time goes on between these lines, so what is judged stays valid for a while.
+    const judge = topic => this.#judge({topic, own: true, dueAt: new Date(now).toISOString(), expiresAt: new Date(now + TOPIC_VALID_MS).toISOString()}), result = judge('');
     if (result.reason === 'quiet_hours') plan(result.retryAt + this.random() * 6 * HOUR); // not every day at its very end
     if (!result.allow) return;
     plan(now + (20 + this.random() * 8) * HOUR); // stored first: a failure waits as well
@@ -117,7 +118,7 @@ export class AttentionService {
       // Asked again right before the search: the answer of the model takes time. By then the Owner may have changed the setting,
       // refused the topic or begun to talk. What was refused goes to no search service, whatever the model says; neither do its words as a query.
       const maySearch = ({topic = '', query = ''} = {}) => !this.#stop.signal.aborted && this.#topics === 'search' && !known(topic) && !refused(query)
-        && this.#judge({topic, own: true, dueAt: new Date(this.intents.now()).toISOString(), expiresAt: new Date(this.intents.now() + 1).toISOString()}).allow;
+        && judge(topic).allow;
       const idea = await this.explore({web: topics === 'search', maySearch, past: earlier.slice(-KEEP_ACTIVITIES).map(i => i.topic), refused: refusedTopics}, this.#stop.signal);
       if (this.#stop.signal.aborted || this.#topics === 'off') return;
       if (!idea || known(idea.topic)) { note({result: 'none'}); return; }

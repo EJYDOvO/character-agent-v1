@@ -404,6 +404,8 @@ test('topics turned off: a waiting topic of its own is dropped, before the model
 test('the search asks for permission at the moment it is made', async t => {
   const maySearch = async act => { const w = world(t), service = w.start('a', HOST); page(service, 'search'); service.heard(w.clock.now); let before, after; w.idea = () => { before = w.mayLook(); act(service, w); after = w.mayLook(); return null; }; await walk(w, service, '2030-01-01T04:00:00Z', '2030-01-01T09:00:00Z'); assert.equal(before, true); return after; };
   assert.equal(await maySearch(() => {}), true); for (const act of [s => page(s, 'off'), s => page(s, 'think'), s => page(s, 'search', 'silent'), (s, w) => s.act(w.agent, {action: 'mode', topics: 'think'}), s => s.close()]) assert.equal(await maySearch(act), false, String(act));
+  // The clock goes on while the question is being answered: a busy machine is no reason to look for nothing.
+  assert.equal(await maySearch((s, w) => { let ms = w.clock.now; Object.defineProperty(w.clock, 'now', {get: () => ++ms, set: v => { ms = v; }}); }), true);
   let searches = 0; const llm = {async *stream() { yield {type: 'text-delta', text: '{"action":"topic","topic":"植物园","query":"植物园"}'}; yield {type: 'finish', reason: {kind: 'stop'}}; }};
   const look = explorer({llm, route: () => ({}), persona: () => '', talk: async () => [], work: () => [], timeZone: 'UTC', search: async () => { searches++; return {sources: []}; }}), {signal} = new AbortController();
   const idea = await look({web: true, maySearch: () => false, past: [], refused: []}, signal); assert.deepEqual([idea.topic, idea.query, idea.found, searches], ['植物园', null, [], 0]); await look({web: true, maySearch: () => true, past: [], refused: []}, signal); assert.equal(searches, 1);
