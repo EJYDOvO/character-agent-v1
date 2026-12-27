@@ -30,7 +30,8 @@ function runView(identity,scope,run){
  const delivery=!settled?{eventId,status:status??'not-due',attention:null}
   :status?{eventId,status,enqueuedAt:record?.at??null,attention:record?.attention??null,...(record?.held?{held:record.held}:{})}
   :{eventId,status:'unrecorded',lastReported:run.notification??null,enqueuedAt:null,attention:'unrecorded'};
- return {...run,notification:status??run.notification,execution:run.status,goalVerification:run.verification?.outcome??(settled?'unverified':'pending'),delivery};
+ const {judged,experience,...shown}=run; // kept for the review alone
+ return {...shown,notification:status??run.notification,execution:run.status,goalVerification:run.verification?.outcome??(settled?'unverified':'pending'),delivery};
 }
 export class LongTasks {
  constructor(host,{presetId='long-task',allowTools=[],activity={},clock={},sessionMode='per-run',cwd,runSessionBudget=RUN_SESSION_BUDGET}={}){this.h=host;this.presetId=presetId;this.allowTools=allowTools;
@@ -168,18 +169,31 @@ export class LongTasks {
   const own=this.ownRun(agent,runId);if(!own)return undefined;
   if(own.run.status!=='completed')throw Error('Only a run that went through can be checked');
   let records=[];try{records=toolResults(await this.eventsOf(own.run),own.run);}catch{/* the Session is gone: nothing left to check against */}
-  return {title:own.run.title??own.task.title,endedAt:own.run.endedAt,report:(await this.replyOf(own.run)).full,records,verification:own.run.verification};
+  return {title:own.run.title??own.task.title,endedAt:own.run.endedAt,report:(await this.replyOf(own.run)).full,records,verification:own.run.verification,judged:own.run.judged,experience:own.run.experience};
  });}
- /** Runs that went through since then and that nobody has judged. */
- async unreviewed(agent,since){await this.ready;return this.serial(()=>{
+ /** Every kept run that went through, with the verdict on it. */
+ async finished(agent){await this.ready;return this.serial(()=>{
   const scope=this.owner(agent);
   return [...this.h.runs.entries()].flatMap(([,run])=>{const task=this.h.tasks.get(run.taskId);
-   return task&&SCOPE_KEYS.every(k=>task.scope[k]===scope[k])&&run.status==='completed'&&!run.verification&&Date.parse(run.endedAt)>=since?[{id:run.id,title:run.title??task.title,endedAt:run.endedAt}]:[];});
+   return task&&SCOPE_KEYS.every(k=>task.scope[k]===scope[k])&&run.status==='completed'?[{id:run.id,title:run.title??task.title,endedAt:run.endedAt,verification:run.verification,judged:run.judged}]:[];});
  });}
- async setVerification(agent,runId,verification){await this.ready;return this.serial(async()=>{
+ // The verdict, the Owner's messages it took and what memory still has to do: one record, one write (character-work/review.mjs). Runs are never deleted.
+ async setVerification(agent,runId,verification,{judged,experience}={}){await this.ready;return this.serial(async()=>{
   const own=this.ownRun(agent,runId);if(!own)throw Error('Run not found');
-  await this.h.runs.put(runId,{...own.run,verification});
+  await this.putReviewed({...own.run,verification,judged,experience});
  });}
+ // What is left for memory after the verdict of that moment; a later verdict has its own.
+ async setExperience(agent,runId,at,experience){await this.ready;return this.serial(async()=>{
+  const own=this.ownRun(agent,runId);if(own?.run.verification?.at===at)await this.putReviewed({...own.run,experience});
+ });}
+ async putReviewed({judged,experience,...rest}){const run={...rest,...(judged?.length?{judged}:{}),...(experience?{experience}:{})};await this.h.runs.put(run.id,run);if(run.experience?.pending)this.unsettledRuns().add(run.id);else this.unsettledRuns().delete(run.id);}
+ unsettledRuns(){return this.pendingRuns??=new Set([...this.h.runs.entries()].filter(([,run])=>run.experience?.pending).map(([id])=>id));}
+ /** Verdicts that long-term memory has not followed yet. Asked before every read of memory, so it does not wait for anything. */
+ unsettled(){
+  if(!this.unsettledRuns().size)return [];const scope=this.h.identity.conversationScope();
+  return [...this.unsettledRuns()].flatMap(id=>{const run=this.h.runs.get(id),task=run&&this.h.tasks.get(run.taskId);
+   return task&&SCOPE_KEYS.every(k=>task.scope[k]===scope[k])?[{id,title:run.title??task.title,verification:run.verification,experience:run.experience}]:[];});
+ }
  async cancel(agent,{id,revision},signal){await this.ready;return this.serial(async()=>{
   signal?.throwIfAborted();
   const scope=this.owner(agent);

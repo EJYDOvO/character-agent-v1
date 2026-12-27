@@ -95,7 +95,7 @@ test('without a shared file nothing changes', async t => {
   assert.equal(a.store.sharing, false); assert.throws(() => a.share(r), /not enabled/); assert.deepEqual(await a.seen('花生'), []);
 });
 
-test('the Owner\'s words share one fact only when they are one plain request with exactly this fact; all else has to be asked', () => {
+test('a message is the exact request only when it is one plain request with exactly this fact; otherwise the question shows it as well', () => {
   const memory = {id: 'm', statement: '我对花生过敏。'}, input = text => ({origin: 'direct_user', receivedAt: 1000, sessionId: 's', eventSeq: 1, messageId: 'q', text});
   const ok = (text, fact = memory) => shareEvidence(input(text), fact, 2000), unclear = {code: 'SHARE_UNCLEAR'};
   for (const text of ['所有角色都记住：我对花生过敏', '所有角色都记住，我对花生过敏！', '我对花生过敏，让其他角色也知道', '共享给别的角色：我对花生过敏。', '请告诉所有角色：我对花生过敏']) assert.equal(ok(text).messageId, 'q', text);
@@ -110,13 +110,36 @@ test('the Owner\'s words share one fact only when they are one plain request wit
   assert.throws(() => shareEvidence(input('所有角色都记住：我对花生过敏'), memory, 700000), unclear); assert.throws(() => shareEvidence(input('所有角色都记住：我对花生过敏'), memory, 500), unclear);
 });
 
-test('otherwise the Owner is shown the exact text and its end, and only a plain yes shares it', async () => {
-  const memory = {id: 'm', statement: '我对花生过敏', expires_at: '2030-01-01T00:00:00.000Z'}, input = {origin: 'direct_user', receivedAt: Date.now(), sessionId: 's', eventSeq: 1, messageId: 'q', text: '把这个告诉大家'}, asked = [];
-  const answer = value => async text => { asked.push(text); return value; };
-  const given = await sharePermission(input, memory, answer('allowed-once')); assert.deepEqual([given.origin, given.channel, given.quote], ['direct_user', 'native-approval', asked[0]]); assert(asked[0].includes('我对花生过敏') && asked[0].includes(new Date(memory.expires_at).toLocaleString('zh-CN')));
-  for (const value of ['rejected', 'cancelled', 'unavailable', undefined]) await assert.rejects(sharePermission(input, memory, answer(value)), /没有同意/, String(value));
-  await assert.rejects(sharePermission(input, memory), /亲口同意/); asked.length = 0;
-  assert.equal((await sharePermission({...input, text: '所有角色都记住：我对花生过敏'}, memory, answer('rejected'))).messageId, 'q'); assert.deepEqual(asked, [], 'not asked twice');
+test('no wording in the chat shares anything: the Owner sees text, audience and end, and only a plain yes counts', async () => {
+  const memory = {id: 'm', revision: 2, statement: '我对花生过敏', expires_at: null}, end = '2030-01-01T00:00:00.000Z', asked = [];
+  const ask = value => async text => { asked.push(text); return value; }, input = text => ({origin: 'direct_user', receivedAt: Date.now(), sessionId: 's', eventSeq: 1, messageId: 'q', text});
+  // Limits, conditions, exceptions, denials, several facts, and the plainest request there is.
+  for (const statement of ['我在杭州限时共享一天', '本周我在上海', '我出差到周五截止', '永久记住我喜欢蓝色', '我住院时才能说我对花生过敏', '除了 Boris 都可以知道我喜欢蓝色', '我不想让人知道我周五去复诊', '我喜欢蓝色我周五去复诊', '我喜欢蓝色']) {
+    asked.length = 0; await assert.rejects(sharePermission(input('所有角色都记住：' + statement), {...memory, statement}, ask('rejected')), /没有同意/, statement); assert.equal(asked.length, 1, statement); assert(asked[0].includes(statement) && asked[0].includes('你的全部角色') && asked[0].includes('长期有效') && asked[0].includes('不会自动生效'), statement);
+    assert(!asked[0].includes('你刚才说的是'), 'the request is nothing but this text');
+  }
+  for (const value of ['cancelled', 'unavailable', undefined]) await assert.rejects(sharePermission(input('x'), memory, ask(value)), /没有同意/, String(value));
+  asked.length = 0; const given = await sharePermission(input('这周之内让大家知道我对花生过敏'), memory, ask('allowed-once'), {until: end, category: 'basic'});
+  assert.deepEqual([given.origin, given.channel, given.quote, given.grant], ['direct_user', 'native-approval', asked[0], {memoryId: 'm', revision: 2, statement: '我对花生过敏', category: 'basic', until: end}]);
+  assert(asked[0].includes(new Date(end).toLocaleString('zh-CN')) && !asked[0].includes('长期有效')); assert(asked[0].includes('“这周之内让大家知道我对花生过敏”'), 'other words of the Owner are shown beside the proposal');
+  await assert.rejects(sharePermission(input('所有角色都记住：我对花生过敏'), memory), /\/character\//, 'without an approval there is still the page');
+});
+
+test('the end is a field that takes effect: the earlier one of the permission and the memory; earlier at any time, later only with a new yes', async t => {
+  t.mock.timers.enable({apis: ['Date'], now: Date.parse('2030-01-01T00:00:00Z')});
+  const w = world(t), a = w.character('ayla'), hours = n => new Date(Date.now() + n * 3600000).toISOString(), ends = () => a.store.sharedFacts(a.c).map(f => f.expiresAt);
+  const allow = (row, until, over = {}) => { const {memory, until: end} = a.store.shareable(a.c, row.id, {category: 'basic', until}); return {revision: memory.revision, category: 'basic', until, source: {...a.say('好'), channel: 'native-approval', grant: {memoryId: row.id, revision: memory.revision, statement: memory.statement, category: 'basic', until: end, ...over}}}; };
+  const row = a.tell('我在杭州'), week = a.tell('我本周值班', {expiresAt: hours(5)});
+  for (const until of ['tomorrow', '2030-01-05', '2030-01-05T10:00', hours(-1), '', 5]) assert.throws(() => a.store.shareable(a.c, row.id, {category: 'basic', until}), /until must be/, String(until));
+  assert.equal(a.store.share(a.c, row.id, allow(row, '2030-01-02T08:00:00+08:00')).expiresAt, hours(24)); assert.equal(a.store.share(a.c, week.id, allow(week, hours(48))).expiresAt, hours(5), 'not longer than its source'); assert.equal(a.store.share(a.c, week.id, allow(week, 'forever')).expiresAt, hours(5));
+  // Nothing but what the Owner saw: another text, revision, category or end.
+  for (const over of [{memoryId: week.id}, {revision: 9}, {statement: '我在上海'}, {category: 'work'}, {until: null}]) assert.throws(() => a.store.share(a.c, row.id, allow(row, hours(12), over)), /not what the Owner agreed/, JSON.stringify(over));
+  const known = until => !!a.store.shareable(a.c, row.id, {category: 'basic', until}).known; assert.deepEqual([known(hours(12)), known(hours(24)), known(hours(25)), known('forever')], [true, true, false, false], 'only an earlier end needs no question');
+  assert.equal(a.store.shortenShared(a.c, row.id, {category: 'basic', until: hours(12)}).expiresAt, hours(12)); assert.throws(() => a.store.shortenShared(a.c, row.id, {category: 'basic', until: 'forever'}), /Nothing to shorten/); assert.deepEqual(ends().sort(), [hours(5), hours(12)]);
+  // Confirmed, restored, merged into a lasting one or said again: the end stays.
+  const now = () => a.store.get(a.c, row.id); a.store.confirm(a.c, row.id, 1, {...a.say('确认'), quote: 'x'}); a.store.restoreRevision(a.c, row.id, 1, now().revision, {...a.say('恢复'), quote: 'x'}); a.tell('我在杭州'); assert.deepEqual(ends().sort(), [hours(5), hours(12)]);
+  a.close(); const b = w.character('boris'); assert.equal(b.store.sharedFacts(b.c).length, 2); t.mock.timers.tick(12 * 3600000); assert.deepEqual(b.store.sharedFacts(b.c), [], 'it ends under another character as well'); b.close();
+  const back = w.character('ayla'); assert.deepEqual(back.store.sharedFacts(back.c), []); assert.equal(back.store.get(back.c, row.id).statement, '我在杭州', 'its own memory stays');
 });
 
 test('an earlier end that comes back counts, a later one needs a new yes; what has ended leaves no text behind', async t => {

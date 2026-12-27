@@ -409,6 +409,32 @@ test('the search asks for permission at the moment it is made', async t => {
   const idea = await look({web: true, maySearch: () => false, past: [], refused: []}, signal); assert.deepEqual([idea.topic, idea.query, idea.found, searches], ['植物园', null, [], 0]); await look({web: true, maySearch: () => true, past: [], refused: []}, signal); assert.equal(searches, 1);
 });
 
+// The real explorer with a model that gives a fixed answer; what goes to the search service is counted.
+async function lookup(t, {topic = '新开的植物园', query = '植物园 花展', refused = [], during = () => {}, searching = () => {}} = {}) {
+  const w = world(t), service = w.start('a', HOST), searched = []; page(service, 'search'); service.heard(w.clock.now); refused.forEach(x => service.intents.refuse(x));
+  const llm = {async *stream() { yield {type: 'text-delta', text: JSON.stringify({action: 'topic', topic, note: '', query})}; await during(service, w); yield {type: 'finish', reason: {kind: 'stop'}}; }};
+  service.explore = explorer({llm, route: () => ({}), persona: () => '', talk: async () => [], work: () => [], timeZone: 'UTC', search: async request => { searched.push(request.query); await searching(service, w); return {sources: []}; }});
+  await walk(w, service, '2030-01-01T04:00:00Z', '2030-01-01T09:00:00Z'); return {w, service, searched, kept: service.list().map(i => i.topic)};
+}
+
+test('what the Owner refused is never searched for, by topic or by search words, refused before or while the model answers', async t => {
+  assert.deepEqual((({searched, kept}) => [searched, kept])(await lookup(t)), [['植物园 花展'], ['新开的植物园']], 'control');
+  for (const [why, over] of Object.entries({topic: {refused: ['植物园'], query: '周末 去处'}, words: {topic: '周末去哪', refused: ['花展']}, meanwhile: {during: s => s.act({session: {header: {id: 's1'}}}, {action: 'cancel', topic: '植物园', never_again: true})}})) {
+    const {searched, service, kept} = await lookup(t, over); assert.deepEqual(searched, [], why); if (why !== 'words') assert.deepEqual(kept, [], why); assert(service.dispatch({operation: 'list'}).activities.length === 1, why);
+  }
+  const {searched, kept} = await lookup(t, {searching: s => s.intents.refuse('植物园')}); assert.deepEqual([searched.length, kept], [1, []], 'refused during the search: nothing is kept');
+});
+
+test('nothing is searched once the Owner is silent, talking or has turned it off, or the character is at work', async t => {
+  const same = await lookup(t, {topic: '植物园', during: s => s.intents.add({...IDEA, topic: '植物园', own: true, dueAt: '2030-01-03T07:00:00Z', expiresAt: '2030-01-04T07:00:00Z'})}); assert.deepEqual(same.searched, [], 'a topic it had before is not looked up again');
+  for (const [why, during] of Object.entries({off: s => page(s, 'off'), think: s => page(s, 'think'), silent: s => page(s, 'search', 'silent'), rest: s => s.dispatch({operation: 'settings', mode: 'natural', topics: 'search', quietFrom: '00:00', quietTo: '23:59'}), talking: (s, w) => s.heard(w.clock.now), busy: (s, w) => { w.busy = true; }, closed: s => s.close()})) assert.deepEqual((await lookup(t, {during})).searched, [], why);
+  const w = world(t), service = w.start('a', HOST); assert.equal(service.dispatch({operation: 'list'}).settings.topics, 'think', 'the web is off until the Owner turns it on');
+});
+
+test('refusing a topic is about being contacted: the character is told to answer when the Owner brings it up', async t => {
+  const w = world(t), service = w.start('a', HOST); service.intents.refuse('面试'); assert.throws(() => w.add(service), /他自己提起时照常回答/); assert.doesNotMatch(service.context(w.agent), /面试/);
+});
+
 test('what a temporary setting held back is looked at again when it ends, by itself or early', async t => {
   const LONG = {due_at: '2030-01-02T15:00:00+08:00', expires_at: '2030-01-05T00:00:00Z'}, END = '2030-01-02T18:00:00+08:00', AFTER = '2030-01-02T10:01:00Z';
   const held = async (mode, prepare = () => {}) => { const w = world(t), service = w.start('a', HOST); prepare(service, w); w.add(service, {topic: '早安', due_at: '2030-01-02T09:00:00+08:00'}); w.add(service, LONG); await w.to(service, '2030-01-02T01:00:30Z'); assert.equal(w.delivered.length, 1); service.heard(at('2030-01-02T01:10:00Z')); service.act(w.agent, {action: 'mode', mode, until: END}); await w.to(service, DUE); return [w, service]; };

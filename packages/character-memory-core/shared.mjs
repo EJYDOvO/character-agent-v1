@@ -11,7 +11,13 @@ const COLUMNS = 'id,text,category,sourceCharacterId,sourceMemoryId,sourceRevisio
 const now = () => new Date().toISOString();
 // The Owner allowed certain words until a certain moment. Nothing that happens to the source memory may widen that.
 const same = (a, b) => { const [x, y] = [a, b].map(text => text.normalize('NFKC').trim().replace(/[。.！!]+$/u, '')); return x === y; };
-const earlier = (a, b) => (a && b ? (a < b ? a : b) : a ?? b ?? null);
+/** Until when a fact may be shared: 'forever', or a moment to come with its time zone. As stored: null or UTC. */
+export function sharedUntil(value) {
+  if (value === undefined || value === null || value === 'forever') return null;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) || !(Date.parse(value) > Date.now())) throw Error('until must be "forever" or a future time such as 2030-01-31T18:00:00+08:00');
+  return new Date(value).toISOString();
+}
+export const earlier = (a, b) => (a && b ? (a < b ? a : b) : a ?? b ?? null);
 
 export class SharedFacts {
   #db;
@@ -27,22 +33,27 @@ export class SharedFacts {
   list([principal, , project]) {
     return this.#db.prepare(`SELECT ${COLUMNS} FROM shared_facts WHERE principal=? AND project=? AND revokedAt IS NULL AND (expiresAt IS NULL OR expiresAt>?) ORDER BY sharedAt DESC, id`).all(principal, project, now());
   }
-  /** The entry that already covers this memory as it is now. */
-  known(scope, memory) {
-    const fact = this.#mine(scope, memory.id), until = memory.expires_at ?? null;
-    return fact && fact.text === memory.statement && earlier(fact.expiresAt, until) === until ? fact : undefined;
+  /** The entry of this memory with these very words, whatever its end. */
+  entry(scope, memory) { const fact = this.#mine(scope, memory.id); return fact?.text === memory.statement ? fact : undefined; }
+  /** An earlier end for an entry. It takes away only, so it needs no permission. */
+  shorten(scope, id, until) {
+    const fact = this.list(scope).find(f => f.id === id);
+    if (!fact || !until || earlier(fact.expiresAt, until) !== until) throw Error('Only an earlier end can be set');
+    this.#db.prepare('UPDATE shared_facts SET expiresAt=? WHERE id=?').run(until, id);
+    return {...fact, expiresAt: until};
   }
-  /** Only with a fresh permission of the Owner for this very memory. */
-  add(scope, memory, category) {
-    const [principal, character, project] = scope, known = this.known(scope, memory);
-    if (known) return known;
+  /** Only with a fresh permission of the Owner for this very memory; `until`: the end it was given with. It never outlasts its source. */
+  add(scope, memory, category, until = null) {
+    const [principal, character, project] = scope, known = this.entry(scope, memory), end = earlier(until, memory.expires_at);
+    if (known?.expiresAt === end) return known;
+    if (known && end && earlier(known.expiresAt, end) === end) return this.shorten(scope, known.id, end);
     if (memory.statement.length > SHARED_LENGTH) throw Error(`A shared fact holds at most ${SHARED_LENGTH} characters`);
     this.#sweep(scope);
     const old = this.#mine(scope, memory.id);
     if (old) this.revoke(scope, old.id);
     if (this.list(scope).length >= SHARED_LIMIT) throw Error(`At most ${SHARED_LIMIT} facts can be shared; withdraw one first`);
     const id = 'shared:' + randomUUID();
-    this.#db.prepare(`INSERT INTO shared_facts(principal,project,${COLUMNS}) VALUES(?,?,?,?,?,?,?,?,?,NULL,?)`).run(principal, project, id, memory.statement, category, character, memory.id, memory.revision, now(), memory.expires_at ?? null);
+    this.#db.prepare(`INSERT INTO shared_facts(principal,project,${COLUMNS}) VALUES(?,?,?,?,?,?,?,?,?,NULL,?)`).run(principal, project, id, memory.statement, category, character, memory.id, memory.revision, now(), end);
     return this.list(scope).find(f => f.id === id);
   }
   /** Withdraw one entry and erase its text; the row stays as a record of what happened. */

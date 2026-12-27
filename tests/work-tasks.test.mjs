@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {within} from '../packages/character-work/paths.mjs';
+import {WorkService} from '../packages/character-work/service.mjs';
 import {WorkTasks} from '../packages/character-work/tasks.mjs';
 
 const link = (target, at) => fs.symlinkSync(target, at, 'junction');
@@ -16,8 +17,8 @@ function world(t, {characterId = 'a'} = {}) {
   // As installed: the workspace lies inside the protected Home, next to the character's data.
   const home = make('user'), dsh = make('user', 'dsh'), workspace = make('user', 'dsh', 'workspace'), data = make('user', 'dsh', 'data'), docs = make('user', 'Documents');
   const w = {dir, home, workspace, data, docs, make, put, runs: [], granted: [], clock: {now: Date.parse('2030-01-01T00:00:00Z')}};
-  w.start = (id = characterId) => new WorkTasks({file: path.join(data, 'work-tasks.json'), characterId: id, home, protect: [dsh, data], now: () => w.clock.now, writable: () => w.granted,
-    start: async spec => { w.starting = spec; await w.slow; if (w.refuse) throw Error('no provider'); const run = {...spec, ...Promise.withResolvers(), disposed: 0}; w.runs.push(run); return {result: run.promise, dispose: async () => { run.disposed++; if (w.deaf) return new Promise(() => {}); run.resolve({stopReason: 'aborted', output: []}); }}; }});
+  w.start = (id = characterId) => new WorkTasks({file: path.join(data, 'work-tasks.json'), characterId: id, home, protect: [dsh, data], now: () => w.clock.now, retryMs: 10, writable: () => w.granted,
+    start: async spec => { w.starting = spec; await w.slow; if (w.refuse) throw Error('no provider'); const run = {...spec, ...Promise.withResolvers(), disposed: 0}; w.runs.push(run); if (w.dies) run.reject(Error('late failure')); return {result: run.promise, dispose: async () => { run.disposed++; if (w.deaf) return new Promise(() => {}); run.resolve({stopReason: 'aborted', output: []}); }}; }});
   w.end = (run, stopReason = 'completed', text = '{"worker":"worker-executor"}') => { run.resolve({stopReason, output: [{type: 'text', text}]}); return new Promise(resolve => setTimeout(resolve, 20)); };
   w.give = (tasks, over = {}) => tasks.delegate({id: 'owner-session'}, {title: '整理会议', goal: '列出日程', acceptance: '每条有日期', ...over}, {workspace: w.workspace, signal: AbortSignal.timeout(1000)});
   return w;
@@ -146,7 +147,152 @@ test('incomplete requests and an unreadable record start nothing', async t => {
 test('a finished task is checked against its report and the files the Host listed', async t => {
   const w = world(t), tasks = w.start(), {id, output} = await w.give(tasks), [run] = w.runs; assert.throws(() => tasks.reviewable(id), /went through/); assert.equal(tasks.reviewable('absent'), undefined);
   w.put(path.join(output, 'list.md'), '共 12 条日程'); w.put(path.join(output, 'big.bin'), 'x'.repeat(1_100_000)); w.put(path.join(output, 'later.md'), 'first'); await w.end(run, 'completed', '做完了');
-  w.put(path.join(output, 'later.md'), 'changed since'); assert.deepEqual(tasks.reviewable(id), {title: '整理会议', endedAt: tasks.get(id).endedAt, report: '做完了', records: ['共 12 条日程'], verification: undefined}, 'a file changed later is no result of this task'); assert.deepEqual(tasks.unreviewed(0).map(r => r.id), [id]); assert.deepEqual(tasks.unreviewed(w.clock.now + 1), []);
-  const v = {outcome: 'passed', by: 'character', evidence: '共 12 条日程', at: 'x'}; tasks.setVerification(id, v); assert.deepEqual(tasks.unreviewed(0), []); assert.deepEqual(w.start().get(id).verification, v); assert.throws(() => tasks.setVerification('absent', v), /No such task/);
-  const two = await w.give(tasks); await w.end(w.runs[1], 'error'); assert.throws(() => tasks.reviewable(two.id), /went through/);
+  w.put(path.join(output, 'later.md'), 'changed since'); assert.deepEqual(tasks.reviewable(id), {title: '整理会议', endedAt: tasks.get(id).endedAt, report: '做完了', records: ['共 12 条日程'], verification: undefined, judged: undefined, experience: undefined}, 'a file changed later is no result of this task'); assert.deepEqual(tasks.finished(), [{id, title: '整理会议', endedAt: tasks.get(id).endedAt, verification: undefined, judged: undefined}]);
+  const v = {outcome: 'passed', by: 'character', evidence: '共 12 条日程', at: 'x'}; tasks.setVerification(id, v); assert.deepEqual(tasks.finished().map(r => r.verification), [v]); assert.deepEqual(w.start().get(id).verification, v); assert.throws(() => tasks.setVerification('absent', v), /No such task/);
+  const two = await w.give(tasks); await w.end(w.runs[1], 'error'); assert.throws(() => tasks.reviewable(two.id), /went through/); assert.deepEqual(tasks.finished().map(r => r.id), [id]);
+});
+
+test('two runs of one name and one "passed" of the Owner: one verdict, whatever is called at once, repeated, not stored or restarted', async t => {
+  const w = world(t), agent = {session: {header: {id: 's'}, seq: 1}}, text = '整理会议：通过', lessons = [], input = {origin: 'direct_user', sessionId: 's', eventSeq: 1, messageId: 'm1', text, receivedAt: Date.now()};
+  w.clock.now = Date.now() - 7200000; const tasks = w.start(), ids = [];
+  for (let i = 0; i < 2; i++) { ids.push((await w.give(tasks)).id); await w.end(w.runs[i]); w.clock.now += 60000; }
+  const service = of => new WorkService({tasks: of, identity: {forSession: () => ({}), latestInput: () => ({...input})},
+    // A second ledger that answers slowly: calls made at once meet while they wait for it.
+    background: () => ({reviewable: async () => undefined, finished: () => new Promise(r => setTimeout(r, 5, []))}), memory: () => ({settleVerdict: (_owner, run, taught) => { lessons.push(run.id); return taught.map(() => ({id: 'l'})); }})});
+  const say = (of, id, outcome = 'passed') => of.review(agent, {run: id, outcome, evidence: input.text, lesson: '先看日期', scope: '会议'}), verdicts = of => ids.map(id => of.get(id).verification?.by), one = service(tasks);
+  // Not stored: nothing is used up, and the same words count once the disk is back.
+  const away = w.data + '-away'; fs.renameSync(w.data, away); await assert.rejects(say(one, ids[1]), /ENOENT/); fs.renameSync(away, w.data); assert.deepEqual(verdicts(tasks), [undefined, undefined]); lessons.length = 0;
+  const seen = await Promise.allSettled([say(one, ids[0]), say(one, ids[1]), say(one, ids[0]), say(one, ids[1])]); assert.deepEqual(seen.map(r => r.status), ['rejected', 'fulfilled', 'rejected', 'fulfilled']);
+  assert.deepEqual(verdicts(tasks), [undefined, 'owner']); assert.deepEqual([...new Set(lessons)], [ids[1]], 'a refused verdict reaches no memory');
+  const later = w.start(), again = service(later); await assert.rejects(say(again, ids[0]), /已经用于/); assert.deepEqual(verdicts(later), [undefined, 'owner'], 'after a restart');
+  // Another Session, another message without a name: the first run is the only one that waits.
+  Object.assign(input, {sessionId: 's2', messageId: 'm2', text: '验收没通过'}); assert.equal((await say(again, ids[0], 'failed')).verification.message.sessionId, 's2'); assert.deepEqual(verdicts(later), ['owner', 'owner']);
+  // The character's own check, asked for while the Owner's word is still being stored, does not replace it.
+  const third = await w.give(later); w.put(path.join(third.output, 'list.md'), '共 12 条日程'); await w.end(w.runs[2]); w.clock.now += 1000; Object.assign(input, {messageId: 'm3', text: '整理会议：不通过', receivedAt: Date.now()});
+  const word = again.review(agent, {run: third.id, outcome: 'failed', evidence: 'x'}); Object.assign(input, {messageId: 'm4', text: '先这样'}); await assert.rejects(again.review(agent, {run: third.id, outcome: 'passed', evidence: '共 12 条日程'}), /只有 Owner/); await word; assert.deepEqual([later.get(third.id).verification.outcome, later.get(third.id).verification.by], ['failed', 'owner']);
+});
+
+// ---- When the record of tasks cannot be written.
+/** Waits for something the Host does by itself, however slow the machine is. */
+const until = async (done, what) => { for (const end = Date.now() + 5000; !done(); await new Promise(r => setTimeout(r, 5))) assert(Date.now() < end, 'waited in vain: ' + what); };
+/** Breaks the record in one of the ways a disk does; returns what repairs it. */
+const FAULTS = {
+  'folder gone': w => { const away = w.data + '-away'; fs.renameSync(w.data, away); return () => fs.renameSync(away, w.data); },
+  'cannot write': w => { const file = path.join(w.data, 'work-tasks.json.tmp'); fs.mkdirSync(file); return () => fs.rmdirSync(file); },
+  'cannot replace': w => { const file = path.join(w.data, 'work-tasks.json'), kept = file + '.kept'; if (fs.existsSync(file)) fs.renameSync(file, kept); fs.mkdirSync(path.join(file, 'x'), {recursive: true}); return () => { fs.rmSync(file, {recursive: true}); if (fs.existsSync(kept)) fs.renameSync(kept, file); }; },
+};
+const stored = tasks => JSON.parse(fs.readFileSync(tasks.file, 'utf8')).tasks;
+
+for (const [name, fault] of Object.entries(FAULTS)) {
+  test(`${name}: a task that cannot be recorded does not start, and gives slot, folder and new folders back`, async t => {
+    const w = world(t), tasks = w.start(), output = path.join('reports', 'october'), repair = fault(w);
+    for (let i = 0; i < 4; i++) await assert.rejects(w.give(tasks, {output}), Error); assert.deepEqual([w.runs.length, tasks.runs.size, tasks.list().length], [0, 0, 0]); if (name === 'cannot replace') assert(!fs.existsSync(tasks.file + '.tmp')); assert.deepEqual(fs.readdirSync(w.workspace), [], 'the folders made for it are gone too');
+    repair(); assert.equal((await w.give(tasks, {output})).status, 'running'); assert.equal(stored(tasks).length, 1); assert(!fs.existsSync(tasks.file + '.tmp'));
+  });
+
+  test(`${name}: a task that ended keeps its real result, frees everything and is stored later`, async t => {
+    const w = world(t), tasks = w.start(), {id, output} = await w.give(tasks), [run] = w.runs; w.put(path.join(output, 'list.md'), 'done'); const repair = fault(w); await w.end(run, 'completed', '做完了');
+    const seen = await tasks.result(id); assert.deepEqual([seen.status, seen.report, seen.files.map(f => f.path)], ['finished', '做完了', ['list.md']]); assert.deepEqual([tasks.unsaved, tasks.runs.size, tasks.roots(run.childId)], [true, 0, undefined]);
+    // A verdict is not taken while it could be lost; the next task waits for the record as well.
+    assert.throws(() => tasks.setVerification(id, {outcome: 'passed'})); assert.equal(tasks.get(id).verification, undefined); await assert.rejects(w.give(tasks, {output})); assert.equal(tasks.runs.size, 0); await assert.rejects(tasks.cancel(id), /not running/);
+    repair(); await until(() => !tasks.unsaved, 'stored by itself'); assert.deepEqual([stored(tasks)[0].status, stored(tasks)[0].report], ['finished', '做完了']);
+    assert.equal(w.start().get(id).status, 'finished'); assert.equal((await w.give(tasks, {output})).output, output); assert.equal(w.runs.length, 2, 'the ended one did not run again');
+  });
+}
+
+test('a start that fails while the record cannot be written ends as failed, not as running', async t => {
+  const w = world(t), tasks = w.start(), free = slowly(w), given = w.give(tasks, {output: 'out'}); given.catch(() => {}); await new Promise(r => setImmediate(r)); assert.equal(tasks.phase(tasks.list()[0].id), 'starting');
+  const repair = FAULTS['folder gone'](w); w.refuse = true; free(); await assert.rejects(given, /no provider/, 'the real reason'); assert.deepEqual([tasks.list()[0].status, tasks.runs.size, tasks.unsaved], ['failed', 0, true]);
+  repair(); w.refuse = false; await w.give(tasks, {output: 'out'}); assert.deepEqual(stored(tasks).map(x => x.status), ['failed', 'running']);
+});
+
+test('the character and the page are told what a run does and that a result is not on disk yet', async t => {
+  const w = world(t), tasks = w.start(), agent = {session: {header: {id: 's'}}}, service = new WorkService({tasks, identity: {forSession: () => ({})}, grants: {active: () => [], broken: false}}); tasks.retryMs = 60000;
+  const {id} = await w.give(tasks), seen = async () => { const [list, one, page] = [await service.task(agent, {action: 'list'}), await service.task(agent, {action: 'result', id}), await service.dispatch({operation: 'list'})]; return [list.tasks[0].phase, one.phase, page.tasks[0].phase, one.status, !!list.note, page.unsaved]; };
+  tasks.result = async x => tasks.get(x); assert.deepEqual(await seen(), ['running', 'running', 'running', 'running', false, false]);
+  FAULTS['cannot write'](w); await w.end(w.runs[0]); assert.deepEqual(await seen(), [undefined, undefined, undefined, 'finished', true, true]); assert.deepEqual(service.running(), [], 'a switch waits for nothing');
+});
+
+test('closing stores what could not be stored; a Host that is gone before finds the task interrupted and starts nothing', async t => {
+  const w = world(t), tasks = w.start(), {id} = await w.give(tasks), file = tasks.file, repair = FAULTS['cannot write'](w); tasks.retryMs = 60000; await w.end(w.runs[0]); assert.equal(stored(tasks)[0].status, 'running');
+  const lost = w.start(); assert.equal(lost.get(id).status, 'interrupted', 'an unwritable record does not keep the character from starting'); assert.equal(lost.roots(w.runs[0].childId), undefined); assert.equal(w.runs.length, 1); lost.records = []; lost.unsaved = false; lost.close();
+  repair(); tasks.close(); assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).tasks[0].status, 'finished');
+});
+
+test('starting, running and settling are told apart; what came in before a stop is a result', async t => {
+  const w = world(t), tasks = w.start(), {id, output} = await w.give(tasks), [run] = w.runs; assert.equal(tasks.phase(id), 'running'); for (let i = 0; i < 30; i++) w.put(path.join(output, i + '.txt'), 'x'.repeat(100000));
+  run.resolve({stopReason: 'completed', output: []}); while (tasks.phase(id) === 'running') await new Promise(r => setImmediate(r)); assert.equal(tasks.phase(id), 'settling'); assert.equal(tasks.roots(run.childId), undefined, 'no file access while its files are listed');
+  assert.equal((await tasks.cancel(id)).status, 'finished', 'too late to stop it'); assert.equal(run.disposed, 0); assert.equal(tasks.phase(id), undefined);
+});
+
+test('an Executor that never reacts to a stop blocks nothing for long', async t => {
+  const w = world(t), tasks = w.start(); tasks.graceMs = 40; w.deaf = true; const {id, output} = await w.give(tasks, {output: 'out'}), [run] = w.runs;
+  await assert.rejects(tasks.cancel(id, 5), /not stopped yet/); await assert.rejects(w.give(tasks, {output}), /another task/); assert.equal((await tasks.result(id, 1000)).status, 'cancelled'); assert.equal(tasks.runs.size, 0); await w.give(tasks, {output});
+  const {endedAt} = tasks.get(id); w.clock.now += 5000; await w.end(run, 'completed', 'too late'); assert.deepEqual([tasks.get(id).status, tasks.get(id).endedAt, tasks.get(id).report], ['cancelled', endedAt, ''], 'what comes in later changes nothing'); assert.equal(tasks.runs.size, 1, 'and frees no other task');
+  // The same while it is still being started.
+  const v = world(t), late = v.start(); late.graceMs = 40; const free = slowly(v), given = v.give(late, {output: 'out'}); given.catch(() => {}); await new Promise(r => setImmediate(r)); assert.equal((await late.cancel(late.list()[0].id, 5)).status, 'cancelled', 'nothing runs yet, so nothing is waited for'); await assert.rejects(given, /启动时被停止/); assert.equal(late.runs.size, 0); assert.deepEqual(fs.readdirSync(v.workspace), []);
+  free(); await until(() => v.runs[0]?.disposed === 1, 'what starts after all is ended'); assert.equal(late.list()[0].status, 'cancelled');
+  // It fails to start after it was given up: the folder may already belong to another task.
+  const y = world(t), again = y.start(); again.graceMs = 20; const go = slowly(y), first = y.give(again, {output: 'out'}); first.catch(() => {}); await new Promise(r => setImmediate(r)); const [{id: lost}] = again.list(); await again.cancel(lost, 5); await assert.rejects(first, /启动时被停止/);
+  y.slow = undefined; const second = await y.give(again, {output: 'out'}); y.refuse = true; go(); await new Promise(r => setTimeout(r, 5)); assert(fs.existsSync(second.output)); assert.deepEqual(again.list().map(x => x.status), ['cancelled', 'running']);
+  // A task whose time is over is stopped by the Host, not only cut off from its files.
+  const x = world(t), limited = x.start(); limited.maxRunMs = 30; const long = await x.give(limited); await until(() => limited.get(long.id).status === 'cancelled', 'stopped at its end'); assert.equal(x.runs[0].disposed, 1);
+});
+
+test('a start that never answers: whoever waits for it gets an answer, whatever ends it, and what appears later has no power', async t => {
+  const soon = p => Promise.race([p.then(v => ({v}), error => ({error})), new Promise(r => setTimeout(r, 1000, 'still waiting'))]), tick = () => new Promise(r => setImmediate(r));
+  const ENDINGS = {
+    cancelled: [(_w, tasks, id) => tasks.cancel(id, 50), 'cancelled', /启动时被停止/],
+    'the character\'s turn ended': [w => w.turn.abort(), 'cancelled', /启动时被停止/],
+    'time is over': [(_w, tasks) => { assert.equal(tasks.startMs, 30); }, 'failed', /没有启动/],
+    'folder taken back': [(w, tasks) => { tasks.recheck(); assert.deepEqual([...tasks.runs.values()].map(r => r.phase), ['starting'], 'one that may still write goes on'); w.granted = []; tasks.recheck(); }, 'cancelled', /授权已经收回/],
+    'character switch': [(w, tasks) => new WorkService({tasks, identity: {}}).stopAll(), 'cancelled', /启动时被停止/],
+    'Host closing': [(_w, tasks) => tasks.close(), 'running', /启动时被停止/], // the next Host says interrupted
+  };
+  for (const [name, [act, status, why]] of Object.entries(ENDINGS)) {
+    const w = world(t), tasks = w.start(), free = slowly(w), timers = []; w.turn = new AbortController(); w.granted = [w.docs]; tasks.graceMs = 60000; if (name === 'time is over') tasks.startMs = 30;
+    const given = tasks.delegate({id: 'p'}, {title: '整理', goal: 'g', acceptance: 'a', output: path.join(w.docs, 'new')}, {workspace: w.workspace, signal: w.turn.signal}); given.catch(() => {}); await tick();
+    const [{id, childSessionId}] = tasks.list(); assert.equal(tasks.phase(id), 'starting', name); timers.push(...tasks.runs.get(id).timers); await act(w, tasks, id);
+    const end = await soon(given); assert.match(String(end.error), why, name); assert.deepEqual([tasks.get(id).status, tasks.runs.size, tasks.roots(childSessionId), w.starting.signal.aborted], [status, 0, undefined, true], name);
+    assert(timers.length && timers.every(x => x._destroyed), 'no timer is left, ' + name); assert(!fs.existsSync(path.join(w.docs, 'new')), 'its empty folder is gone, ' + name); if (name === 'Host closing') { assert.equal(w.start().get(id).status, 'interrupted'); continue; }
+    // The folder is taken by the next task before the lost Executor appears, writes and says "completed".
+    w.granted = [w.docs]; w.slow = undefined; const next = await tasks.delegate({id: 'p'}, {title: '整理', goal: 'g', acceptance: 'a', output: path.join(w.docs, 'new')}, {workspace: w.workspace, signal: AbortSignal.timeout(1000)}), before = structuredClone(tasks.list());
+    w.put(path.join(next.output, 'a.md')); w.dies = true; free(); await until(() => w.runs.length === 2, name); const lost = w.runs.find(run => run.childId === childSessionId); await until(() => lost.disposed === 1, 'ended, ' + name); await tick();
+    assert.deepEqual(tasks.list(), before, name); assert.equal(tasks.roots(childSessionId), undefined); assert(fs.existsSync(path.join(next.output, 'a.md'))); assert.deepEqual(tasks.roots(w.runs.find(run => run !== lost).childId).write, [next.output]);
+  }
+  // A signal that was over before, and one after the start: that turn may end, the task goes on.
+  const w = world(t), tasks = w.start(), dead = AbortSignal.abort(); await assert.rejects(tasks.delegate({id: 'p'}, {title: 'a', goal: 'g', acceptance: 'a'}, {workspace: w.workspace, signal: dead}), /启动时被停止/); assert.deepEqual([tasks.runs.size, w.runs.length], [0, 0], 'not even started');
+  const turn = new AbortController(), {id} = await tasks.delegate({id: 'p'}, {title: 'b', goal: 'g', acceptance: 'a'}, {workspace: w.workspace, signal: turn.signal}); turn.abort(); await tick(); assert(tasks.phase(id) === 'running' && tasks.roots(w.runs[0].childId)); await w.end(w.runs[0]); assert(fs.existsSync(tasks.get(id).output), 'a run that ended without a file keeps its folder');
+});
+
+// Any order of starts, ends, stops, broken disks and restarts. A failure names its seed: the run can be repeated with it.
+test('whatever happens in whatever order: slots, folders and access follow the runs, an end stays what it was, the disk catches up', async t => {
+  for (let seed = 1; seed <= 12; seed++) {
+    let state = seed * 2654435761 >>> 0; const random = n => { state ^= state << 13; state >>>= 0; state ^= state >>> 17; state ^= state << 5; state >>>= 0; return state % n; };
+    const w = world(t), tick = () => new Promise(r => setImmediate(r)), ended = new Map(), trail = []; let tasks = w.start(), repair, accepted = 0; tasks.graceMs = 15;
+    const check = why => {
+      const active = [...tasks.runs.values()].map(run => run.output), at = `seed ${seed}: ${trail.join(' ')} ${why}`; assert(active.length <= 3, at); assert.equal(new Set(active).size, active.length, at);
+      for (const task of tasks.list()) {
+        if (task.status === 'running') { assert(tasks.runs.has(task.id), 'running without a run, ' + at); continue; }
+        assert.equal(tasks.roots(task.childSessionId), undefined, at); assert(!tasks.runs.has(task.id), at);
+        // Known only if it got to the disk before a restart: then the next Host says interrupted, and that stays.
+        if (ended.has(task.id)) assert.equal(task.status, ended.get(task.id), at); ended.set(task.id, task.status);
+      }
+      assert(w.runs.length <= accepted, 'started again, ' + at);
+    };
+    const live = () => w.runs.filter(run => tasks.list().some(x => x.childSessionId === run.childId && x.status === 'running'));
+    for (let step = 0; step < 30; step++) {
+      const act = ['give', 'give', 'end', 'end', 'cancel', 'break', 'repair', 'refuse', 'deaf', 'restart'][random(10)]; trail.push(act);
+      if (act === 'give') { const before = w.runs.length; await w.give(tasks, {output: 'out' + random(4)}).catch(() => {}); accepted += w.runs.length - before > 0 ? 1 : 0; }
+      if (act === 'end' && live().length) { live()[random(live().length)].resolve({stopReason: ['completed', 'error', 'aborted'][random(3)], output: []}); await new Promise(r => setTimeout(r, 3)); }
+      if (act === 'cancel' && tasks.runs.size) await tasks.cancel([...tasks.runs.keys()][random(tasks.runs.size)], 1).catch(() => {});
+      if (act === 'break' && !repair) repair = Object.values(FAULTS)[random(2)](w); if (act === 'repair' && repair) { repair(); repair = undefined; }
+      if (act === 'refuse') w.refuse = !w.refuse; if (act === 'deaf') w.deaf = !w.deaf;
+      if (act === 'restart' && !repair) { tasks.close(); for (const run of live()) run.resolve({stopReason: 'aborted', output: []}); await tick(); tasks = w.start(); tasks.graceMs = 15; assert.equal(tasks.runs.size, 0); }
+      await tick(); check('');
+    }
+    repair?.(); w.deaf = false; w.refuse = false; for (const run of live()) run.resolve({stopReason: 'completed', output: []}); await until(() => !tasks.runs.size && !tasks.unsaved, `everything settled, seed ${seed}`); check('settled');
+    assert.deepEqual([tasks.runs.size, tasks.unsaved, tasks.list().some(x => x.status === 'running')], [0, false, false], `seed ${seed}`); if (tasks.list().length) assert.deepEqual(stored(tasks).map(x => [x.id, x.status]), tasks.list().map(x => [x.id, x.status]), `seed ${seed}`);
+    for (let i = 0; i < 3; i++) await w.give(tasks, {output: 'out' + i}); tasks.close();
+  }
 });

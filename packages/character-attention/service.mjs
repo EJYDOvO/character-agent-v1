@@ -110,13 +110,17 @@ export class AttentionService {
     if (!result.allow) return;
     plan(now + (20 + this.random() * 8) * HOUR); // stored first: a failure waits as well
     const earlier = this.intents.list().filter(i => i.own), {refusedTopics} = this.intents.state;
+    // Read when it is asked: the Owner can refuse a topic while the model or the search is still at work.
+    const refused = text => this.intents.state.refusedTopics.some(topic => sameTopic(topic, text)), known = topic => refused(topic) || this.intents.list().some(i => i.own && sameTopic(i.topic, topic));
     const note = entry => this.intents.save({activities: [...this.intents.state.activities, {at: new Date(now).toISOString(), topic: null, ...entry}].slice(-KEEP_ACTIVITIES)});
     try {
-      // Asked again right before the search: the answer of the model takes time, and the Owner may have changed the setting.
-      const maySearch = () => !this.#stop.signal.aborted && this.#topics === 'search' && this.#settings.mode !== 'silent';
+      // Asked again right before the search: the answer of the model takes time. By then the Owner may have changed the setting,
+      // refused the topic or begun to talk. What was refused goes to no search service, whatever the model says; neither do its words as a query.
+      const maySearch = ({topic = '', query = ''} = {}) => !this.#stop.signal.aborted && this.#topics === 'search' && !known(topic) && !refused(query)
+        && this.#judge({topic, own: true, dueAt: new Date(this.intents.now()).toISOString(), expiresAt: new Date(this.intents.now() + 1).toISOString()}).allow;
       const idea = await this.explore({web: topics === 'search', maySearch, past: earlier.slice(-KEEP_ACTIVITIES).map(i => i.topic), refused: refusedTopics}, this.#stop.signal);
       if (this.#stop.signal.aborted || this.#topics === 'off') return;
-      if (!idea || [...earlier.map(i => i.topic), ...this.intents.state.refusedTopics].some(topic => sameTopic(topic, idea.topic))) { note({result: 'none'}); return; }
+      if (!idea || known(idea.topic)) { note({result: 'none'}); return; }
       const from = this.intents.now();
       this.intents.add({...idea, own: true, dueAt: new Date(from + 1000).toISOString(), expiresAt: new Date(from + TOPIC_VALID_MS).toISOString()});
       note({result: 'topic', topic: idea.topic});

@@ -69,7 +69,8 @@ test('retired L1 candidates cannot starve a valid older L2',t=>{
 });
 
 test('L3 filters before selection and stable ties retain older established facts',t=>{
-  const f=fixture(t,'off'),old=add(f,'长期约定：重要变更必须预留回滚。');f.db.db.prepare("UPDATE memories SET created_at='2000-01-01',updated_at='2000-01-01' WHERE id=?").run(old.id);
+  const f=fixture(t,'off');f.db.db.exec('PRAGMA synchronous=OFF'); // 105 writes; their durability is not the subject
+  const old=add(f,'长期约定：重要变更必须预留回滚。');f.db.db.prepare("UPDATE memories SET created_at='2000-01-01',updated_at='2000-01-01' WHERE id=?").run(old.id);
   for(let i=0;i<105;i++){const r=add(f,'临时条目 '+i);f.db.db.prepare("UPDATE memories SET conflict_with='fixture-conflict' WHERE id=?").run(r.id);}
   assert.deepEqual(f.db.projection(f.c).refs.map(r=>r.id),[old.id]);
   f.db.db.prepare('UPDATE memories SET conflict_with=NULL').run();assert.equal(f.db.projection(f.c).refs[0].id,old.id);

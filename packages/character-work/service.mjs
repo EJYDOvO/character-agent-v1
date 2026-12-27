@@ -6,10 +6,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {futurePath, realFolder} from './paths.mjs';
-import {review} from './review.mjs';
+import {review, settle} from './review.mjs';
 
 // status: whether it ran to its end; goalVerification: whether anyone found that it did what was asked.
 const brief = t => ({id: t.id, title: t.title, status: t.status, goalVerification: t.verification?.outcome ?? (t.status === 'finished' ? 'unverified' : null), output: t.output, startedAt: t.startedAt, endedAt: t.endedAt, ...(t.verification ? {verification: t.verification} : {})});
+// phase: what a run that is not over does now (starting, running, settling).
+const described = (tasks, t) => ({...brief(t), ...(tasks.phase(t.id) ? {phase: tasks.phase(t.id)} : {})});
+const SETTLE_RETRY_MS = 30000;
 const refuse = () => { throw Error('Invalid request'); };
 
 export class WorkService {
@@ -18,7 +21,7 @@ export class WorkService {
    *   register: (session: object, folder: string) => () => void, tasks: WorkTasks, workspaceOf: (session: object) => string,
    *   memory: () => object | undefined, background: () => object | undefined}} parts  the last two are optional plugins, looked up when used
    */
-  constructor(parts) { Object.assign(this, parts); this.held = new Map(); this.asking = new Set(); }
+  constructor(parts) { Object.assign(this, parts); this.held = new Map(); this.asking = new Set(); this.reviewing = Promise.resolve(); this.settleAt = 0; }
 
   async request(agent, args, {callId, signal} = {}) {
     this.#owner(agent);
@@ -75,6 +78,7 @@ export class WorkService {
     for (const [folder, dispose] of held) if (!wanted.has(folder)) { held.delete(folder); dispose(); }
     for (const folder of wanted) if (!held.has(folder)) held.set(folder, this.register(agent.session, folder));
     if (held.size) this.held.set(agent, held); else this.held.delete(agent);
+    if (current) this.#catchUp(agent);
   }
 
   forget(agent) { for (const dispose of this.held.get(agent)?.values() ?? []) dispose(); this.held.delete(agent); }
@@ -84,19 +88,47 @@ export class WorkService {
 
   async task(agent, {action, id}) {
     this.#owner(agent);
-    if (action === 'list') return {tasks: this.tasks.list().map(brief)};
+    if (action === 'list') return {tasks: this.tasks.list().map(t => described(this.tasks, t)), ...(this.tasks.unsaved ? {note: '任务记录暂时写不进磁盘。这里的结果是真实的，但宿主现在退出就会丢失；告诉用户检查磁盘'} : {})};
     if (typeof id !== 'string') throw Error('id is required');
-    if (action === 'result') { const {goal, acceptance, report, inputs, files, unlisted, ...task} = await this.tasks.result(id); return {...brief(task), goal, acceptance, inputs, files, unlisted, report, note: 'files 由宿主比对得出；report 是执行者自己的说法，不能证明完成。finished 只说明执行结束，goalVerification 才是目标是否达成'}; }
+    if (action === 'result') { const {goal, acceptance, report, inputs, files, unlisted, ...task} = await this.tasks.result(id); return {...described(this.tasks, task), goal, acceptance, inputs, files, unlisted, report, note: 'files 由宿主比对得出；report 是执行者自己的说法，不能证明完成。finished 只说明执行结束，goalVerification 才是目标是否达成'}; }
     if (action === 'cancel') return brief(await this.tasks.cancel(id));
     throw Error('Unknown action');
   }
 
-  /** Records whether a run of the Executor or of a background task did what was asked, and what was learned from it. */
-  review(agent, args) {
-    const owner = this.#owner(agent), memory = this.memory?.(), background = this.background?.();
-    const mine = {reviewable: (_agent, id) => this.tasks.reviewable(id), unreviewed: (_agent, since) => this.tasks.unreviewed(since), setVerification: (_agent, id, v) => this.tasks.setVerification(id, v)};
-    return review({ledgers: [mine, ...(background ? [background] : [])], agent, input: this.identity.latestInput(owner),
-      ...(memory ? {memory: {reviewed: run => memory.reviewed(owner, run), learn: lesson => memory.learn(owner, lesson, agent.session.seq)}} : {})}, args);
+  /**
+   * Records whether a run of the Executor or of a background task did what was asked, and what was learned from it.
+   * One after the other: what is already decided is read before the verdict is stored, and no check may overtake the Owner's word.
+   */
+  async review(agent, args) {
+    // The message as it is now, not as it is when the others are done.
+    const input = this.identity.latestInput(this.#owner(agent)), done = this.reviewing.then(() => this.#review(agent, args, input));
+    this.reviewing = done.catch(() => {});
+    return done;
+  }
+  #review(agent, args, input) {
+    return review({ledgers: this.#ledgers(), agent, input, conversation: this.#owner(agent).conversationId, memory: this.#memory(agent)}, args);
+  }
+  /** The two records of runs, the Executor's and that of the background tasks, behind one interface. */
+  #ledgers() {
+    const {tasks} = this, background = this.background?.();
+    return [{reviewable: (_agent, id) => tasks.reviewable(id), finished: () => tasks.finished(), spent: () => tasks.spent(), unsettled: () => tasks.unsettled?.() ?? [],
+      setVerification: (_agent, id, ...rest) => tasks.setVerification(id, ...rest), setExperience: (_agent, id, ...rest) => tasks.setExperience(id, ...rest)}, ...(background ? [background] : [])];
+  }
+  #memory(agent) {
+    const memory = this.memory?.(), owner = this.#owner(agent);
+    return memory && {settle: (run, lessons) => memory.settleVerdict(owner, run, lessons, agent.session.seq)};
+  }
+
+  /** The verdicts that long-term memory has not followed yet. Memory asks before it reads, so what they took away is not recalled meanwhile. */
+  unsettled() { return this.#ledgers().flatMap(ledger => (ledger.unsettled?.() ?? []).map(({id, verification, experience}) => ({id, outcome: verification.outcome, turned: !!experience.turned, lessons: experience.lessons}))); }
+  /** After a crash or a failed write: before the Owner's next step, then every half minute. */
+  #catchUp(agent) {
+    if (Date.now() < this.settleAt || !this.memory?.() || !this.unsettled().length) return;
+    this.settleAt = Date.now() + SETTLE_RETRY_MS;
+    this.reviewing = this.reviewing.then(async () => {
+      for (const ledger of this.#ledgers()) for (const run of ledger.unsettled?.() ?? []) await settle({ledger, agent, memory: this.#memory(agent)}, run);
+      this.settleAt = 0;
+    }).catch(error => this.warn?.('Long-term memory could not follow a verdict yet: ' + (error.code ?? error.message)));
   }
 
   /** Host only, for a character switch: what the Executor does now, and stopping all of it. */
@@ -117,9 +149,9 @@ export class WorkService {
       this.#syncAll();
     } else if (operation === 'cancel' && keys === 'id' && typeof args.id === 'string') await this.tasks.cancel(args.id);
     else if (operation !== 'list' || keys) refuse();
-    return {tasks: this.tasks.list().slice(-10).reverse().map(t => ({...brief(t), files: t.files?.length ?? null})), unreadable: this.grants.broken, grants: this.grants.active().map(g => ({id: g.id, revision: g.revision, purpose: g.purpose, folders: g.roots.map(r => r.path), approvedAt: g.approvedAt, expiresAt: g.expiresAt}))};
+    return {tasks: this.tasks.list().slice(-10).reverse().map(t => ({...described(this.tasks, t), files: t.files?.length ?? null})), unreadable: this.grants.broken, unsaved: this.tasks.unsaved === true, grants: this.grants.active().map(g => ({id: g.id, revision: g.revision, purpose: g.purpose, folders: g.roots.map(r => r.path), approvedAt: g.approvedAt, expiresAt: g.expiresAt}))};
   }
 
   #owner(agent) { return this.identity.forSession(agent.session.header.id); }
-  #syncAll() { for (const agent of [...this.held.keys()]) this.sync(agent); }
+  #syncAll() { this.tasks.recheck(); for (const agent of [...this.held.keys()]) this.sync(agent); }
 }

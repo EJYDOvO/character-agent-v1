@@ -10,6 +10,7 @@ const EVENTS = {scheduled_reminder: '提醒', task_activity: '任务进度', tas
 const TASK = {running: '运行中', active: '等待下次', paused: '已暂停', ended: '已结束', cancelled: '已取消', failed: '创建失败', creating: '正在创建', schedule_mismatch: '计划不一致'};
 const RUN = {running: '运行中', completed: '已完成', failed: '失败', interrupted: '已中断', needs_review: '需要检查', cancelled: '已取消', unrecorded: '没有记录'};
 const INTENT = {pending: '等待', sending: '正在发', sent: '已经问过你', not_sent: 'QQ 没有接受', fired: '当时会联系你', dropped: '已放弃', cancelled: '已取消', expired: '已过期'};
+const PHASE = {starting: '正在启动', running: '进行中', settling: '正在整理结果'};
 const HANDED = {running: '进行中', finished: '已结束', failed: '失败', cancelled: '已停止', interrupted: '已中断'};
 const RUNS = {background: '后台任务', executor: '执行者'};
 const CHECKED = {passed: '核对通过', failed: '核对未通过'}, ACCEPTED = {passed: '你已验收通过', failed: '你判定未通过'};
@@ -19,7 +20,7 @@ const WHY = {silent: '现在是静默', topics_off: '已设为不自己找话题
 const USE = {chat: '聊天', task: '长期任务', visitor: '其他账号', other: '未归属'};
 const PURPOSE = {'memory-extraction': '记忆整理', 'memory-consolidation': '记忆整理', 'attention-contact': '主动联系', 'attention-topic': '自己找话题', 'interaction-hang-on': '提示和插话判断', 'interaction-judge': '提示和插话判断'};
 const LAYERS = [['l1', 'L1 经历'], ['l2', 'L2 长期'], ['l3', 'L3 核心']];
-const CATEGORY = {basic: '基本情况', preference: '长期偏好', work: '工作资料'};
+const CATEGORY = {basic: '基本情况', preference: '长期偏好', work: '工作资料'}, PERIOD = {0: '长期有效', 1: '1 天', 7: '7 天', 30: '30 天'};
 const MEMORY_WORDS = {interaction: '互动经历', task_result: '任务结果', semantic: '语义事实', episodic: '经历记忆', procedural: '操作方法', active: '有效', confirmed: '已确认', supported: '有证据支持', uncertain: '待确认',
   retired: '已失效', invalidated: '证据已失效', forgotten: '已遗忘', superseded: '已被取代', expired: '已过期', merged: '已合并', character: '角色模式', assistant: '助手模式', off: '通用模式'};
 const word = (words, value) => (Object.hasOwn(words, value) ? words[value] : String(value ?? ''));
@@ -149,9 +150,9 @@ export function start({document, fetch, setInterval, clearInterval}) {
   async function work() {
     let list;
     try { list = await call(WORK, 'list'); } catch (error) { if (error instanceof Disabled) return null; throw error; }
-    const handed = list.tasks.length > 0 && [el('h2', {}, '交给执行者的事'), list.tasks.map(task => {
+    const handed = list.tasks.length > 0 && [el('h2', {}, '交给执行者的事'), list.unsaved && el('p', {class: 'bad'}, '任务记录暂时写不进磁盘，会自动重试。下面显示的是真实结果，但现在重启会丢失。'), list.tasks.map(task => {
       const box = el('div', {});
-      return el('article', {class: 'item'}, el('div', {class: 'row'}, el('h3', {}, task.title), el('span', {class: 'tag'}, word(HANDED, task.status))), el('p', {class: 'text'}, task.output),
+      return el('article', {class: 'item'}, el('div', {class: 'row'}, el('h3', {}, task.title), el('span', {class: 'tag'}, word(task.phase ? PHASE : HANDED, task.phase ?? task.status))), el('p', {class: 'text'}, task.output),
         el('div', {class: 'row'}, muted(task.endedAt ? `${time(task.endedAt)} 结束${task.files === null ? '，没有产物清单' : `，改动 ${task.files} 个文件`}${task.verification ? ' · ' + word(task.verification.by === 'owner' ? ACCEPTED : CHECKED, task.verification.outcome) : task.status === 'finished' ? ' · 还没有核对' : ''}` : `${time(task.startedAt)} 开始`),
           task.status === 'running' && button('停止', () => askThen(box, '停止后，已经写好的文件会留下。', [['确定停止', 'cancel', {id: task.id}]], {path: WORK, view: 'tasks'}))), box);
     })];
@@ -202,20 +203,20 @@ export function start({document, fetch, setInterval, clearInterval}) {
   }
 
   // Two clicks for a change; the page then shows the state the Host reports.
-  function askThen(box, question, choices, {path = MEMORY, view = 'memory'} = {}) {
+  function askThen(box, question, choices, {path = MEMORY, view = 'memory', extra} = {}) {
     let sent = false;
     asking = true;
-    box.replaceChildren(el('div', {class: 'confirm', role: 'group', 'aria-label': question}, el('p', {}, question), el('div', {class: 'row'},
+    box.replaceChildren(el('div', {class: 'confirm', role: 'group', 'aria-label': question}, el('p', {}, question), extra, el('div', {class: 'row'},
       choices.map(([label, operation, args]) => button(label, () => {
         if (sent) return undefined;
         sent = true;
-        return guarded(async () => { try { await call(path, operation, {...(path === MEMORY ? {context: memory.context} : {}), ...args}); } catch (error) { sent = false; throw error; } await open(view); });
+        return guarded(async () => { try { await call(path, operation, {...(path === MEMORY ? {context: memory.context} : {}), ...(typeof args === 'function' ? args() : args)}); } catch (error) { sent = false; throw error; } await open(view); });
       })), button('取消', () => { asking = false; box.replaceChildren(); }))));
   }
   function sharedItems(items, writable) {
-    if (!items.length) return el('p', {}, '还没有共享资料。在 QQ 里说“所有角色都记住：……”，或在“L2 长期”里选一条共享。');
+    if (!items.length) return el('p', {}, '还没有共享资料。在 QQ 里说“所有角色都记住：……”并在审批里确认，或在“L2 长期”里选一条共享。');
     return items.map(item => { const box = el('div', {}); return el('article', {class: 'item'}, el('p', {class: 'text'}, item.text),
-      el('div', {class: 'row'}, muted([word(CATEGORY, item.category), '来自 ' + item.sourceCharacterId, time(item.sharedAt)].join(' · ')), writable && button('撤回', () => askThen(box, '撤回后所有角色都看不到这条。来源角色自己的记忆会保留。', [['确定撤回', 'unshare', {id: item.id}]]))), box); });
+      el('div', {class: 'row'}, muted([word(CATEGORY, item.category), '来自 ' + item.sourceCharacterId, time(item.sharedAt), item.expiresAt ? `到 ${time(item.expiresAt)} 为止` : '长期'].join(' · ')), writable && button('撤回', () => askThen(box, '撤回后所有角色都看不到这条。来源角色自己的记忆会保留。', [['确定撤回', 'unshare', {id: item.id}]]))), box); });
   }
 
   function memoryItem(item, {shared = [], share = false} = {}) {
@@ -228,8 +229,10 @@ export function start({document, fetch, setInterval, clearInterval}) {
     });
     const isShared = shared.some(fact => fact.sourceMemoryId === item.id), box = el('div', {});
     const canShare = share && !isShared && memory.layer === 'l2' && item.valid && ['general', 'user'].includes(item.purpose) && item.statement.length <= 300 && shared.length < 50;
+    const period = el('select', {'aria-label': '有效期'}, Object.entries(PERIOD).map(([days, label]) => el('option', {value: days, selected: days === '0'}, label)));
+    const until = () => (Number(period.value) ? {until: new Date(Date.now() + Number(period.value) * 86400000).toISOString()} : {});
     return el('article', {class: 'item'}, el('p', {class: 'text'}, text || '正文已隐藏'), el('div', {class: 'row'}, muted(words), isShared && el('span', {class: 'tag'}, '已共享'), item.conflict_with && el('span', {class: 'tag'}, '说法不一'), memory.layer !== 'l1' && button('查看来源', sources),
-      canShare && button('共享给所有角色', () => askThen(box, '让所有角色都知道这一条？选择类别：', Object.entries(CATEGORY).map(([category, label]) => [label, 'share', {id: item.id, revision: item.revision, category}])))), box, more);
+      canShare && button('共享给所有角色', () => askThen(box, '让所有角色都知道这一条？选择有效期，再选类别：', Object.entries(CATEGORY).map(([category, label]) => [label, 'share', () => ({id: item.id, revision: item.revision, category, ...until()})]), {extra: el('div', {class: 'row'}, period)}))), box, more);
   }
 
   async function characters() {

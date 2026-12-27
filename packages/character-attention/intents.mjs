@@ -90,7 +90,7 @@ export class Intents {
   #checked({topic, note = '', dueAt, expiresAt}, {moved = true} = {}) {
     const text = topicOf(topic), now = this.now();
     if (typeof note !== 'string' || clean(note).length > MAX_NOTE) throw Error(`note must be at most ${MAX_NOTE} characters`);
-    if (this.state.refusedTopics.some(refused => sameTopic(refused, text))) throw Error('Owner 说过不想被问起这个话题');
+    if (this.state.refusedTopics.some(refused => sameTopic(refused, text))) throw Error('Owner 说过不想被主动问起这个话题，没有记录。他自己提起时照常回答');
     const due = moment(dueAt, 'due_at'), end = expiresAt === undefined ? due + DAY : moment(expiresAt, 'expires_at');
     if (moved && (due <= now || due > now + MAX_AHEAD)) throw Error('due_at must lie in the next 90 days');
     if (end <= due || end > due + MAX_VALID) throw Error('expires_at must be at most 7 days after due_at');

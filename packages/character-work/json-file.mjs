@@ -3,6 +3,8 @@ import fs from 'node:fs';
 
 export function saveJson(file, value) {
   const temporary = file + '.tmp', handle = fs.openSync(temporary, 'w', 0o600);
-  try { fs.writeFileSync(handle, JSON.stringify(value, null, 1)); fs.fsyncSync(handle); } finally { fs.closeSync(handle); }
-  fs.renameSync(temporary, file);
+  try {
+    try { fs.writeFileSync(handle, JSON.stringify(value, null, 1)); fs.fsyncSync(handle); } finally { fs.closeSync(handle); }
+    fs.renameSync(temporary, file);
+  } catch (error) { fs.rmSync(temporary, {force: true}); throw error; }
 }

@@ -25,6 +25,9 @@ test('Root retains Creator and model selection; only native Spawn gets the trust
  assert(!('toolFilter' in config));assert(!('persona' in config));
  assert.throws(()=>configureWorkers({config:{plugins:[]}}),/changed/);
 });
+test('the Executor is told that the line numbers of read are not part of a file',()=>{
+ assert.match(executorPreset().config.plugins.find(p=>p.id==='persona').config.prefix,/行号.*不是文件内容.*不要写进产出/);
+});
 test('Roster is trusted build configuration and rejects unsafe, duplicate or built-in community references',()=>{
  assert.equal(selectedWorkerIds().length,7);assert(!selectedWorkerIds().includes('worker-review'));
  for(const ids of [['cordis'],['worker-general'],['worker-explore'],['worker-a','worker-a'],['worker-../root'],[''],[{}]])assert.throws(()=>selectedWorkerIds([],ids));

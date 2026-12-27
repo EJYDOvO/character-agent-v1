@@ -2,10 +2,14 @@ import {MemoryStore,validateStatement,similarity,relevance,recallTerms,selective
 import {createHash} from 'node:crypto';
 import {memoryPolicy,purposes,policyPrompt,assistantCompatible} from './personality.mjs';
 import {estimateTokens as defaultEstimator} from './token-budget.mjs';
-import {CATEGORIES} from './shared.mjs';
+import {CATEGORIES,earlier,sharedUntil} from './shared.mjs';
 const hash=x=>createHash('sha256').update(typeof x==='string'?x:JSON.stringify(x)).digest('hex');
 const now=()=>new Date().toISOString();
 const sourceKey=e=>`${e.originalSessionId??e.sessionId}:${e.messageId??e.eventSeq}`;
+// The name a lesson of a finished run is kept under: its verdict, its words and when it was taught.
+const plainLesson=text=>text.trim().replace(/[。；;，,]+$/u,'');
+const lessonKey=({id,outcome,lesson,at})=>'task-run:'+id+':'+outcome+':'+hash([plainLesson(lesson),at??'']).slice(0,16);
+const lessonKeys=({id,outcome,lessons=[]})=>lessons.map(({lesson,at})=>lessonKey({id,outcome,lesson,at}));
 const validStatus=r=>['active','uncertain'].includes(r.status)&&(!r.expires_at||r.expires_at>now());
 const parse=s=>JSON.parse(s.trim().replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,''));
 
@@ -13,7 +17,7 @@ const parse=s=>JSON.parse(s.trim().replace(/^```(?:json)?\s*/,'').replace(/\s*``
 const COMMON=new Set('今天 明天 昨天 最近 一个 什么 怎么 可以 已经 用户 the and is are to of in it my'.split(' ')),PARTICLE=/[我你他她它们的了是在有不没也都就和与吗呢吧啊呀这那很还只]/u;
 const subjectTerms=text=>selectiveRecallTerms(text.slice(0,200)).filter(t=>t.length>1&&!COMMON.has(t)&&!PARTICLE.test(t));
 export class LayeredMemory extends MemoryStore {
-  #authorize;#delegates;#seen=new Map();#estimate;#interval;#topics=new Map();#projectionCache=new Map();#semantic=null;#validCache=new Map();#shared;
+  #authorize;#delegates;#seen=new Map();#estimate;#interval;#topics=new Map();#projectionCache=new Map();#semantic=null;#validCache=new Map();#shared;#verdicts=null;#withheld=[];#following=false;
   constructor(file,authorize,{estimateTokens=defaultEstimator,consolidateIntervalMs=21600000,shared}={}){
     const delegates=new WeakMap();
     super(file,(handle,action)=>{
@@ -24,6 +28,7 @@ export class LayeredMemory extends MemoryStore {
     });
     this.#authorize=authorize;this.#delegates=delegates;this.#estimate=estimateTokens;this.#interval=consolidateIntervalMs;this.#shared=shared;
     this.db.function('memory_assistant_compatible',{deterministic:true},text=>assistantCompatible(text)?1:0);
+    this.db.function('memory_withheld',text=>this.#withheld.some(({gone,keep})=>gone.some(mark=>text.includes(mark))&&!keep.some(mark=>text.includes(mark)))?1:0);
     this.transaction(()=>{this.db.exec(`
       CREATE TABLE IF NOT EXISTS experiences(id TEXT PRIMARY KEY,scope TEXT NOT NULL,source_key TEXT NOT NULL,session TEXT NOT NULL,seq INTEGER NOT NULL,agent_key TEXT NOT NULL,origin TEXT NOT NULL,kind TEXT NOT NULL,body TEXT NOT NULL,body_hash TEXT NOT NULL,status TEXT NOT NULL,at TEXT NOT NULL,UNIQUE(scope,source_key));
       CREATE INDEX IF NOT EXISTS experience_scope ON experiences(scope,status,at);
@@ -80,7 +85,9 @@ export class LayeredMemory extends MemoryStore {
     const p=this.policy(ctx),root=JSON.parse(p.key),lanes=this.#lanes(ctx).map(purpose=>({purpose,scope:this.scope(this.#cap(ctx,purpose),'read')}));
     const conditions=lanes.map(l=>'(m.principal=? AND m.character=? AND m.project=?'+(p.mode==='assistant'&&l.purpose!=='general'?" AND json_extract(m.source,'$.memoryPolicy')='assistant:v1' AND memory_assistant_compatible(m.statement)=1":'')+')');
     const where='('+conditions.join(' OR ')+')',args=lanes.flatMap(l=>l.scope);
-    const retired="EXISTS(SELECT 1 FROM memory_evidence l JOIN experiences e ON e.id=l.evidence_id WHERE l.memory_id=m.id AND e.status!='active')";
+    this.#withhold();
+    const evidence=test=>'EXISTS(SELECT 1 FROM memory_evidence l JOIN experiences e ON e.id=l.evidence_id WHERE l.memory_id=m.id AND '+test+')';
+    const retired=this.#withheld.length?'('+evidence("(e.status!='active' OR memory_withheld(e.source_key)=1)")+' OR memory_withheld(m.source)=1)':evidence("e.status!='active'");
     const blocked='EXISTS(SELECT 1 FROM blocked b WHERE b.principal=? AND b.character=? AND b.project=? AND b.fingerprint=m.fingerprint)';
     return {p,root,lanes,where,args,retired,blocked};
   }
@@ -306,7 +313,7 @@ export class LayeredMemory extends MemoryStore {
   /** @param {{lesson: string, scope: string, run: {id: string, title: string, outcome: 'passed'|'failed', by: 'owner'|'character', evidence: string, at: string}}} learned */
   learn(ctx,{lesson,scope,run},eventSeq){
     const part=(value,name,max)=>{const text=typeof value==='string'?value.trim():'';if(!text||text.length>max)throw Error(`${name} must be 1 to ${max} characters`);return text;};
-    const text=part(lesson,'lesson',300).replace(/[。；;，,]+$/u,''),where=part(scope,'scope',60),{id,title,outcome,by,evidence,at}=run;
+    const text=plainLesson(part(lesson,'lesson',300)),where=part(scope,'scope',60),{id,title,outcome,by,evidence,at}=run;
     part(id,'run',100);part(evidence,'evidence',500);
     if(!['passed','failed'].includes(outcome)||!['owner','character'].includes(by))throw Error('Only a checked run teaches something');
     // Permission is decided each time by the native approval; it is never experience.
@@ -314,16 +321,36 @@ export class LayeredMemory extends MemoryStore {
     const verdict=(by==='owner'?'用户验收':'核对')+(outcome==='passed'?'通过':'未通过'),statement=`${text}（适用：${where}；来自一次${verdict}的任务）`;
     // Evidence of its own for every lesson: forgetting one must not take the others of the same run along. And of its own
     // for every verdict: what a changed verdict retired cannot come back through it, a later check can teach the same again.
-    return this.remember(ctx,{kind:'procedural',statement},{sessionId:ctx.sessionId,eventSeq,messageId:'task-run:'+id+':'+outcome+':'+hash([text,at??'']).slice(0,16),origin:'verified_tool',quote:`任务“${title}”${verdict}（${by==='owner'?'用户确认':'角色核对'}）。依据：${evidence}`,taskRun:{id,outcome,by}});
+    return this.remember(ctx,{kind:'procedural',statement},{sessionId:ctx.sessionId,eventSeq,messageId:lessonKey({id,outcome,lesson:text,at}),origin:'verified_tool',quote:`任务“${title}”${verdict}（${by==='owner'?'用户确认':'角色核对'}）。依据：${evidence}`,taskRun:{id,outcome,by}});
+  }
+  /**
+   * What the stored verdict on a run means here, in one transaction: lessons of the opposite one go, its own come. Doing it again changes nothing.
+   * `turned`: the verdict was another one before. Then everything this run taught goes but `lessons`.
+   * A lesson that is refused for what it says is reported; a failed write undoes all of it and is thrown.
+   */
+  settleVerdict(ctx,{id,title,outcome,turned=false},lessons,eventSeq){this.#following=true;try{return this.transaction(()=>{
+    this.reviewed(ctx,{id,outcome,...(turned?{keep:lessonKeys({id,outcome,lessons})}:{})});
+    return lessons.map(({lesson,scope,by,evidence,at})=>{
+      try{const row=this.learn(ctx,{lesson,scope,run:{id,title,outcome,by,evidence,at}},eventSeq);return {id:row.id,statement:row.statement};}
+      catch(error){if(error.code==='ERR_SQLITE_ERROR')throw error;return {refused:error.message};}
+    });
+  });}finally{this.#following=false;}}
+  /** `pending()` gives the verdicts this memory has not followed yet, {id, outcome, turned, lessons}[]. What they take away is withheld until it has. */
+  followVerdicts(pending){this.#verdicts=pending;}
+  #withhold(){
+    let list=[];try{if(!this.#following)list=this.#verdicts?.()??[];}catch{return;} // While it follows, it has to find what goes. Unknown: as before.
+    const marks=list.flatMap(({id,outcome,turned,lessons=[]})=>(turned?['passed','failed']:[outcome==='passed'?'failed':'passed']).map(gone=>({gone:[`task-run:${id}:${gone}:`,`"taskRun":${JSON.stringify({id,outcome:gone}).slice(0,-1)}`],keep:turned?lessonKeys({id,outcome,lessons}):[]})));
+    if(JSON.stringify(marks)===JSON.stringify(this.#withheld))return;
+    this.#withheld=marks;this.#validCache.clear();this.#projectionCache.clear();
   }
   /** The verdict on a run. Lessons drawn from the opposite one no longer hold, nor does anything concluded from them. */
-  reviewed(ctx,{id,outcome}){return this.transaction(()=>{
-    const p=this.policy(ctx,'write'),taught=r=>JSON.parse(r.source).taskRun;
-    const old=this.#rows(ctx).filter(r=>taught(r)?.id===id&&taught(r).outcome!==outcome);
+  reviewed(ctx,{id,outcome,keep}){return this.transaction(()=>{
+    const p=this.policy(ctx,'write'),taught=r=>JSON.parse(r.source).taskRun,gone=(text,opposite)=>keep?!keep.some(key=>text.includes(key)):opposite;
+    const old=this.#rows(ctx).filter(r=>taught(r)?.id===id&&gone(r.source,taught(r).outcome!==outcome));
     // By its name too: the lesson may have been merged into another one. Records from before the name had an outcome are found by their link.
     const evidence=this.db.prepare("SELECT * FROM experiences WHERE scope=? AND origin='verified_tool' AND status='active' AND instr(source_key,?)>0").all(p.key,':task-run:'+id+':');
     const linked=e=>old.some(r=>this.db.prepare('SELECT 1 FROM memory_evidence WHERE memory_id=? AND evidence_id=?').get(r.id,e.id));
-    const retired=evidence.filter(e=>e.source_key.includes(':task-run:'+id+':'+(outcome==='passed'?'failed':'passed')+':')||linked(e));
+    const retired=evidence.filter(e=>gone(e.source_key,e.source_key.includes(':task-run:'+id+':'+(outcome==='passed'?'failed':'passed')+':'))||linked(e));
     for(const r of old){
       this.db.prepare("UPDATE memories SET status='superseded',revision=revision+1,updated_at=? WHERE id=?").run(now(),r.id);this.snapshot(r.id);
       this.db.prepare('DELETE FROM memory_evidence WHERE memory_id=?').run(r.id);this.#semanticNotify(r.id);
@@ -353,20 +380,27 @@ export class LayeredMemory extends MemoryStore {
     const {key}=this.policy(ctx),own=JSON.parse(key)[1],heard=this.db.prepare('SELECT body FROM experiences WHERE scope=? AND source_key=?').get(key,sourceKey(source))?.body.toLowerCase()??'';
     return this.sharedFacts(ctx).some(f=>{const words=selectiveRecallTerms(f.text.slice(0,200));return f.sourceCharacterId!==own&&similarity(f.text,statement)>=0.6&&words.filter(w=>heard.includes(w)).length<words.length/2;});
   }
-  /** Whether this memory, at this revision, may be shared at all; `known` is the entry that already covers it. */
-  shareable(ctx,id,{category,revision}={}){
+  /** Whether this memory, at this revision, may be shared at all. `until`: the end asked for, or that of the memory itself when it comes first. `known`: the entry that already says this for as long or longer. */
+  shareable(ctx,id,{category,revision,until}={}){
     const p=this.policy(ctx,'write');if(!this.#shared)throw Error('Sharing between characters is not enabled');
     if(!Object.hasOwn(CATEGORIES,category??''))throw Error('Unknown shared category');
     const {row,purpose}=this.#resolve(ctx,id);if(revision!==undefined&&row.revision!==revision)throw Error('Revision conflict: read the memory again');
     if(!this.#valid(row,ctx))throw Error('Invalidated or expired memory cannot be shared');
     if(!['general','user'].includes(purpose))throw Error('A '+purpose+' memory belongs to this character alone');
-    this.#settleShared(ctx);return {memory:this.#public(row),known:this.#shared.known(JSON.parse(p.key),row)};
+    this.#settleShared(ctx);const end=earlier(sharedUntil(until),row.expires_at),entry=this.#shared.entry(JSON.parse(p.key),row);
+    return {memory:this.#public(row),until:end,known:entry&&earlier(entry.expiresAt,end)===end?entry:undefined};
   }
-  /** Let every character know one memory. `source` is the Owner's own permission for this revision, checked by the Host. */
-  share(ctx,id,{category,source,revision}={}){
-    const {memory}=this.shareable(ctx,id,{category,revision});
+  /** An earlier end for what is shared already; it takes away only. */
+  shortenShared(ctx,id,{category,revision,until}={}){
+    const {known,until:end}=this.shareable(ctx,id,{category,revision,until});if(!known)throw Error('Nothing to shorten');
+    return known.expiresAt===end?known:this.#shared.shorten(JSON.parse(this.policy(ctx,'write').key),known.id,end);
+  }
+  /** Let every character know one memory. `source` is the Owner's own permission for this revision, checked by the Host. One given in an approval names what the Owner saw. */
+  share(ctx,id,{category,source,revision,until}={}){
+    const {memory,until:end}=this.shareable(ctx,id,{category,revision,until}),seen=source?.grant;
+    if(seen&&(seen.memoryId!==id||seen.revision!==memory.revision||seen.statement!==memory.statement||seen.category!==category||seen.until!==end))throw Error('The memory is not what the Owner agreed to any more; nothing was shared');
     this.evidence(ctx,source);if(source.origin!=='direct_user')throw Error('Only the Owner can share a memory');
-    return this.#shared.add(JSON.parse(this.policy(ctx).key),memory,category);
+    return this.#shared.add(JSON.parse(this.policy(ctx).key),memory,category,end);
   }
   /** Any character of the same Owner can withdraw a shared fact; the source memory itself stays. */
   unshare(ctx,id){const p=this.policy(ctx,'write');if(!this.#shared)throw Error('Sharing between characters is not enabled');return this.#shared.revoke(JSON.parse(p.key),id);}
@@ -399,6 +433,7 @@ export class LayeredMemory extends MemoryStore {
   merge(ctx,id,otherId,revision,otherRevision){const a=this.#resolve(ctx,id),b=this.#resolve(ctx,otherId);if(a.purpose!==b.purpose)throw Error('Cross-purpose merge prohibited');return this.transaction(()=>{const row=super.merge(a.cap,id,otherId,revision,otherRevision);for(const x of this.db.prepare('SELECT evidence_id FROM memory_evidence WHERE memory_id=?').all(otherId))this.db.prepare('INSERT OR IGNORE INTO memory_evidence VALUES(?,?)').run(id,x.evidence_id);this.#shared?.follow(JSON.parse(this.policy(ctx).key),otherId,row);this.#invalidate(ctx,id,{evidence:false});this.#invalidate(ctx,otherId,{evidence:false});return row;});}
   #valid(row,ctx){
     if(!row||!validStatus(row))return false;
+    this.#withhold();if(this.#withheld.length&&this.db.prepare('SELECT 1 WHERE memory_withheld(?)=1 OR EXISTS(SELECT 1 FROM memory_evidence l JOIN experiences e ON e.id=l.evidence_id WHERE l.memory_id=? AND memory_withheld(e.source_key)=1)').get(row.source,row.id))return false;
     if(ctx&&this.db.prepare('SELECT 1 FROM blocked WHERE principal=? AND character=? AND project=? AND fingerprint=?').get(...JSON.parse(this.policy(ctx).key),row.fingerprint))return false;
     const links=this.db.prepare('SELECT e.status FROM memory_evidence l JOIN experiences e ON e.id=l.evidence_id WHERE l.memory_id=?').all(row.id);if(links.some(e=>e.status!=='active'))return false;
     return true;
@@ -569,7 +604,7 @@ export class LayeredMemory extends MemoryStore {
     }catch(e){try{this.db.prepare("UPDATE consolidation_runs SET status='failed',error='consolidation_rejected' WHERE scope=? AND agent_key=? AND mode=? AND fingerprint=?").run(p.key,p.agentId,p.mode,input.fingerprint);}catch{}throw e;}
   }
   projection(ctx){
-    this.expire(ctx);const p=this.policy(ctx),candidates=[];
+    this.expire(ctx);this.#withhold();const p=this.policy(ctx),candidates=[];
     const cacheKey=hash([p.key,p.agentId,p.mode,p.budget]),version=()=>this.db.prepare('SELECT total_changes() n').get().n+':'+this.db.prepare('PRAGMA data_version').get().data_version;
     const cached=this.#projectionCache.get(cacheKey);if(cached&&cached.version===version()&&Date.now()<cached.until)return structuredClone(cached.value);
     const visible=this.#rows(ctx);

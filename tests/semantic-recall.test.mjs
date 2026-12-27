@@ -42,6 +42,12 @@ function world({mode='active',provider=fakeProvider(),config={},model=MODEL}={})
   close(){this.runtime?.close();try{store.close();}catch{}fs.rmSync(dir,{recursive:true,force:true});}};
 }
 
+// The sidecar waits 3 s for a lock. The lock and the failure stay real here, only the wait is short.
+async function shortLockWait(t){
+ const {DatabaseSync}=await import('node:sqlite'),exec=DatabaseSync.prototype.exec;
+ t.mock.method(DatabaseSync.prototype,'exec',function(sql){return exec.call(this,sql.replace('busy_timeout=3000','busy_timeout=50'));});
+}
+
 test('mode off attaches nothing and an unattached Core keeps the exact lexical result',()=>{
  const w=world({mode:'off'});try{
   assert.equal(w.runtime,null);
@@ -365,7 +371,8 @@ test('a removed vector leaves no copy in the sidecar file or its write-ahead log
 
 // ---------------------------------------------------------------- integration audit (on main after PR #25)
 
-test('a sidecar DELETE that fails after the in-memory entry is gone is retried until the row is off disk',async()=>{
+test('a sidecar DELETE that fails after the in-memory entry is gone is retried until the row is off disk',async t=>{
+ await shortLockWait(t);
  const {DatabaseSync}=await import('node:sqlite');
  const w=world();try{
   const secret=w.add(w.a,'用户最近开始学习潜水。');w.add(w.a,'用户周末通常去郊外徒步。');await w.sync();
@@ -383,7 +390,8 @@ test('a sidecar DELETE that fails after the in-memory entry is gone is retried u
  }finally{w.close();}
 });
 
-test('a sidecar DELETE that keeps failing is retried on the next cycle, not only at the periodic sweep',async()=>{
+test('a sidecar DELETE that keeps failing is retried on the next cycle, not only at the periodic sweep',async t=>{
+ await shortLockWait(t);
  const {DatabaseSync}=await import('node:sqlite');
  const w=world();try{
   const secret=w.add(w.a,'用户最近开始学习潜水。');await w.sync();

@@ -1,14 +1,21 @@
-// Sharing a memory with every character. Permission is for one fact in exactly
-// the words that become visible. The Owner's own message gives it only when it
-// is nothing but one plain request around that fact: whatever else it says (a
-// second fact, a "not", a question, a quotation, a condition) leaves something
-// over, and then the Owner is asked. This list is closed on purpose; a phrase
-// that is missing here costs one question, never a wrong share.
+/** The platform's own time of a message, the same when it is delivered again. It cannot be later than its arrival; undefined when the platform names none. */
+export function writtenAt(timestamp,receivedAt){
+  const time=typeof timestamp==='number'?timestamp:Date.parse(timestamp);
+  return Number.isFinite(time)&&time>0?Math.min(time,receivedAt):undefined;
+}
+
+// Sharing a memory with every character is a proposal of the model that the
+// Owner decides on in the native approval: this text, for all characters, until
+// this moment. No wording of a chat message is a permission. What a sentence
+// limits ("for a day", "only if", "except") cannot be read from it reliably, and
+// the model chooses what one memory says, so the end is a field of its own and
+// the Owner sees it beside the text. The Owner page shares directly: there the
+// Owner acts on the entry itself.
 const WHO='(?:所有|全部|每个|每一个|各个|其他|其它|别的)的?角色们?(?:全都|都|也)*',KNOW='(?:记住|记得|记下|知道|了解)';
 const REQUEST=new RegExp('^请?(?:'+WHO+'(?:要|得)?(?:记住|记下)|'+WHO+'(?:要|得)'+KNOW+'|(?:让|叫)'+WHO+'(?:要|能)?'+KNOW+'|(?:共享|同步|分享|告诉)给?'+WHO+')$','u');
 const trimmed=text=>text.replace(/^[\s，,：:；;。.！!]+|[\s，,：:；;。.！!]+$/gu,'');
 const unclear=()=>Object.assign(Error('需要 Owner 亲口同意'),{code:'SHARE_UNCLEAR'});
-/** The Owner's current message as permission to share `memory`, when it is exactly that request. */
+/** Whether the Owner's current message asks for exactly this text to be shared, and says nothing else. It only decides how the question is put. */
 export function shareEvidence(input,memory,now=Date.now()){
   if(input?.origin!=='direct_user'||!(now-input.receivedAt<=600000)||now<input.receivedAt)throw unclear();
   const text=input.text.normalize('NFKC'),fact=trimmed(memory.statement.normalize('NFKC')),parts=fact?text.split(fact).map(trimmed):[];
@@ -16,16 +23,16 @@ export function shareEvidence(input,memory,now=Date.now()){
   return {sessionId:input.sessionId,eventSeq:input.eventSeq,messageId:input.messageId,origin:'direct_user',quote:input.text};
 }
 /**
- * The Owner's permission to share `memory` as it is now: the message itself, or the answer to a question that shows the text.
- * @param {(text: string) => Promise<string>} [ask] DSH's native approval; without it only the message counts
+ * The Owner's permission to share `memory` as it is now, until `until` (null: until it is withdrawn).
+ * `grant` names what was allowed; the store shares nothing else with it.
+ * @param {(text: string) => Promise<string>} [ask] DSH's native approval
  */
-export async function sharePermission(input,memory,ask){
-  try{return shareEvidence(input,memory);}catch(error){if(error.code!=='SHARE_UNCLEAR')throw error;}
-  if(!ask)throw Error('需要 Owner 亲口同意。请让 Owner 回复：所有角色都记住：'+memory.statement);
-  const until=memory.expires_at?`到 ${new Date(memory.expires_at).toLocaleString('zh-CN')} 为止`:'长期有效，可以随时撤回';
-  const shown=`让所有角色都知道下面这一条，${until}：\n${memory.statement}`,outcome=await ask(shown);
-  if(outcome!=='allowed-once')throw Error('Owner 没有同意共享，什么都没有改变。停下来告诉用户，不要换个说法再申请');
-  return {origin:'direct_user',channel:'native-approval',quote:shown};
+export async function sharePermission(input,memory,ask,{until=memory.expires_at??null,category}={}){
+  if(!ask)throw Error('现在没有办法让 Owner 看着原文同意，什么都没有改变。请 Owner 在 /character/ 的“记忆”页里共享这一条');
+  let said='';try{shareEvidence(input,memory);}catch{if(input?.origin==='direct_user'&&input.text?.trim())said=`\n你刚才说的是：“${input.text.trim().slice(0,200)}”`;}
+  const shown=`让所有角色都知道下面这一条：\n${memory.statement}\n\n对象：你的全部角色，包括以后新建的\n有效期：${until?`到 ${new Date(until).toLocaleString('zh-CN')} 为止，到时自动失效`:'长期有效，直到撤回'}\n正文里写的期限、条件或例外不会自动生效，只有上面的有效期算数。${said}`;
+  if(await ask(shown)!=='allowed-once')throw Error('Owner 没有同意共享，什么都没有改变。停下来告诉用户，不要换个说法再申请');
+  return {origin:'direct_user',channel:'native-approval',quote:shown,grant:{memoryId:memory.id,revision:memory.revision,statement:memory.statement,category,until}};
 }
 // QQ-specific confirmation remains in the Character identity integration.
 export function confirmationEvidence(input, memory, quote, now=Date.now()) {

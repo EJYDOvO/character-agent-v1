@@ -18,7 +18,7 @@ const noYaml=()=>{throw Error('JSON cards only');};
 const HOT={prefix:'HOT_PREFIX_MARK：热更新后的开头 {single} $& $1',suffix:'HOT_SUFFIX_MARK：热更新后的结尾',reminder:'HOT_REMINDER_MARK：热更新后的末尾提醒'};
 const REMINDER_PROMPT='A_SCHEDULED_REMINDER_MARK';
 const MEMORY='A_PRIVATE_MEMORY_MARK 只属于 Ayla 的记忆';
-const SHARED='SHARED_FACT_MARK 我对花生过敏',WITHDRAWN='WITHDRAWN_FACT_MARK 我住在杭州';
+const SHARED='SHAREDFACTMARK 我对花生过敏',WITHDRAWN='WITHDRAWN_FACT_MARK 我住在杭州';
 export function apply(ctx,config){
  // Every model request: the system prompt, the whole request and how many tools it offered.
  const requests=[],contacts=[],ideas=[],called=new Set();
@@ -43,9 +43,9 @@ export function apply(ctx,config){
   if(request.messages.at(-1)?.source?.kind==='attention-contact'){contacts.push({system:typeof request.system==='string'?request.system:JSON.stringify(request.system??request.messages[0]),body:JSON.stringify(request),tools:(request.tools??[]).length});yield {type:'text-delta',index:0,text:'{"action":"send","text":"PROACTIVE_MARK_'+contacts.length+' 面试怎么样？"}'};yield {type:'finish',reason:{kind:'stop'}};return;}
   if(request.messages.at(-1)?.source?.kind==='attention-topic'){ideas.push({body:JSON.stringify(request),tools:(request.tools??[]).length});yield {type:'text-delta',index:0,text:'{"action":"topic","topic":"植物园","note":"新开","query":"植物园 开园"}'};yield {type:'finish',reason:{kind:'stop'}};return;}
   requests.push({system:[...active.values()].join('\n'),notices,body:JSON.stringify(request),tools:(request.tools??[]).length});
-  // `CALL {"name":…,"args":…}` in a message makes the model call that tool once.
+  // `CALL {"name":…,"args":…}` in a message makes the model call that tool once, also when a later process reads the message again.
   const call=request.messages.filter(m=>m.role==='user').flatMap(m=>m.content??[]).map(b=>/^CALL (\S+) (\{.*\})$/s.exec(b.text??'')).filter(Boolean).at(-1);
-  if(call&&!called.has(call[1])){called.add(call[1]);const {name,args}=JSON.parse(call[2]);yield {type:'tool-call-delta',index:0,id:call[1],name,argumentsDelta:JSON.stringify(args)};yield {type:'finish',reason:{kind:'tool-use'}};return;}
+  if(call&&!called.has(call[1])&&!request.messages.some(m=>m.toolCallId===call[1])){called.add(call[1]);const {name,args}=JSON.parse(call[2]);yield {type:'tool-call-delta',index:0,id:call[1],name,argumentsDelta:JSON.stringify(args)};yield {type:'finish',reason:{kind:'tool-use'}};return;}
   yield {type:'text-delta',index:0,text:'reply '+requests.length};yield {type:'finish',reason:{kind:'stop'}};
  }}
  ctx.llm.registerAdapter(['character-manager-fixture'],new Fixture());
@@ -70,9 +70,9 @@ export function apply(ctx,config){
    for(let i=0;i<200&&!runtime;i++){await sleep(25);runtime=ctx.get('qqGateway');}assert(runtime,'Gateway must become active');
    const bot=instances.at(-1),manager=runtime.manager,identity=ctx.get('characterIdentity'),memory=ctx.get('dshMemory');
    let n=0;
-   const say=async(sender,content,{expect=true}={})=>{
+   const say=async(sender,content,{expect=true,messageId=`m-${phase}-${++n}`,timestamp}={})=>{
     const sent=bot.sent.length,asked=requests.length;
-    const pushed=await bot.push({kind:'c2c',senderId:sender,senderIsBot:false,messageId:`m-${phase}-${++n}`,content,attachments:[]});assert.deepEqual(pushed.testErrors,[]);
+    const pushed=await bot.push({kind:'c2c',senderId:sender,senderIsBot:false,messageId,content,attachments:[],...(timestamp?{timestamp}:{})});assert.deepEqual(pushed.testErrors,[]);
     const r=manager.getSessionRecord('c2c',sender);if(r)await r.agent.whenIdle();
     for(let i=0;i<200&&bot.sent.length===sent&&expect;i++)await sleep(20);if(!expect)await sleep(400);
     return {out:bot.sent.slice(sent),requests:requests.slice(asked)};
@@ -84,6 +84,9 @@ export function apply(ctx,config){
    const phaseFile=config.cwd+'/character-manager-phase1.json';
    // The Owner's Agent calling one of its own tools, as a model turn would.
    const tool=async(name,args)=>{const {agent}=record('mock-owner');return JSON.parse(await ctx.tools.get('character_'+name,agent).execute(args,{agent,signal:AbortSignal.timeout(5000)}));};
+
+   // The Owner's verdict through the real ingress; the tool runs on what the Host kept of that very message.
+   const judge=async(message,outcome)=>{await say('mock-owner',message.content,message);const {agent}=record('mock-owner');return JSON.parse(await ctx.tools.get('work_review',agent).execute({run:message.run,outcome,evidence:'x'},{agent,signal:AbortSignal.timeout(5000)}));};
 
    // Folder grants: real tool calls in real turns, the native approval and the native sandbox.
    const approvals=[],shares=[];let shareAnswer='rejected';ctx.on('approval/request',(req,next)=>{if(req.toolName==='character_share'){shares.push(req.reason);return Promise.resolve(shareAnswer);}if(req.toolName!=='work_grant')return next();approvals.push(req.reason);return Promise.resolve('allowed-once');},{prepend:true});
@@ -167,12 +170,12 @@ export function apply(ctx,config){
     const trusted=identity.forSession(ownerSession);
     memory.remember(trusted,{kind:'semantic',statement:MEMORY},{sessionId:ownerSession,eventSeq:1,messageId:'character-manager-memory',origin:'direct_user',quote:MEMORY});
     assert(JSON.stringify(memory.recall(identity.forSession(ownerSession),'A_PRIVATE_MEMORY_MARK')).includes('A_PRIVATE_MEMORY_MARK'),'A recalls its own memory');
-    // Shared facts: the Owner sees the exact text in a native approval, or has sent exactly that request.
-    await say('mock-owner','所有角色都记住我喜欢蓝色。还有 '+WITHDRAWN);const kept=await tool('remember',{kind:'semantic',statement:WITHDRAWN}),shareOne=row=>use('character_share',{id:row.id,revision:row.revision,category:'basic'}),given=()=>memory.sharedFacts(identity.forSession(ownerSession)).map(f=>f.text);
-    assert.match(await shareOne(kept),/没有同意/);assert.equal(shares.length,1);assert(shares[0].includes(WITHDRAWN)&&!shares[0].includes('蓝色'));assert.deepEqual(given(),[],'refused: nothing is shared');
+    // Shared facts: the Owner sees text and end in a native approval, however plain the request was.
+    await say('mock-owner','所有角色都记住我喜欢蓝色。还有 '+WITHDRAWN);const kept=await tool('remember',{kind:'semantic',statement:WITHDRAWN}),shareOne=(row,over={})=>use('character_share',{id:row.id,revision:row.revision,category:'basic',until:'forever',...over}),given=()=>memory.sharedFacts(identity.forSession(ownerSession)).map(f=>f.text);
+    assert.match(await shareOne(kept),/没有同意/);assert.equal(shares.length,1);assert(shares[0].includes(WITHDRAWN)&&shares[0].includes('你刚才说的是')&&shares[0].includes('长期有效'));assert.deepEqual(given(),[],'refused: nothing is shared');
     shareAnswer='allowed-once';assert.match(await shareOne(kept),/shared:/);assert.deepEqual([shares.length,given()],[2,[WITHDRAWN]]);
-    await say('mock-owner','所有角色都记住：'+SHARED);await tool('share',{...await tool('remember',{kind:'semantic',statement:SHARED}).then(({id,revision})=>({id,revision})),category:'basic'});assert.equal(shares.length,2,'the exact request is not asked about again');
-    scenario('share','A shares two facts: one after a native approval that shows its text (a refusal shares nothing), one on the Owner\'s exact request');
+    await say('mock-owner','所有角色都记住：'+SHARED);const until=new Date(Date.now()+86400000).toISOString();assert.match(await shareOne(await tool('remember',{kind:'semantic',statement:SHARED}),{until}),/shared:/);assert.equal(shares.length,3);assert(shares[2].includes(SHARED)&&shares[2].includes(new Date(until).toLocaleString('zh-CN')));assert.deepEqual(memory.sharedFacts(identity.forSession(ownerSession)).map(f=>f.expiresAt).sort(),[until,null].sort());
+    scenario('share','A shares two facts: each only after a native approval that shows its text and end (a refusal shares nothing), one of them for a day');
     assert.equal(await canWrite('before',granted),false,'control: refused before the grant');assert.equal(approvals.length,0);
     assert.match(await use('write',{file_path:granted+'/escalated.txt',content:'x',sandbox_permissions:'danger-full-access',justification:'gate'}),/work_grant/);assert.equal(approvals.length,0,'full access is not even asked for');assert(!fs.existsSync(granted+'/escalated.txt'));
     assert.match(await use('work_grant',{purpose:'门禁',folders:[config.data]}),/cannot be granted/);assert.equal(approvals.length,0,'the installation cannot even be asked for');
@@ -197,7 +200,10 @@ export function apply(ctx,config){
     assert(!one(await say('mock-friend','hello')).body.includes('PROACTIVE_MARK_1'),'a Contact does not');
     scenario('attention','Attention intents: noted through the model\'s tool; silent and cancelled ones send nothing; a due one asks the model once, outside every Session, and becomes exactly one message that the Owner\'s conversation knows about');
     const reminder=await ctx.schedule.create({title:'A reminder',prompt:REMINDER_PROMPT,timing:{kind:'after',after_seconds:60},target:{kind:'session',sessionId:ownerSession}},ownerSession);
-    fs.writeFileSync(phaseFile,JSON.stringify({ownerSession,contactSession,visitorDerived,visitorSession,quietDerived,friend,stranger,reminder:reminder.id,dueAt:Date.now()+60000}));
+    const sample=await executor.busy('验收样例');await sample.end();const run=ctx.get('characterWork').tasks.list().find(t=>t.title==='验收样例'),yes={run:run.id,content:run.title+'：通过',messageId:'verdict-yes',timestamp:new Date().toISOString()};
+    const passed=(await judge(yes,'passed')).verification;assert.deepEqual([passed.by,passed.message.messageId,passed.message.sentAt],['owner','verdict-yes',yes.timestamp],'the platform\'s own id and time');
+    assert.equal((await judge({...yes,content:run.title+'：不通过',messageId:'verdict-no',timestamp:new Date().toISOString()},'failed')).verification.outcome,'failed');
+    fs.writeFileSync(phaseFile,JSON.stringify({yes,ownerSession,contactSession,visitorDerived,visitorSession,quietDerived,friend,stranger,reminder:reminder.id,dueAt:Date.now()+60000}));
     report.checks.push('Switch setup: A memory remembered and recalled; A reminder due in 60 s on the Owner Session');
     report.ok=true;return;
    }
@@ -236,9 +242,12 @@ export function apply(ctx,config){
     assert.equal(record('mock-visitor').sessionId,previous.visitorSession,'A resumes its explicit Session');
     assert(visitorRequest.body.includes('VISITOR_A_HISTORY_MARK'),'the explicit Session retains A’s history');
     assert.equal(await canWrite('return',granted),true,'the grant is in force again after two restarts');assert.equal(approvals.length,0,'without another approval');
-    const lessons=async()=>(await tool('recall',{query:'整理门禁文件'})).filter(r=>r.statement.startsWith('草稿先改名再定稿')),checked=ctx.get('characterWork').tasks.list().find(t=>t.verification);
+    const lessons=async()=>(await tool('recall',{query:'整理门禁文件'})).filter(r=>r.statement.startsWith('草稿先改名再定稿')),checked=ctx.get('characterWork').tasks.list().find(t=>t.verification?.by==='character');
     assert.equal((await lessons()).length,1,'kept through two restarts');assert.match(await use('work_review',{run:checked.id,outcome:'failed',evidence:'FINAL'}),/failed/);assert.equal((await lessons()).length,0,'the verdict changed');
     scenario('workExperience','Work experience: a lesson needs a checked run with evidence from its files, survives restarts, stays with A and goes when the verdict changes');
+    // A new Host process has forgotten which messages QQ delivered; the record of the run has not.
+    await assert.rejects(judge(previous.yes,'passed'),/以前用过/);const kept=ctx.get('characterWork').tasks.get(previous.yes.run);assert.deepEqual([kept.verification.outcome,kept.judged.length],['failed',2]);
+    scenario('verdictReplay','Verdict of the Owner through the real ingress: changed once, and the first message delivered again after two restarts and a switch changes nothing');
     await executor.ends(granted,async()=>assert.match(await use('work_release',{}),/released/));
     scenario('executorEnds','Executor: loses its folder the moment the grant is withdrawn, and stops when the character cancels the task');
     assert.equal(await canWrite('released',granted),false,'released at once');
@@ -280,7 +289,7 @@ export function apply(ctx,config){
    request=one(await say('mock-visitor','hello B'));assert.equal(record('mock-visitor').agentPreset,'character-guest');
    assert(![previous.visitorDerived,previous.visitorSession].includes(record('mock-visitor').sessionId),'the Guest does not resume a Session of A');
    assert.equal(record('mock-visitor').sessionId,config.seededVisitorSession,'the Session prepared for B');
-   for(const mark of ['VISITOR_A_HISTORY_MARK','A_CARD_MARK','A_PUBLIC_REL','SHARED_FACT_MARK'])assert(!request.body.includes(mark),'Guest request has nothing of A: '+mark);
+   for(const mark of ['VISITOR_A_HISTORY_MARK','A_CARD_MARK','A_PUBLIC_REL','SHAREDFACTMARK'])assert(!request.body.includes(mark),'Guest request has nothing of A: '+mark);
    assert(request.system.includes('B_CARD_MARK'));noTools('mock-visitor',request);
    // The unrecorded Guest: no preparation can know its key, so only B's session
    // namespace keeps it from deriving A's id and resuming A's history.
