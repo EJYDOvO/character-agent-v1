@@ -23,6 +23,8 @@ const OWNER_MS = 600000, CLOCK_MS = 5000, MAX_EVIDENCE = 500, WORDS = {passed: '
 
 /** The one form that needs no understanding: a message that is exactly "任务名：通过" or "任务名：不通过". Compared, not interpreted. */
 const plain = text => text.trim().replace(/\s*[:：]\s*/gu, '：').replace(/[。.！!]+$/u, '');
+/** The same words, whatever breaks and marks stand between them. */
+const bare = text => (typeof text === 'string' ? text : '').normalize('NFKC').replace(/[\s\p{P}]/gu, '');
 const commandOn = (text, title) => Object.keys(WORDS).find(outcome => plain(text) === plain(`${title}：${WORDS[outcome]}`));
 
 /**
@@ -52,7 +54,7 @@ function isLater({sentAt}, {message, at}, judged) {
  *   spent() → the messages used by runs that are no longer kept, setVerification(agent, id, verification, {judged, experience}) as one write, and setExperience(agent, id, at, experience).
  *   report: what the run says itself; records: what the Host recorded of it; memory.settle: see settle()
  * @param {{run: string, outcome: 'passed'|'failed'|'unverified', by?: 'owner'|'character', evidence?: string, lesson?: string, scope?: string}} args
- *   by: whose verdict it is; only the plain form of the Owner does without. evidence: what the character's own check rests on. 'unverified' takes a verdict back, for the Owner only.
+ *   by: whose verdict it is; only the plain form of the Owner does without. evidence: the Owner's words on this very task, or what the character's own check rests on. 'unverified' takes a verdict back, for the Owner only.
  */
 export async function review({ledgers, agent, input, conversation, memory, now = Date.now()}, {run: id, outcome, by, evidence, lesson, scope}) {
   if (!Object.hasOwn(WORDS, outcome) && !(outcome === 'unverified' && lesson === undefined)) throw Error('outcome must be passed or failed, or unverified without a lesson');
@@ -93,6 +95,8 @@ export async function review({ledgers, agent, input, conversation, memory, now =
     if (taken) throw Error(`没有记录：这条回复已经用于另一次“${title}”或一次较早的任务，不能再算到这一次`);
     if (command ? !latest : others.some(o => commandOn(input.text, o.title))) throw Error(`没有记录：Owner 刚说的是“${input.text.trim().slice(0, 50)}”，指的不是这一次任务`);
     if (command && command !== outcome) throw opposite();
+    // Copied, so that whoever records it has looked at the words on this task; that they were said is all the Host can tell.
+    if (!command && !(bare(quote) && bare(input.text).includes(bare(quote)))) throw Error(`没有记录：evidence 要照抄 Owner 原话里说到“${title}”的那几个字，再按这几个字判断。他刚说的是“${input.text.trim().slice(0, 200)}”`);
     if (earlier?.by === 'owner' && !isLater(input, earlier, judged)) throw Error(judged.length ? '这条回复写在 Owner 现有的结论之前，现在才送到；什么都没有改变' : '现有结论是旧版本记下的，无法确认这条回复比它新；什么都没有改变。请 Owner 现在再说一次');
     if (outcome === 'unverified' && !Object.hasOwn(WORDS, earlier?.outcome ?? '')) throw Error('这次任务还没有结论，不用撤回');
   } else {
@@ -104,7 +108,7 @@ export async function review({ledgers, agent, input, conversation, memory, now =
   const verification = {outcome, by: owner ? 'owner' : 'character', evidence: owner ? input.text.trim().slice(0, MAX_EVIDENCE) : quote, at: iso(now),
     ...(owner ? {message: {sessionId, messageId, eventSeq, at: iso(receivedAt), ...(sentAt === undefined ? {} : {sentAt: iso(sentAt)})}} : {})};
   const was = Object.hasOwn(WORDS, earlier?.outcome ?? '') ? `，原来是${WORDS[earlier.outcome]}` : '';
-  const tell = owner ? {tell: `用一句话告诉用户：“${title}”${outcome === 'unverified' ? '的结论已撤回' : `已记为${WORDS[outcome]}`}${was}；记错了直接说，马上改`} : {};
+  const tell = owner ? {tell: `用一句话告诉用户：“${title}”${outcome === 'unverified' ? '的结论已撤回' : `已记为${WORDS[outcome]}`}${was}${command ? '' : `，依据是他说的“${quote}”`}；记错了直接说，马上改`} : {};
   return record({run: id, title, verification, ...tell}, verification, owner ? [...before, key] : before);
 
   /** One write, then memory. `lesson` is what the caller proposed. */

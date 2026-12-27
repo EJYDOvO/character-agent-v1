@@ -12,7 +12,8 @@ import {review, settle} from './review.mjs';
 const brief = t => ({id: t.id, title: t.title, status: t.status, goalVerification: t.verification?.outcome ?? (t.status === 'finished' ? 'unverified' : null), output: t.output, startedAt: t.startedAt, endedAt: t.endedAt, ...(t.verification ? {verification: t.verification} : {})});
 // phase: what a run that is not over does now (starting, running, settling).
 const described = (tasks, t) => ({...brief(t), ...(tasks.phase(t.id) ? {phase: tasks.phase(t.id)} : {})});
-const SETTLE_RETRY_MS = 30000;
+const SETTLE_RETRY_MS = 30000, SHOWN_MS = 24 * 3600000, SHOWN = 5;
+const decided = v => (!v ? '还没有结论' : v.outcome === 'unverified' ? '用户撤回了结论' : (v.by === 'owner' ? '用户说' : '你核对为') + (v.outcome === 'passed' ? '通过' : '不通过'));
 const refuse = () => { throw Error('Invalid request'); };
 
 export class WorkService {
@@ -108,10 +109,23 @@ export class WorkService {
   #review(agent, args, input) {
     return review({ledgers: this.#ledgers(), agent, input, conversation: this.#owner(agent).conversationId, memory: this.#memory(agent)}, args);
   }
+  /**
+   * What has just ended, for the character's context: with it at hand, a word of the Owner on a result is recorded and not only answered.
+   * Chosen by time alone, whatever is being talked about. Of a name that ran several times, the latest.
+   */
+  context(agent) {
+    let ended;
+    try { if (this.identity.isCurrentAgent(agent) !== true) return ''; ended = this.#ledgers().flatMap(ledger => ledger.ended?.(agent) ?? []); } catch { return ''; }
+    const since = Date.now() - SHOWN_MS, latest = new Map(ended.filter(run => Date.parse(run.endedAt) >= since).sort((a, b) => Date.parse(a.endedAt) - Date.parse(b.endedAt)).map(run => [run.title, run]));
+    const lines = [...latest.values()].sort((a, b) => Date.parse(a.endedAt) - Date.parse(b.endedAt)).slice(-SHOWN).map(({id, title, verification}) => `- 「${title}」 run ${id} ${decided(verification)}`);
+    return lines.length ? '最近一天结束的任务，以及现在的结论：\n' + lines.join('\n')
+      + '\n用户这条消息如果在评价其中哪件的结果（随口一句“还行”“不对，重做”也算），或者改口、撤回，先用 work_review 逐件记下，再回复；只在嘴上答应等于没记。没有在说它们就照常聊天，不要提起。' : '';
+  }
+
   /** The two records of runs, the Executor's and that of the background tasks, behind one interface. */
   #ledgers() {
     const {tasks} = this, background = this.background?.();
-    return [{reviewable: (_agent, id) => tasks.reviewable(id), finished: () => tasks.finished(), spent: () => tasks.spent(), unsettled: () => tasks.unsettled?.() ?? [],
+    return [{reviewable: (_agent, id) => tasks.reviewable(id), finished: () => tasks.finished(), ended: () => tasks.finished(), spent: () => tasks.spent(), unsettled: () => tasks.unsettled?.() ?? [],
       setVerification: (_agent, id, ...rest) => tasks.setVerification(id, ...rest), setExperience: (_agent, id, ...rest) => tasks.setExperience(id, ...rest)}, ...(background ? [background] : [])];
   }
   #memory(agent) {
