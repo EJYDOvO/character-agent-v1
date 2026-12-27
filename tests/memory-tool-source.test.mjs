@@ -17,7 +17,7 @@ function fixture(file=':memory:',{shared,latest,ask}={}){
  apply({get:key=>key==='memoryIdentity'?identity:store,tools:{register:d=>definitions.set(d.name,d)},systemPrompt:{context(){}}});
  const call=(name,args,seq=9)=>definitions.get('memory_'+name).execute(args,{agent:{session:{header:{id:handle.sessionId},seq}}}).then(JSON.parse);
  const input={sessionId:handle.sessionId,eventSeq:1,messageId:'synthetic-input',origin:'direct_user',text:'请记住：我的测试项目代号是 QA-PENGUIN-739。这是虚构数据。'};
- return {store,handle,identity,call,input,scope,names:[...definitions.keys()]};
+ return {store,handle,identity,call,input,scope,names:[...definitions.keys()],text:name=>definitions.get('memory_'+name).description};
 }
 test('manual Memory tool links trusted L1; forgetting defeats a paraphrased extraction already in flight',async()=>{
  const f=fixture();try{
@@ -98,10 +98,11 @@ test('the settle tool keeps the Owner\'s answer as the evidence of the memory th
 });
 
 test('the share tool asks the Owner about exactly this memory unless the message is already the exact request',async t=>{
- const plain=fixture();assert(!plain.names.includes('memory_share')&&!plain.names.includes('memory_unshare'));plain.store.close();
+ const plain=fixture();assert(!plain.names.includes('memory_share')&&!plain.names.includes('memory_unshare'));assert.match(plain.text('remember'),/没有办法告诉其他角色/,'without the tool it must not promise to');plain.store.close();
  const dir=fs.mkdtempSync(join(tmpdir(),'tool-share-'));let current,answer='rejected',during;const asked=[];t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const f=fixture(':memory:',{shared:new SharedFacts(join(dir,'shared.sqlite')),latest:()=>current,ask:async text=>{asked.push(text);await during?.();return answer;}});try{
   const say=(n,text)=>{current={...f.input,messageId:'m'+n,eventSeq:n,text,receivedAt:Date.now()};f.store.noteInput(f.handle,current);};
+  assert.doesNotMatch(f.text('remember'),/没有办法告诉其他角色/);
   const share=(row,over={})=>f.call('share',{id:row.id,revision:row.revision,category:'basic',...over}),facts=()=>f.store.sharedFacts(f.handle).map(x=>[x.text,x.sourceMemoryId,x.sourceRevision]);
   say(1,'所有角色都记住我喜欢蓝色。我周五去复诊，这件事仅限你知道。');const visit=await f.call('remember',{kind:'semantic',statement:'用户周五去复诊。',expiresAt:'2099-01-02T00:00:00Z'}),blue=await f.call('remember',{kind:'semantic',statement:'用户喜欢蓝色。'});
   await assert.rejects(share(visit),/没有同意/);assert.equal(asked.length,1);assert(asked[0].includes('用户周五去复诊。')&&asked[0].includes('2099')&&!asked[0].includes('蓝色'),asked[0]);assert.deepEqual(facts(),[]);

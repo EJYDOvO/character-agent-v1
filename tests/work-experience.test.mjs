@@ -77,7 +77,11 @@ test('the Owner\'s message is a verdict only when it is one, on this run', async
   for (const text of ['不通过', '整理会议不可以，重做', '还没完成']) await refuses({}, {}, said(text), /相反/);
   for (const text of ['可以', '没问题', '好的', '我知道了', '通过了吗？', '整理会议通过了吧', '通过，但是日期不对', '如果通过就告诉我', '面试通过了', '任务已成功完成', '明天下午提醒我开会']) await refuses({}, {evidence: text}, said(text));
   for (const over of [{receivedAt: NOW - 600001}, {receivedAt: NOW - 61000}, {receivedAt: NOW + 1}, {origin: 'verified_tool'}]) await refuses({}, {evidence: '验收通过'}, said('验收通过', over));
-  await refuses({}, {evidence: '通过'}, said('验收通过'));
+  // The Host read the message itself; how the character repeats it changes neither the verdict nor what is kept as its evidence.
+  for (const [outcome, text] of [['passed', '整理会议：通过'], ['failed', '整理会议：不通过']]) for (const evidence of [`用户回复“${text}”`, '共 12 条日程', '验收']) {
+    const l = ledger(), v = (await go(l, {outcome, evidence}, {input: said(` ${text} `)})).verification; assert.deepEqual([v.outcome, v.by, v.evidence, l.saved.length], [outcome, 'owner', text, 1], evidence);
+  }
+  await refuses({}, {evidence: '用户回复“整理会议：通过”'}, said('我看到文件了')); await refuses({}, {evidence: '用户回复“整理会议：通过”'}, undefined);
   assert.equal(verdictOf('整理会议：通过', '整理'), undefined, 'a title that only begins the same');
 });
 

@@ -39,15 +39,15 @@ export async function review({ledgers, agent, input, memory, now = Date.now()}, 
   const others = said ? (await Promise.all(ledgers.map(l => l.unreviewed?.(agent, now - RECENT_MS) ?? []))).flat().filter(o => o.id !== id) : [];
   const named = input?.text.includes(title), meant = said && (named ? !others.some(o => o.title === title && o.endedAt > endedAt) : !others.length);
   if (meant && said !== outcome) throw Error(`Owner 刚说的是“${input.text.trim().slice(0, 50)}”，与这个结论相反；什么都没有记录`);
-  const byOwner = meant && input.text.trim() === quote;
-  if (!byOwner) {
+  // The Host read that message itself, so it is the evidence; how the character repeats it decides nothing.
+  if (!meant) {
     if (earlier?.by === 'owner') throw Error('Owner 已经对这次任务给出结论，只有 Owner 能改变它；什么都没有记录');
     const found = list => quote.length >= 4 && list.some(text => text.includes(quote));
     if (!found(records) && !(outcome === 'failed' && found([report]))) {
       throw Error(`没有记录：依据必须是产物或工具结果里的原文，执行者自己的说法不能证明通过。没有这样的依据时，请 Owner 验收，让他回复“${title}：通过”或“${title}：不通过”，再用整条回复作依据`);
     }
   }
-  const verification = {outcome, by: byOwner ? 'owner' : 'character', evidence: quote, at: new Date(now).toISOString()};
+  const verification = {outcome, by: meant ? 'owner' : 'character', evidence: meant ? input.text.trim().slice(0, MAX_EVIDENCE) : quote, at: new Date(now).toISOString()};
   // Lessons of the opposite verdict go first: whatever fails after this, none of them outlives it.
   memory?.reviewed({id, outcome});
   await ledger.setVerification(agent, id, verification);
