@@ -17,7 +17,7 @@ function world(t, {characterId = 'a'} = {}) {
   const home = make('user'), dsh = make('user', 'dsh'), workspace = make('user', 'dsh', 'workspace'), data = make('user', 'dsh', 'data'), docs = make('user', 'Documents');
   const w = {dir, home, workspace, data, docs, make, put, runs: [], granted: [], clock: {now: Date.parse('2030-01-01T00:00:00Z')}};
   w.start = (id = characterId) => new WorkTasks({file: path.join(data, 'work-tasks.json'), characterId: id, home, protect: [dsh, data], now: () => w.clock.now, writable: () => w.granted,
-    start: async spec => { if (w.refuse) throw Error('no provider'); const run = {...spec, ...Promise.withResolvers(), disposed: 0}; w.runs.push(run); return {result: run.promise, dispose: async () => { run.disposed++; if (w.deaf) return new Promise(() => {}); run.resolve({stopReason: 'aborted', output: []}); }}; }});
+    start: async spec => { w.starting = spec; await w.slow; if (w.refuse) throw Error('no provider'); const run = {...spec, ...Promise.withResolvers(), disposed: 0}; w.runs.push(run); return {result: run.promise, dispose: async () => { run.disposed++; if (w.deaf) return new Promise(() => {}); run.resolve({stopReason: 'aborted', output: []}); }}; }});
   w.end = (run, stopReason = 'completed', text = '{"worker":"worker-executor"}') => { run.resolve({stopReason, output: [{type: 'text', text}]}); return new Promise(resolve => setTimeout(resolve, 20)); };
   w.give = (tasks, over = {}) => tasks.delegate({id: 'owner-session'}, {title: '整理会议', goal: '列出日程', acceptance: '每条有日期', ...over}, {workspace: w.workspace, signal: AbortSignal.timeout(1000)});
   return w;
@@ -104,6 +104,38 @@ test('three at a time, never two in one folder', async t => {
   await w.give(tasks); await w.give(tasks); await assert.rejects(() => w.give(tasks), /3/); await w.end(w.runs[0]); await w.give(tasks, {output: out});
 });
 
+// The Host needs a moment to start an Executor; until then its slot and its folder must already be taken.
+const slowly = w => { const gate = Promise.withResolvers(); w.slow = gate.promise; return () => { w.slow = undefined; gate.resolve(); }; };
+const outcomes = async list => (await Promise.allSettled(list)).map(r => r.status === 'fulfilled' ? 'ok' : r.reason.message);
+
+test('started at the same moment: still three at a time and one to a folder, by whatever path', async t => {
+  const w = world(t), tasks = w.start(), go = slowly(w), four = [1, 2, 3, 4].map(() => w.give(tasks)); go(); const seen = await outcomes(four); assert.deepEqual([seen.filter(x => x === 'ok').length, w.runs.length], [3, 3]); assert.match(seen[3], /At most 3/);
+  const out = path.join(w.workspace, 'out', 'a'), alias = path.join(w.workspace, 'alias');
+  for (const other of [out, path.join(out, 'sub'), path.dirname(out), path.join(out, '..', 'a'), path.join(alias, 'a')]) {
+    const v = world(t), moved = p => p.replace(w.workspace, v.workspace), both = v.start(), free = slowly(v); v.make('user', 'dsh', 'workspace', 'out'); link(path.join(v.workspace, 'out'), moved(alias));
+    const pair = [v.give(both, {output: moved(out)}), v.give(both, {output: moved(other)})]; free(); const result = await outcomes(pair); assert.equal(result[0], 'ok'); assert.match(result[1], /another task/, other); assert.equal(v.runs.length, 1);
+  }
+});
+
+test('a start that fails gives slot and folder back at once', async t => {
+  const w = world(t), tasks = w.start(), out = path.join(w.workspace, 'out'); w.refuse = true; const free = slowly(w), three = [out, 'b', 'c'].map(output => w.give(tasks, {output})); free(); assert.deepEqual(await outcomes(three), Array(3).fill('no provider')); w.refuse = false;
+  assert.deepEqual(tasks.list().map(x => x.status), Array(3).fill('failed')); assert.equal(tasks.runs.size, 0); for (const output of [out, 'b', 'c']) await w.give(tasks, {output}); assert.equal(w.runs.length, 3);
+  // The place of one that ends goes to exactly one of two that ask at that moment.
+  const next = slowly(w); await w.end(w.runs[0]); const two = [w.give(tasks, {output: out}), w.give(tasks, {output: out})]; next(); assert.equal((await outcomes(two)).filter(x => x === 'ok').length, 1);
+});
+
+test('cancelled, withdrawn, switched or closed while it starts: it does not go on', async t => {
+  const during = async (t, act, {output} = {}) => { const w = world(t), tasks = w.start(); w.granted = [w.docs]; const free = slowly(w), given = w.give(tasks, output ? {output: w.docs} : {}); given.catch(() => {}); await new Promise(r => setImmediate(r)); const [task] = tasks.list(), acted = act(w, tasks, task); acted?.catch?.(() => {}); free(); await assert.rejects(given, /启动时被停止/); await acted; await new Promise(r => setTimeout(r, 20)); return {w, tasks, task: tasks.get(task.id)}; };
+  const one = await during(t, (w, tasks, task) => { const stopped = tasks.cancel(task.id); assert(w.starting.signal.aborted, 'the start itself is told'); return stopped; }); assert.deepEqual([one.task.status, one.w.runs[0].disposed, one.tasks.runs.size], ['cancelled', 1, 0]); assert.equal(one.tasks.roots(one.task.childSessionId), undefined);
+  const two = await during(t, w => { w.granted = []; }, {output: true}); assert.deepEqual([two.task.status, two.w.runs[0].disposed, two.tasks.runs.size], ['cancelled', 1, 0]);
+  const three = await during(t, (w, tasks) => { tasks.close(); assert(w.starting.signal.aborted, 'the start itself is told'); }); assert.deepEqual([three.task.status, three.w.runs[0].disposed], ['running', 1]); await assert.rejects(three.w.give(three.tasks), /切换角色/); assert.equal(three.w.start().get(three.task.id).status, 'interrupted');
+});
+
+test('while a switch is under way nothing starts; a switch that does not happen leaves no block; what ends after a stop is not finished', async t => {
+  const w = world(t), tasks = w.start(); let switching = true; tasks.held = () => switching; await assert.rejects(w.give(tasks), /切换角色/); assert.equal(tasks.list().length, 0); switching = false; const {id} = await w.give(tasks);
+  w.deaf = true; const stopping = tasks.cancel(id, 5); await assert.rejects(stopping, /not stopped yet/); await w.end(w.runs[0], 'completed'); assert.equal(tasks.get(id).status, 'cancelled'); assert.throws(() => tasks.reviewable(id), /went through/);
+});
+
 test('incomplete requests and an unreadable record start nothing', async t => {
   const w = world(t), tasks = w.start();
   for (const over of [{title: ''}, {goal: ' '}, {acceptance: undefined}, {goal: 'x'.repeat(8001)}, {inputs: 'a'}, {inputs: Array(21).fill(w.docs)}, {output: 5}]) await assert.rejects(() => w.give(tasks, over), Error, JSON.stringify(over).slice(0, 60));
@@ -114,7 +146,7 @@ test('incomplete requests and an unreadable record start nothing', async t => {
 test('a finished task is checked against its report and the files the Host listed', async t => {
   const w = world(t), tasks = w.start(), {id, output} = await w.give(tasks), [run] = w.runs; assert.throws(() => tasks.reviewable(id), /went through/); assert.equal(tasks.reviewable('absent'), undefined);
   w.put(path.join(output, 'list.md'), '共 12 条日程'); w.put(path.join(output, 'big.bin'), 'x'.repeat(1_100_000)); w.put(path.join(output, 'later.md'), 'first'); await w.end(run, 'completed', '做完了');
-  w.put(path.join(output, 'later.md'), 'changed since'); assert.deepEqual(tasks.reviewable(id), {title: '整理会议', texts: ['做完了', '共 12 条日程']}, 'a file changed later is no result of this task');
-  const v = {outcome: 'passed', by: 'character', evidence: '共 12 条日程', at: 'x'}; tasks.setVerification(id, v); assert.deepEqual(w.start().get(id).verification, v); assert.throws(() => tasks.setVerification('absent', v), /No such task/);
+  w.put(path.join(output, 'later.md'), 'changed since'); assert.deepEqual(tasks.reviewable(id), {title: '整理会议', endedAt: tasks.get(id).endedAt, report: '做完了', records: ['共 12 条日程'], verification: undefined}, 'a file changed later is no result of this task'); assert.deepEqual(tasks.unreviewed(0).map(r => r.id), [id]); assert.deepEqual(tasks.unreviewed(w.clock.now + 1), []);
+  const v = {outcome: 'passed', by: 'character', evidence: '共 12 条日程', at: 'x'}; tasks.setVerification(id, v); assert.deepEqual(tasks.unreviewed(0), []); assert.deepEqual(w.start().get(id).verification, v); assert.throws(() => tasks.setVerification('absent', v), /No such task/);
   const two = await w.give(tasks); await w.end(w.runs[1], 'error'); assert.throws(() => tasks.reviewable(two.id), /went through/);
 });

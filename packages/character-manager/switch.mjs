@@ -188,7 +188,8 @@ export function switchStatus({maintenanceDirectory}) {
   };
 }
 
-function isPending(maintenanceDirectory) {
+/** Whether a request waits for the watchdog or is being carried out. */
+export function isPending(maintenanceDirectory) {
   return [REQUEST_FILE, INPROGRESS_FILE].some(name => fs.existsSync(path.join(maintenanceDirectory, name)));
 }
 

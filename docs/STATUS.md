@@ -1,19 +1,22 @@
 # DSH Character 与 QQTK 开发进度和路线图
 
-**2026-12-26 · 迭代 09 部分验收，QQTK 已并入本仓 `qqtk/`，下一步角色与任务。** 01–08 已合并。宿主固定在 DSH 0.3.0-rc.5，macOS 隔离环境的原生门禁、切换测试和能力对照已通过。Windows 原生门禁与 RC.5 真实 QQ 手机验收未做。官方 IM 降为观察项，尚未替换网关。生产运行版本未核实。
+**2026-12-27 · M0–M3 的功能已在主线（`ee015c9`），PR #37–#62 复审后的修复在分支 `fix/review-37-62`，尚未合并和部署。** 宿主固定在 DSH 0.4.0-rc.1，macOS 隔离环境的原生门禁、切换测试和能力对照通过。Windows 只有源码测试的 CI，原生门禁未做。复审完成前不开始 M4。
 
 ## 开发优先级
 
-首版目标是可长期在线的个人角色 Agent。日常陪伴、人格与记忆连续性、完整的 L1–L3 任务能力同为 P0。macOS 先做日常实机验收，Windows 保持兼容、CI 和原生回归。优先复用 DSH 和成熟开源组件，先说明现有能力缺口再自建。
+优先复用 DSH 和成熟开源组件，先说明现有能力缺口再自建。
 
-| 顺序 | 交付与验收条件 |
-|---|---|
-| P0 · 宿主基线 | 用隔离 Home 对照 Alpha.2 与 [RC.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4)。先测原生 Creator，再测 Character。逐项记录可用工具、权限、审批、MCP、Skills、模型切换、会话恢复与已知差异，重跑双平台五项门禁及 Mac 切换测试。升级与合仓分开提交和验收。**2026-12-26 进展：** Character 0be2fbc 与 QQTK fd07676 在 macOS RC.5（当前桌面稳定版）隔离 Home 通过五项门禁、切换测试、[能力对照](INTEGRATION.md#宿主能力对照)及 communication（含普通 Agent）、interaction 门禁。独立审查后的修复在 3f63fe8 重跑上述门禁与切换测试通过，workers 门禁新增运行中切换 PTC 工具根。能力对照改为能力减少默认失败，重跑 RC.4→RC.5 与 Alpha.2→RC.4 无退化，已实测越界写入的批准、拒绝和取消。inspector 门禁沿用 RC.4 前的断言，已更正并通过。待补：Windows 宿主固定值与五项门禁、外部 MCP 服务实际调用、semantic 与 schedule-migration 门禁（后者写死 0.2.1-rc.3，现有宿主无法运行）、真实 QQ 手机验收 |
-| P0 · 单仓多包 | 将 Character 与 QQTK 整合为一个项目，统一开发入口、版本清单、构建、CI 和跨模块 PR。保持各模块独立安装、测试和发布，提供完整组合。先验证现有组合和普通 Agent 独立安装，再移除已被覆盖的补丁与重复实现。**2026-12-26 进展：** QQTK ee9ff03 连同历史导入 `qqtk/`，CI 合并，跨仓固定提交已取消。提交 3cbab71 在 macOS RC.5 隔离 Home 通过五项门禁、切换测试及 communication（含普通 Agent）、interaction 门禁。Character 687 项、QQTK 345 项单元测试与两组审计通过，只装 QQ 和完整角色系统两种安装均通过校验。CI 另把 `qqtk/` 单独导出后安装并测试。待补：Windows 五项门禁、统一版本清单、清理重复实现 |
-| P0 · 角色与任务 | 与基础适配并行完成下方 [首版场景](#首版场景) 和 [09 验收](#09-验收顺序)。主角色负责交付，保留原生入口，验证按权限委派、角色记忆隔离及社交 S1–S2 |
-| P1 · 持续执行 | 深化多 Worker 并发协作、长任务中断续接、长期目标与成本评测。社交 S3–S4 分角色、分账号另行授权启用 |
-| P2 · 官方 IM（观察） | 2026-12-26 由 P0 下调，现行 QQTK 网关继续使用。官方组合包仍为实验性，迁移须重做准入、路由、审批、附件与通知的对接和验收，当前收益不足。出现任一[触发条件](#官方-im-触发条件)时重新评估 |
-| P2 · 数据迁移 | 暂无历史数据迁移需求。延后多角色完整备份、异机迁移和版本回退演练。现行一致性保护、切换日志、故障恢复和部署前备份继续执行 |
+| 阶段 | 范围 | 状态 |
+|---|---|---|
+| M0 基线 | 备份边界、长任务补充、候选门禁、文件隔离验证 | macOS 完成。Windows 原生门禁未做，安装固定值为空，安装时会被拒绝 |
+| M1 日常入口 | 安装与诊断、状态与用量、Web 页面、真实 QQ 基线 | 前三项完成。QQ 基线只有前台单 Owner 的零散样本，图片与文件、断线重连、常驻未逐项验收 |
+| M2 陪伴与工作 | [共享资料](MEMORY-LAYERS.md#共享资料)、矛盾确认、工作经验、[文件夹授权与执行者](../packages/character-work/README.md)、任务操作、[切换处理](MANAGEMENT.md) | 功能完成，复审修复待合并。T2 连续 5 次的真实模型验收未做 |
+| M3 主动联系 | [按时间关心、自己找话题](../packages/character-attention/README.md)，默认自然频率、不联网 | 功能完成，复审修复待合并。真实 QQ 收发过少量样本，真实搜索未测，连续 7 天不超频未验收 |
+| M4 多模态与 T3 | 语音、文档、视频、报告 | 未开始。进入条件：复审修复合并并在实例上复测共享、授权和主动联系各一次 |
+| M5 固定候选验收 | 两条场景各 3 次、常驻 7 天 | 未开始 |
+| 观察与延后 | 官方 IM、数据迁移与完整恢复演练、社交 S3–S4 | 官方 IM 满足下方任一[触发条件](#官方-im-触发条件)时重新评估。现行一致性保护、切换日志、故障恢复和部署前备份继续执行 |
+
+首版目标不变：可长期在线的个人角色 Agent，日常陪伴、人格与记忆连续性、完整的 L1–L3 任务能力同为 P0。macOS 先做日常实机验收，Windows 保持兼容、CI 和原生回归。首版同时只有一个活跃角色。
 
 ### 官方 IM 触发条件
 
@@ -73,21 +76,35 @@
 | 专项 | 已交付范围 | 待开发或验证 |
 |---|---|---|
 | [角色管理](MANAGEMENT.md) | 角色卡 V3 第一期、导入导出、运行时编辑、公开版确认。多角色默认关闭，新建 Mac Home 可显式启用 | 设定集关键词触发、冲突、上下文预算及公开范围 |
-| [Worker](WORKERS.md) | 原生委派、权限边界与冷恢复 | 增加受限执行、按专业分工授权和独立选模。用[评测框架](../evaluation/worker-v1/README.md)做同模型对照，再比较切换模型后的任务成功、越权、延迟与成本 |
+| [Worker](WORKERS.md) | 原生委派、权限边界与冷恢复，只能读写指定文件的执行者 | 按专业分工授权和独立选模。用[评测框架](../evaluation/worker-v1/README.md)做同模型对照，再比较切换模型后的任务成功、越权、延迟与成本 |
 | [分层记忆](MEMORY-LAYERS.md) | 来源、修订、遗忘及 [D1 的 L2 语义排序](SEMANTIC-RECALL.md)，异常回退 FTS5 | [长期质量](../evaluation/memory-v1/README.md)、误记漏记、大库冷重建。旧 Task Memory 正式导入和 L1 全历史语义检索尚未交付 |
-| 长任务与提醒 | C0 分开报告执行、目标验证和投递，C1 统一任务记录，C2 Lite 汇报活动 | 对取消、重启和未知投递做端到端验证，独立核验业务目标 |
-| [管理界面](MEMORY-INSPECTOR.md) | 原生设置页、记忆治理、可选会话轮换 | 离线 Agent 管理与真实轮换后历史提醒的验收 |
+| 长任务与提醒 | 执行结束、产物、角色核对、Owner 验收和投递分开记录。可立即运行、补充、取消和领取结果 | 真实模型下的端到端验收 |
+| 管理界面 | `/character/` 页面（概览、任务、记忆、角色、主动联系）、[记忆治理](MEMORY-INSPECTOR.md)、可选会话轮换 | 离线 Agent 管理与真实轮换后历史提醒的验收 |
 | 平台与权限 | QQ 官方 Bot 接入与 Character 可分开安装 | 10 确定第二平台后，先按[触发条件](#官方-im-触发条件)评估官方 IM，再验证第二平台独立装配和真实收发。个人号、群聊、跨平台账号关联和审批路由按平台核实授权与接口 |
 
 ## 主线与验收证据
 
-2026-12-20 核对的文档基线为 Character [e261175](https://github.com/EJYDOvO/character-agent-v1/pull/32) 和 QQTK [d223b17](https://github.com/EJYDOvO/harness-qq-toolkit-public/pull/23)。下表的 Character 与 QQTK 两行保留 12 月 17 日工程验证对应的原提交，宿主为 Alpha.2，不能外推到 RC.5。RC.5 的验证提交与未测项见上方 P0 宿主基线。
+### PR #37–#62 复审（2026-12-27，分支 `fix/review-37-62`）
+
+外部审查的九组问题全部复现并修复，另修 12 处新发现的问题，每条都有正式测试。产品代码以 `6a1a7f9` 为准，其后只有测试和文档。
+
+| 验证 | 结果 | 范围限制 |
+|---|---|---|
+| 源码测试（`npm run test:all`） | 1416 项通过，0 失败。外部审查的 15 项由 3 项通过变为全部通过 | 本机 macOS。未推送，双平台 CI 未跑 |
+| 原生门禁，签名版 0.4.0-rc.1 | 五项（lifecycle、workers、roles、schedule-restart、character-manager）和 semantic、setup、web-console、communication、interaction、inspector 全部通过 | 隔离 Home，模型与 QQ 为替身 |
+| macOS 切换 | 等待与停止任务、切回续接、强杀后恢复通过 | 前台运行，未注册登录项 |
+| 原生能力对照 0.3.0-rc.5 → 0.4.0-rc.1 | 无退化 | 本地模型替身 |
+| 数据兼容 | 新旧代码交替读写共享资料、授权、任务和关注意图，记录完整 | 合成数据 |
+
+未验证：Windows 原生宿主与真机、真实模型、真实搜索服务、真实 QQ 收发、登录启动与长时间常驻。
+
+2026-12-20 核对的文档基线为 Character [e261175](https://github.com/EJYDOvO/character-agent-v1/pull/32) 和 QQTK [d223b17](https://github.com/EJYDOvO/harness-qq-toolkit-public/pull/23)。下表的 Character 与 QQTK 两行保留 12 月 17 日工程验证对应的原提交，宿主为 Alpha.2，不能外推到现行宿主。RC.5 的门禁结果见[记录](evidence/rc5-candidate-macos.json)。
 
 | 项目 | 主线与构建基线 | 证据 |
 |---|---|---|
 | Character | 7fa898a，Character test.42、Interaction test.12、Character Manager test.4、Semantic Recall test.1、Long Tasks test.7 | [#31](https://github.com/EJYDOvO/character-agent-v1/pull/31) · [主线 CI](https://github.com/EJYDOvO/character-agent-v1/actions/runs/50086540980) |
 | QQTK | d70d386，Agent I/O test.9、Conversation Manager test.7、Identity & Access test.3 | [#22](https://github.com/EJYDOvO/harness-qq-toolkit-public/pull/22) · [主线 CI](https://github.com/EJYDOvO/harness-qq-toolkit-public/actions/runs/50086380252) |
-| 宿主 | DSH 0.3.0-rc.5，宿主 Node 24.22.3 | [固定版本与签名](evidence/native-host-pin.json) · [接入与复测](INTEGRATION.md) |
+| 宿主 | DSH 0.4.0-rc.1，宿主 Node 24.22.3 | [固定版本与签名](evidence/native-host-pin.json) · [接入与复测](INTEGRATION.md) |
 
 ### 12 月 17 日工程验证
 
@@ -105,7 +122,11 @@
 
 ## 已知限制
 
-- 普通部署不自动启用轮换或长期任务。旧 Schedule 绑定原 Session，不迁移提醒目标。后台主代审批、统一跨平台审批与通知路由、任务授权及项目管理仍需独立设计。主动闲聊不在现行范围。
+- 撤回共享、遗忘记忆不改写已有会话的原文，旧会话里仍能读到当时说过的话。拒绝过的话题和联系频率各归各的角色。
+- 自己找话题用的搜索词只能拦下邮箱、网址、路径和长串数字，认不出所有私人内容，因此联网默认关闭，发出的搜索词显示在页面上。后台模型调用计入用量，搜索只在页面记录最近几次，不计费用。
+- 切换请求写出后不再接受新的执行者任务。同一时刻被原生 Schedule 触发的长期任务可能在停机时中断，记为中断，不自动重跑。
+- QQ 回执不明的消息记为未知，不重发，也可能其实没有送达。
+- 普通部署不自动启用轮换或长期任务。旧 Schedule 绑定原 Session，不迁移提醒目标。后台主代审批、统一跨平台审批与通知路由、项目管理仍需独立设计。
 - 首次收编角色、跨系统迁移、Linux 原生环境、生产热重载和真实 Provider 下取消延迟尚缺完整证据。旧 Session 的 cwd、附件绝对路径和非标准数据目录逐项审阅。Mac 重新安装依赖，勿复制 Windows 依赖或将活动 SQLite 放入多机同步目录。
 - 未证明归属的提醒到期后，原生 Schedule 每次 drive 请求都会重试冷恢复目标，并被 Identity 拒绝（隔离 lifecycle 中每次运行约 20 次，每次 15–55 ms，无执行、无投递），只造成重复开销与警告日志；Home 位于 git 仓库内时，DSH workspace-changes 启动的 git（`add`、`rev-parse`）在宿主停止后可能成为孤儿并长时间不退出，原因未查明，隔离 Home 后不再触发。
 

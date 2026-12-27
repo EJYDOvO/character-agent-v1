@@ -5,13 +5,13 @@ import vm from 'node:vm';
 import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {LayeredMemory} from '../packages/character-memory-core/layered.mjs';
 import {SharedFacts} from '../packages/character-memory-core/shared.mjs';
-import {shareEvidence} from '../packages/character-identity/confirmation.mjs';
+import {sharePermission} from '../packages/character-identity/confirmation.mjs';
 import {processJobs} from '../packages/character-memory-core/extraction.mjs';
 
-function fixture(file=':memory:',{shared,latest}={}){
+function fixture(file=':memory:',{shared,latest,ask}={}){
  const handle={sessionId:'synthetic-session'},scope={principalId:'owner',namespaceId:'memory',projectId:'test',agentId:'root',memoryMode:'off'};
  const store=new LayeredMemory(file,c=>{if(c!==handle)throw Error('Unauthorized');return scope;},{shared});
- const definitions=new Map(),identity={contractVersion:1,forSession:id=>{assert.equal(id,handle.sessionId);return handle;},...(latest?{shareEvidence:(c,{memory,supports})=>shareEvidence(latest(),memory,{supported:supports(latest())})}:{})};
+ const definitions=new Map(),identity={contractVersion:1,forSession:id=>{assert.equal(id,handle.sessionId);return handle;},...(latest?{shareEvidence:(c,{memory})=>sharePermission(latest(),memory,ask).then(s=>s.channel?{...s,sessionId:handle.sessionId,eventSeq:9,messageId:'approval:1'}:s)}:{})};
  const source=fs.readFileSync(new URL('../packages/character-memory-tools/index.mjs',import.meta.url),'utf8').replace(/^import[^\r\n]*\r?\n/u,'').replaceAll('export ','');
  const apply=vm.runInNewContext(source+';apply;',{defineTool:d=>d});
  apply({get:key=>key==='memoryIdentity'?identity:store,tools:{register:d=>definitions.set(d.name,d)},systemPrompt:{context(){}}});
@@ -97,15 +97,20 @@ test('the settle tool keeps the Owner\'s answer as the evidence of the memory th
  }finally{f.store.close();}
 });
 
-test('the share tool needs the Owner\'s words about this very memory; without a shared file it does not exist',async t=>{
+test('the share tool asks the Owner about exactly this memory unless the message is already the exact request',async t=>{
  const plain=fixture();assert(!plain.names.includes('memory_share')&&!plain.names.includes('memory_unshare'));plain.store.close();
- const dir=fs.mkdtempSync(join(tmpdir(),'tool-share-'));let current;t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
- const f=fixture(':memory:',{shared:new SharedFacts(join(dir,'shared.sqlite')),latest:()=>current});try{
+ const dir=fs.mkdtempSync(join(tmpdir(),'tool-share-'));let current,answer='rejected',during;const asked=[];t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const f=fixture(':memory:',{shared:new SharedFacts(join(dir,'shared.sqlite')),latest:()=>current,ask:async text=>{asked.push(text);await during?.();return answer;}});try{
   const say=(n,text)=>{current={...f.input,messageId:'m'+n,eventSeq:n,text,receivedAt:Date.now()};f.store.noteInput(f.handle,current);};
-  say(1,'我对花生过敏');const row=await f.call('remember',{kind:'semantic',statement:'用户对花生过敏。'});
-  await assert.rejects(f.call('share',{id:row.id,category:'basic'}),/所有角色都记住：用户对花生过敏/);
-  say(2,'所有角色都记住我住在杭州');await assert.rejects(f.call('share',{id:row.id,category:'basic'}),/所有角色都记住/,'the message is about something else');
-  const home=await f.call('remember',{kind:'semantic',statement:'用户住在杭州。'}),fact=await f.call('share',{id:home.id,category:'basic'});assert.equal(fact.text,'用户住在杭州。');
+  const share=(row,over={})=>f.call('share',{id:row.id,revision:row.revision,category:'basic',...over}),facts=()=>f.store.sharedFacts(f.handle).map(x=>[x.text,x.sourceMemoryId,x.sourceRevision]);
+  say(1,'所有角色都记住我喜欢蓝色。我周五去复诊，这件事仅限你知道。');const visit=await f.call('remember',{kind:'semantic',statement:'用户周五去复诊。',expiresAt:'2099-01-02T00:00:00Z'}),blue=await f.call('remember',{kind:'semantic',statement:'用户喜欢蓝色。'});
+  await assert.rejects(share(visit),/没有同意/);assert.equal(asked.length,1);assert(asked[0].includes('用户周五去复诊。')&&asked[0].includes('2099')&&!asked[0].includes('蓝色'),asked[0]);assert.deepEqual(facts(),[]);
+  answer='allowed-once';const fact=await share(blue);assert.match(asked[1],/用户喜欢蓝色。/);assert.match(asked[1],/撤回/);assert.deepEqual(facts(),[['用户喜欢蓝色。',blue.id,1]]);
+  assert.equal((await share(blue)).id,fact.id);assert.equal(asked.length,2,'not asked twice for what is already shared');
+  // What is checked after the answer is what was shown before it.
+  during=()=>f.store.confirm(f.handle,visit.id,visit.revision,{sessionId:f.handle.sessionId,eventSeq:9,messageId:'c',origin:'direct_user',quote:'x'});await assert.rejects(share(visit),/Revision conflict/);during=undefined;assert.equal(facts().length,1);
+  await assert.rejects(share(visit),/Revision/);await assert.rejects(share(blue,{revision:9}),/Revision conflict/);await assert.rejects(share(blue,{category:'secret'}),/category/i);assert.equal(asked.length,3,'nothing is asked for what cannot be shared');
+  say(2,'所有角色都记住：用户住在杭州');const home=await f.call('remember',{kind:'semantic',statement:'用户住在杭州。'});assert.equal((await share(home)).text,'用户住在杭州。');assert.equal(asked.length,3,'the exact request needs no second question');
   assert.equal((await f.call('unshare',{id:fact.id})).revoked,true);
  }finally{f.store.close();}
 });

@@ -26,7 +26,7 @@ function fixture() {
   const featuresFile = join(base, 'features.json');
   writeFileSync(featuresFile, JSON.stringify({watchdog: {enabled: true}}));
   const profileFile = join(base, 'cordis.patch.yml');
-  const switcher = new Switcher({root, maintenanceDirectory, featuresFile, work: {tasks: async () => [], stop: async () => {}, reminders: async () => [], pendingOutbox: () => 0}});
+  const switcher = new Switcher({root, maintenanceDirectory, featuresFile, work: {hold() {}, tasks: async () => [], stop: async () => {}, reminders: async () => [], pendingOutbox: () => 0}});
   const api = controller({root, maintenanceDirectory, switcher, profileFile, parseYaml: text => yaml.load(text)});
   const importCard = (id, card = CARD) => {
     const {uploadId} = api({operation: 'uploadBegin'});
@@ -254,7 +254,7 @@ test('runtime health', () => {
 test('running work comes from the background tasks and the Executor, whichever is loaded', async () => {
   const f = fixture(); f.importCard('yuha'); f.importCard('tasha'); const link = join(f.root, 'character-current'); symlinkSync(characterDir(f.root, 'yuha'), link, 'junction');
   const none = applyPlugin(f.root); assert.match(await none.provided.characterManager.command({args: ['tasha']}), /没有切换.*watchdog/); none.cleanups.forEach(fn => fn());
-  const services = {longTasks: {running: async () => [{id: 'r', title: '周报', startedAt: null}]}, characterWork: {running: () => [{id: 't', title: '整理', startedAt: null}]}};
+  const services = {longTasks: {running: async () => [{id: 'r', title: '周报', startedAt: null}]}, characterWork: {hold() {}, running: () => [{id: 't', title: '整理', startedAt: null}]}};
   const both = applyPlugin(f.root, {services}); assert.match(await both.provided.characterManager.command({args: ['tasha']}), /周报（后台任务）[\s\S]*整理（执行者）/); both.cleanups.forEach(fn => fn());
   const stopped = [], end = name => async () => { stopped.push(name); for (const s of Object.values(services)) s.running = async () => []; };
   services.longTasks.stopRuns = end('background'); services.characterWork.stopAll = end('executor');

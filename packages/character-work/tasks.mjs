@@ -33,7 +33,7 @@ export class WorkTasks {
    *   writable: the folders granted to the character now
    */
   constructor(parts) {
-    Object.assign(this, {now: Date.now, ...parts, records: [], runs: new Map(), broken: false, closing: false});
+    Object.assign(this, {now: Date.now, ...parts, records: [], runs: new Map(), broken: false, closing: false, held: () => false});
     try {
       const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       if (saved.version !== 1 || !Array.isArray(saved.tasks) || !saved.tasks.every(valid)) throw Error('Unknown format');
@@ -48,22 +48,35 @@ export class WorkTasks {
 
   async delegate(parent, request, {workspace, signal}) {
     if (this.broken) throw Error('The record of tasks is unreadable; nothing can be handed over');
+    if (this.closing || this.held()) throw Error('正在切换角色，不再接新任务');
     const {title, goal, acceptance, inputs, output, fresh} = this.#plan(request, workspace);
-    fs.mkdirSync(output, {recursive: true});
     const task = {id: randomUUID(), characterId: this.characterId, childSessionId: randomUUID(), parentSessionId: parent.id, title, goal, acceptance, inputs, output, workspace,
       status: 'running', startedAt: this.#at(), expiresAt: new Date(this.now() + MAX_RUN_MS).toISOString(), endedAt: null, report: null, files: null, unlisted: 0};
-    const before = snapshot(output);
-    this.#save([...this.records, task]);
-    let run;
+    // Taken in the same step as the check, before anything is awaited: a second start already sees this one.
+    const stop = new AbortController(), run = {output, stopping: false, stop: () => { run.stopping = true; stop.abort(); }};
+    run.ended = new Promise(resolve => { run.end = resolve; });
+    this.runs.set(task.id, run);
+    let started;
     try {
-      run = await this.start({childId: task.childSessionId, parent, cwd: output, label: title, prompt: brief(task), signal});
+      fs.mkdirSync(output, {recursive: true});
+      const before = snapshot(output);
+      this.#save([...this.records, task]);
+      const starting = Promise.resolve().then(() => this.start({childId: task.childSessionId, parent, cwd: output, label: title, prompt: brief(task), signal: signal ? AbortSignal.any([signal, stop.signal]) : stop.signal}));
+      run.dispose = () => run.gone ??= starting.then(s => s.dispose(), () => {});
+      started = await starting;
+      void started.result.catch(() => ({stopReason: 'error', output: []})).then(result => this.#finish(task, before, result, run)).catch(() => this.#release(task.id, run));
     } catch (error) {
-      this.#update(task.id, {status: 'failed', endedAt: this.#at()});
       if (fresh) try { fs.rmdirSync(output); } catch { /* not empty: something is in it, so it stays */ }
+      if (!this.closing) this.#update(task.id, {status: run.stopping ? 'cancelled' : 'failed', endedAt: this.#at()});
+      this.#release(task.id, run);
       throw error;
     }
-    const ended = run.result.then(result => this.#finish(task, before, result), () => this.#finish(task, before, {stopReason: 'error', output: []}));
-    this.runs.set(task.id, {ended, dispose: () => run.dispose()});
+    // Stopped, or its folder taken back, while it was starting: it must not go on unseen.
+    if (!this.roots(task.childSessionId)) {
+      run.stopping = true;
+      void run.dispose().catch(() => {});
+      throw Error('任务在启动时被停止，或产出文件夹的授权已经收回');
+    }
     return {id: task.id, status: 'running', output};
   }
 
@@ -86,20 +99,22 @@ export class WorkTasks {
     const task = this.list().find(t => t.id === id);
     if (!task) return undefined;
     if (task.status !== 'finished') throw Error('Only a run that went through can be checked');
-    return {title: task.title, texts: [task.report, ...contents(task.files ?? [], task.output)]};
+    return {title: task.title, endedAt: task.endedAt, report: task.report ?? '', records: contents(task.files ?? [], task.output), verification: task.verification};
   }
+  /** Runs that went through since then and that nobody has judged. */
+  unreviewed(since) { return this.list().filter(t => t.status === 'finished' && !t.verification && Date.parse(t.endedAt) >= since).map(({id, title, endedAt}) => ({id, title, endedAt})); }
   setVerification(id, verification) { this.#update(this.get(id).id, {verification}); }
 
   /** Closes access first: the Host waits for the model to react, which can take long. */
   async cancel(id, waitMs = 10000) {
     const run = this.runs.get(this.get(id).id);
     if (!run) throw Error('This task is not running');
-    run.stopping = true;
+    run.stop();
     if (!await atMost(Promise.all([run.dispose(), run.ended]), waitMs)) throw Error('The Executor has no access to files any more but has not stopped yet');
     return this.get(id);
   }
 
-  close() { this.closing = true; }
+  close() { this.closing = true; for (const run of this.runs.values()) run.stop(); }
 
   #plan(request, workspace) {
     const title = text(request.title, 'title', MAX_TITLE).replace(/[\p{Cc}\p{Cf}]+/gu, ' '), goal = text(request.goal, 'goal', MAX_TEXT), acceptance = text(request.acceptance, 'acceptance', MAX_TEXT);
@@ -118,7 +133,7 @@ export class WorkTasks {
     const target = futurePath(path.resolve(workspace, output ?? `${folder}-${randomUUID().slice(0, 4)}`)), fresh = !!target && !fs.existsSync(target);
     if (!target || !this.#mayWrite(target, workspace)) throw Error('The output folder is outside the workspace and not granted; ask for it with work_grant first: ' + output);
     if (!fresh && !fs.statSync(target).isDirectory()) throw Error('output must be a folder: ' + output);
-    if (this.list().some(t => this.runs.has(t.id) && (within(target, [t.output]) || within(t.output, [target])))) throw Error('The output folder is in use by another task');
+    if ([...this.runs.values()].some(run => within(target, [run.output]) || within(run.output, [target]))) throw Error('The output folder is in use by another task');
     return {title, goal, acceptance, inputs: real, output: target, fresh};
   }
 
@@ -136,14 +151,18 @@ export class WorkTasks {
     return !this.#reason(existing, workspace, existing === folder);
   }
 
-  async #finish(task, before, {stopReason, output}) {
+  async #finish(task, before, {stopReason, output}, run) {
     let listed = {files: null};
     try { listed = await changes(before, task.output); } catch { /* the folder is gone or unreadable: no list, and the page says so */ }
-    this.runs.delete(task.id);
-    if (this.closing) return; // recorded as interrupted by the next Host
-    const report = (output ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n').slice(0, MAX_REPORT);
-    this.#update(task.id, {status: ENDS[stopReason] ?? 'failed', endedAt: this.#at(), report, files: listed.files, unlisted: listed.unlisted ?? 0});
+    // Recorded before the folder is free for another task. A Host that is stopping records nothing: the next one says interrupted.
+    if (!this.closing) {
+      const report = (output ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n').slice(0, MAX_REPORT);
+      // Access ended when it was stopped, so a "completed" that came in after that is none.
+      this.#update(task.id, {status: run.stopping ? 'cancelled' : ENDS[stopReason] ?? 'failed', endedAt: this.#at(), report, files: listed.files, unlisted: listed.unlisted ?? 0});
+    }
+    this.#release(task.id, run);
   }
+  #release(id, run) { this.runs.delete(id); run.end(); }
 
   #at() { return new Date(this.now()).toISOString(); }
   #update(id, change) { this.#save(this.records.map(t => (t.id === id ? {...t, ...change} : t))); }

@@ -79,7 +79,7 @@ function gateway({io=createAgentIO(),appId='app-a',policy,streaming=false,limit=
   turn:(turn=1)=>native('turn/start',{turn}),
   reply:(text,turn=1,extra={})=>native('assistant/message',{turn,step:1,message:{role:'assistant',content:[{type:'text',text}]},stream:[],...extra}),
   chunk:(text,turn=1)=>native('assistant/chunk',{turn,step:1,chunk:{type:'text-delta',text}}),
-  tool:(name,error,turn=1,{args={},isError}={})=>{const callId='call-'+(++call);native('tool/call',{turn,step:1,callId,name,arguments:JSON.stringify(args)});return native('tool/result',{turn,step:1,message:{role:'tool',source:{callId},content:[],...(isError?{isError}:{})},...(error?{error:{name:'Error',code:error}}:{})});},
+  tool:(name,error,turn=1,{args={},isError,step=++call}={})=>{const callId='call-'+seq;native('tool/call',{turn,step,callId,name,arguments:JSON.stringify(args)});return native('tool/result',{turn,step,message:{role:'tool',source:{callId},content:[],...(isError?{isError}:{})},...(error?{error:{name:'Error',code:error}}:{})});},
   end:(reason={kind:'completed'},turn=1)=>native('turn/end',{turn,reason}),
  };
  return {io,bot,logs,record,sessions,agents,manager,conversation,emit,ev,cleanups,diagnostics,sender,config,session,handler};
@@ -190,6 +190,8 @@ test('a tool failure is mentioned only when the Turn ends without it being put r
  assert.deepEqual(await said(ev=>{ev.tool('write','FS_SANDBOX_DENIED',1,a);ev.tool('write',undefined,1,{...a,isError:true});}),['⚠️ 这一步没有做成\n写文件 `a.md`：没有权限访问这个位置'],'a refusal is not a success');
  assert.deepEqual(await said(ev=>{ev.tool('write','SANDBOX_ESCALATION_REJECTED',1,a);ev.tool('write','X_NEW',1,b);ev.tool('web_fetch','WEB_FETCH_TIMEOUT');ev.tool('schedule_create');}),
   ['⚠️ 这一步没有做成\n写文件 `a.md`：你没有批准\n写文件 `b.md`：工具出错（X_NEW）\n`web_fetch`：等待超时'],'one message for all; other work does not settle them');
+ assert.deepEqual(await said(ev=>{ev.tool('schedule_create','X_TIME',1,{step:90});ev.tool('schedule_create',undefined,1,{step:90});}),['⚠️ 这一步没有做成\n设置提醒：工具出错（X_TIME）'],'asked for together: the other one is no second try');
+ assert.deepEqual(await said(ev=>{ev.tool('schedule_create','X_TIME',1,{step:90});ev.tool('schedule_create',undefined,1,{step:91});}),[],'asked for again after the failure was seen');
  const g=gateway();g.ev.turn();g.ev.tool('read','ENOENT');g.ev.end({kind:'aborted'});g.ev.turn(2);g.ev.end(undefined,2);await tick();assert.deepEqual([g.bot.sent,warns(g)],[[],[]],'not after /stop, and not in the next Turn');
  g.ev.turn(3);g.ev.end({kind:'aborted'},3);g.ev.tool('bash','LATE',3);g.ev.turn(4);g.ev.tool('read','ENOENT',4);g.ev.end(undefined,4);await tick();assert.deepEqual(g.bot.sent.map(s=>s.content),[MISSING],'a late failure of a stopped Turn neither shows nor hides the next one');
 });

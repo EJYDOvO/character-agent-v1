@@ -1,6 +1,6 @@
 import { Identity } from './identity.mjs';
 import { scheduledEvents } from './schedule.mjs';
-import { confirmationEvidence, shareEvidence } from './confirmation.mjs';
+import { confirmationEvidence, sharePermission } from './confirmation.mjs';
 import { auditBindings, scheduleTargetSession } from './bindings.mjs';
 import { protectSession } from './boundary.mjs';
 import { scheduleToolDenial, verifyScheduleCall, UNAVAILABLE } from './schedule-scope.mjs';
@@ -8,7 +8,7 @@ import { createOutbox } from './outbox.mjs';
 import { successSampler } from './diagnostics.mjs';
 import { ownerHttp } from './owner-http.mjs';
 import { DatabaseSync } from 'node:sqlite';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 export const name='character-identity';
@@ -49,7 +49,7 @@ export function apply(ctx,config) {
  const diagnostics={emit(component,event,fields){try{const view=runtime?.diagnostics??ctx.get?.('agentIO')?.diagnostics?.scope(diagnosticContext);view?.emit(component,event,{conversation:diagnosticContext.conversation,...fields});}catch{}}};
  const outbox=createOutbox({db,key:resolve(config.stateFile),logger:ctx.logger,diagnostics});
  const successfulAuthorization=successSampler();
- let runtime,detach,closed=false,auditing,proactive,gatewayEpoch=0,connection={state:'detached',at:null};const listeners=new Set(),bound=new Set(),inputs=new Map();
+ let runtime,detach,closed=false,auditing,proactive,gatewayEpoch=0,connection={state:'detached',at:null};const listeners=new Set(),spoken=new Set(),bound=new Set(),inputs=new Map();
  function isCurrentId(id){
   if(closed||!runtime||!gatewayValid(runtime))return false;
   const manager=runtime.manager,record=[...manager.records()].find(r=>r.scope==='c2c'&&r.peerId===binding.ownerId&&r.sessionId===id);
@@ -168,6 +168,8 @@ export function apply(ctx,config) {
   latestInput(trusted){authorize(trusted,'read');return inputs.get(trusted.sessionId);},
   route(trusted){authorize(trusted,'read');const manager=runtime.manager,state=manager.ownershipState(manager.sessionKey('c2c',binding.ownerId));return {conversation:trusted.conversationId,session:state.sessionId,generation:state.generation,automaticRotation:runtime.config.sessionLifecycle?.enabled===true,scheduleTarget:'original_session',blockers:state.blocker?[state.blocker]:[]};},
   onIngress(fn){listeners.add(fn);return()=>listeners.delete(fn);},
+  // Every message the Owner sends, a picture without words too: only that it came, and when.
+  onOwnerInput(fn){spoken.add(fn);return()=>spoken.delete(fn);},
   attach(value){
    if(closed||runtime)throw Error('Duplicate Character QQ gateway');validateGateway(value.config);
    if(value.platform!==undefined&&(value.platform!=='qq-official'||value.adapter!=='qq-official-gateway'||value.accountId!==binding.appId))throw Error('Foreign Gateway identity');
@@ -213,6 +215,7 @@ export function apply(ctx,config) {
     if(input.conversation.id!==binding.ownerId||input.sender?.id!==binding.ownerId)throw Error('Untrusted Owner input');
     if(!manager.isCurrentSession(record))throw Error('Superseded QQ input');
     const trusted=forSession(record.sessionId),msg=input.message;
+    for(const fn of spoken)try{fn(Date.now());}catch{ctx.logger?.warn('Owner input time not recorded');}
     if(typeof msg?.text==='string'&&msg.text.trim()&&msg.id){
      const evidence=Object.freeze({sessionId:record.sessionId,eventSeq:record.agent.session.seq,origin:'direct_user',receivedAt:Date.now(),messageId:msg.id,text:msg.text.slice(0,8000)});
      inputs.set(record.sessionId,evidence);
@@ -302,7 +305,14 @@ export function apply(ctx,config) {
    current(scope){const trusted=service.current();if(scope&&JSON.stringify([trusted.principalId,trusted.characterId,trusted.projectId])!==JSON.stringify(scope))throw Error('No current session for memory scope');return trusted;},
    onEvidence:fn=>service.onIngress(fn),
    confirmationEvidence(c,{memory,quote}){authorize(c,'write');return confirmationEvidence(service.latestInput(c),memory,quote);},
-   shareEvidence(c,{memory,supports}){authorize(c,'write');const input=service.latestInput(c);return shareEvidence(input,memory,{supported:!!input&&supports(input)});}
+   // Permission of the Owner to let every character know this memory. The question goes through the native
+   // approval in the Owner's own current turn; afterwards the caller must still be the Owner's Session.
+   async shareEvidence(c,{memory,agent,callId,signal,toolName}){
+    authorize(c,'write');const approval=ctx.get?.('approval'),asking=approval&&agent?.id===c.sessionId&&service.isCurrentAgent(agent);
+    const source=await sharePermission(service.latestInput(c),memory,asking?reason=>approval.request({agent,toolName,reason,...(callId===undefined?{}:{callId}),...(signal?{signal}:{})}):undefined);
+    authorize(c,'write');
+    return source.channel?{...source,sessionId:c.sessionId,eventSeq:agent.session.seq,messageId:'approval:'+(callId??randomUUID())}:source;
+   }
   }));
  // Close order: no new pumps, Gateway detached, queued hand-overs cancelled and
  // their rows returned to pending, in-flight parts settled, then the database.

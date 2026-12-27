@@ -31,15 +31,15 @@ export function safeQuery(query) {
  * @param {{llm: object, route: Function, persona: () => string, talk: () => Promise<object[]>, work: () => string[],
  *   search: (request: {query: string, maxResults: number}, signal: AbortSignal) => Promise<{sources: object[]}>, timeZone: string, now?: () => number}} parts
  *   work: titles of what was finished lately; search: DSH's web service
- * @returns {(options: {web: boolean, past: string[], refused: string[]}, signal: AbortSignal) => Promise<object|null>}
+ * @returns {(options: {web: boolean, maySearch?: () => boolean, past: string[], refused: string[]}, signal: AbortSignal) => Promise<object|null>}
  */
 export function explorer({llm, route, persona, talk, work, search, timeZone, now = Date.now}) {
-  return async ({web, past, refused}, signal) => {
+  return async ({web, maySearch = () => web, past, refused}, signal) => {
     const some = (label, list) => list.length > 0 && `${label}：${list.join('、')}`;
     const idea = readIdea(await ask({llm, route}, {source: 'attention-topic', signal, system: `${persona()}\n\n${RULES(web)}`,
       lines: [`现在：${localTime(now(), timeZone)}`, some('你以前自己想到的话题', past), some('用户不想聊的话题', refused), some('最近做完的事', work()), '', ...recentTalk(await talk().catch(() => []), timeZone)]}));
     if (!idea) return null;
-    if (!web || !idea.query) return {...idea, query: null, found: []};
+    if (!web || !idea.query || !maySearch()) return {...idea, query: null, found: []};
     // Without an answer of the web the topic stands on its own.
     const {sources} = await search({query: idea.query, maxResults: RESULTS}, AbortSignal.any([signal, AbortSignal.timeout(SEARCH_MS)])).catch(() => ({sources: []}));
     const short = (text, length) => { const line = clean(text ?? ''); return line.length > length ? line.slice(0, length) + '…' : line; };

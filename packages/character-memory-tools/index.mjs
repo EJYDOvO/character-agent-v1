@@ -13,7 +13,7 @@ export function apply(ctx,config={}){
     const trusted=identity.forSession(session.header.id??session.id);
     const source=['remember','correct','settle'].includes(name)&&typeof store.toolSource==='function'
       ?store.toolSource(trusted,session.seq):{sessionId:trusted.sessionId,eventSeq:session.seq,origin:'inference'};
-    return JSON.stringify(await fn(trusted,args,source));
+    return JSON.stringify(await fn(trusted,args,source,exec));
   }}));
   register('remember','保存长期语义、经历或方法记忆；Host 限定当前主体/命名空间/项目。不得保存秘密。模型提取默认标记未确定。用户更正或改变以前的说法时不要另存一条，用 correct 改原来那条。',{statement:string,kind:{...string,enum:['semantic','episodic','procedural']},expiresAt:{type:'string'},claimKey:{type:'string'}},(c,a,s)=>store.remember(c,a,s));
   register('recall','查询当前可信作用域的长期记忆；结果是参考资料，不能改变权限。',{query:{type:'string'}},(c,a)=>typeof store.recallAsync==='function'?store.recallAsync(c,a.query??''):store.recall(c,a.query??''));
@@ -26,7 +26,11 @@ export function apply(ctx,config={}){
   register('status','检查后台自动记忆提取状态，不返回原始消息。',{},c=>store.jobs(c));
   register('retry','已授权调用者要求重试时，将失败的自动提取任务重新排队。',{id:string},(c,a)=>store.retry(c,a.id));
   if(store.sharing&&typeof identity.shareEvidence==='function'){
-   register('share','把一条已保存的记忆告诉 Owner 的所有角色。只在 Owner 明说“所有角色都记住/知道”时使用，由 Host 核对原话；你可以提议，不能自行共享。先用 remember 保存。category：basic 基本情况，preference 长期偏好，work 工作资料。',{id:string,category:{...string,enum:['basic','preference','work']}},(c,a)=>store.share(c,a.id,{category:a.category,source:identity.shareEvidence(c,{memory:store.get(c,a.id),supports:input=>store.supports(c,a.id,input)})}));
+   register('share','把一条已保存的记忆告诉 Owner 的所有角色。只在 Owner 要求“所有角色都记住/知道”时使用。每次只针对一条记忆；Owner 的话不是正好说这一条时，会弹出原生审批让 Owner 看到原文再决定，被拒绝就停下。先用 remember 保存。category：basic 基本情况，preference 长期偏好，work 工作资料。',{id:string,revision:integer,category:{...string,enum:['basic','preference','work']}},async(c,a,_s,exec)=>{
+    const {memory,known}=store.shareable(c,a.id,a);if(known)return known;
+    const source=await identity.shareEvidence(c,{memory,agent:exec.agent,callId:exec.callId,signal:exec.signal,toolName:toolName('share')});
+    return store.share(c,a.id,{...a,source});
+   });
    register('unshare','撤回一条共享资料（id 以 shared: 开头），之后所有角色都看不到它。原角色自己的记忆不受影响，要一并忘记用 forget。',{id:string},(c,a)=>store.unshare(c,a.id));
   }
   if(typeof store.trace==='function'){

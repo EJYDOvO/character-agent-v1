@@ -13,6 +13,15 @@ export function toolFailed(data){
  const m=data?.message??data;let payload;try{payload=JSON.parse(text(m));}catch{}
  return !!(m?.isError||m?.error||m?.source?.isError||payload?.error||payload?.ok===false);
 }
+/** What the tools of one run returned, as the Host recorded it: every result of its own turn that did not fail. */
+export function toolResults(events,run,limit=2_000_000){
+ const found=[];
+ for(const e of events??[]){
+  if(e.type!=='tool/result'||e.data?.turn!==run.turn||(e.seq??0)<(run.startSeq??0)||toolFailed(e.data))continue;
+  const value=text(e.data.message??e.data);if((limit-=value.length)<0)break;if(value)found.push(value);
+ }
+ return found;
+}
 const safeName=n=>typeof n==='string'&&/^[A-Za-z0-9_.:-]{1,64}$/u.test(n)?n:null;
 const counts=a=>({steps:a.steps,calls:a.calls,results:a.results,errors:a.errors});
 export const emptyActivity=()=>({seq:null,at:null,step:0,steps:0,calls:0,results:0,errors:0,open:[],dropped:0,recent:[]});

@@ -7,11 +7,12 @@ import os from 'node:os';
 import path from 'node:path';
 import {LayeredMemory} from '../packages/character-memory-core/layered.mjs';
 import {SharedFacts} from '../packages/character-memory-core/shared.mjs';
-import {shareEvidence} from '../packages/character-identity/confirmation.mjs';
+import {processJobs} from '../packages/character-memory-core/extraction.mjs';
+import {shareEvidence, sharePermission} from '../packages/character-identity/confirmation.mjs';
 
 function world(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shared-facts-')), file = path.join(dir, 'account/shared-memory.sqlite'), open = [];
-  t.after(() => { for (const x of open) try { x.close(); } catch { /* closed by the test */ } fs.rmSync(dir, {recursive: true, force: true}); });
+  t.after(() => { for (const x of [...open]) try { x.close(); } catch { /* closed by the test */ } fs.rmSync(dir, {recursive: true, force: true}); });
   // One process per character, as a switch leaves it: the other database is not open.
   const character = (name, {principal = 'owner', ...options} = {}) => {
     const c = {sessionId: 's-' + name}, shared = 'shared' in options ? options.shared : new SharedFacts(file);
@@ -62,7 +63,7 @@ test('a shared copy never outlives its source: forget, correct, expiry, merge', 
   const a = w.character('expiry'), r = a.tell('我这周在上海出差', {expiresAt: new Date(Date.now() + 60_000).toISOString()}); a.share(r); a.close();
   const b = w.character('boris'); assert.equal((await b.seen('上海')).length, 1); t.mock.timers.tick(60_001); assert.deepEqual(await b.seen('上海'), [], 'expires while its character is not running'); b.close(); t.mock.timers.reset();
   const m = w.character('merge'), one = m.tell('我平时喜欢在早上八点喝一杯热咖啡再开始工作哦'), two = m.tell('我平时喜欢在早上八点喝一杯热咖啡再开始工作哦。'); m.share(two);
-  m.store.merge(m.c, one.id, two.id, one.revision, two.revision); assert.deepEqual((await m.seen('咖啡')).map(x => x.statement), [one.statement], 'a merge keeps it shared'); 
+  m.store.merge(m.c, one.id, two.id, one.revision, two.revision); assert.deepEqual((await m.seen('咖啡')).map(x => x.statement), [two.statement], 'a merge keeps it shared, in the words that were allowed');
   const kept = m.store.get(m.c, one.id); m.store.forget(m.c, one.id, kept.revision); assert.deepEqual(await m.seen('咖啡'), []);
 });
 
@@ -94,17 +95,97 @@ test('without a shared file nothing changes', async t => {
   assert.equal(a.store.sharing, false); assert.throws(() => a.share(r), /not enabled/); assert.deepEqual(await a.seen('花生'), []);
 });
 
-test('the Owner has to say it: phrases that share, and phrases that do not', () => {
-  const memory = {id: 'm', statement: '我对花生过敏'}, input = text => ({origin: 'direct_user', receivedAt: 1000, sessionId: 's', eventSeq: 1, messageId: 'q', text});
-  const ok = (text, supported = true) => shareEvidence(input(text), memory, {supported}, 2000);
-  for (const text of ['所有角色都记住，我对花生过敏', '我对花生过敏，让其他角色也知道', '把这个告诉所有角色', '记一下我对花生过敏，每个角色都要记得。', '共享给别的角色：我对花生过敏', '别忘了让所有角色都知道我对花生过敏'])
-    assert.equal(ok(text).messageId, 'q', text);
-  for (const text of ['我对花生过敏', '不要让所有角色都知道', '别告诉其他角色', '其他角色都知道吗？', '所有角色都记住了吗', '其他角色不用知道', '不想让别的角色知道', '所有角色都不要记住这个'])
-    assert.throws(() => ok(text), /所有角色都记住：我对花生过敏/, text);
-  assert.throws(() => ok('把这个告诉所有角色', false), /所有角色都记住：/, 'it must be about this memory');
-  assert.equal(ok('所有角色都记住：我对花生过敏', false).messageId, 'q'); 
-  assert.throws(() => shareEvidence({...input('所有角色都记住：我对花生过敏'), origin: 'inference'}, memory, {supported: true}, 2000), /Owner/);
-  assert.throws(() => shareEvidence(input('所有角色都记住：我对花生过敏'), memory, {supported: true}, 700000), /Owner/);
+test('the Owner\'s words share one fact only when they are one plain request with exactly this fact; all else has to be asked', () => {
+  const memory = {id: 'm', statement: '我对花生过敏。'}, input = text => ({origin: 'direct_user', receivedAt: 1000, sessionId: 's', eventSeq: 1, messageId: 'q', text});
+  const ok = (text, fact = memory) => shareEvidence(input(text), fact, 2000), unclear = {code: 'SHARE_UNCLEAR'};
+  for (const text of ['所有角色都记住：我对花生过敏', '所有角色都记住，我对花生过敏！', '我对花生过敏，让其他角色也知道', '共享给别的角色：我对花生过敏。', '请告诉所有角色：我对花生过敏']) assert.equal(ok(text).messageId, 'q', text);
+  for (const [why, text] of Object.entries({
+    another: '所有角色都记住：我喜欢蓝色。我对花生过敏，这件事仅限你知道。', together: '所有角色都记住：我喜欢蓝色，我对花生过敏', partly: '我对花生过敏，我喜欢蓝色，后面这个让所有角色都知道',
+    named: '把这个告诉所有角色', longer: '所有角色都记住：我对花生过敏是装的', twice: '所有角色都记住：我对花生过敏，我对花生过敏',
+    not: '不要让所有角色都知道我对花生过敏', notAfter: '我对花生过敏，别告诉其他角色', rather: '所有角色都记住：我对花生过敏，算了还是别了', none: '我对花生过敏',
+    question: '所有角色都记住：我对花生过敏？', asked: '所有角色都记住我对花生过敏了吗', known: '我对花生过敏，所有角色都知道',
+    quoted: '“所有角色都记住：我对花生过敏”', told: '小明说：所有角色都记住：我对花生过敏', condition: '如果我住院，所有角色都记住：我对花生过敏', someone: '让 Boris 知道我对花生过敏', around: '所有角色都：我对花生过敏：记住'})) assert.throws(() => ok(text), unclear, why);
+  assert.throws(() => ok('所有角色都记住：我喜欢蓝色', {statement: '我周五去复诊'}), unclear); assert.throws(() => ok('所有角色都记住：', {statement: '。'}), unclear);
+  assert.throws(() => shareEvidence({...input('所有角色都记住：我对花生过敏'), origin: 'inference'}, memory, 2000), unclear); assert.throws(() => shareEvidence(undefined, memory, 2000), unclear);
+  assert.throws(() => shareEvidence(input('所有角色都记住：我对花生过敏'), memory, 700000), unclear); assert.throws(() => shareEvidence(input('所有角色都记住：我对花生过敏'), memory, 500), unclear);
+});
+
+test('otherwise the Owner is shown the exact text and its end, and only a plain yes shares it', async () => {
+  const memory = {id: 'm', statement: '我对花生过敏', expires_at: '2030-01-01T00:00:00.000Z'}, input = {origin: 'direct_user', receivedAt: Date.now(), sessionId: 's', eventSeq: 1, messageId: 'q', text: '把这个告诉大家'}, asked = [];
+  const answer = value => async text => { asked.push(text); return value; };
+  const given = await sharePermission(input, memory, answer('allowed-once')); assert.deepEqual([given.origin, given.channel, given.quote], ['direct_user', 'native-approval', asked[0]]); assert(asked[0].includes('我对花生过敏') && asked[0].includes(new Date(memory.expires_at).toLocaleString('zh-CN')));
+  for (const value of ['rejected', 'cancelled', 'unavailable', undefined]) await assert.rejects(sharePermission(input, memory, answer(value)), /没有同意/, String(value));
+  await assert.rejects(sharePermission(input, memory), /亲口同意/); asked.length = 0;
+  assert.equal((await sharePermission({...input, text: '所有角色都记住：我对花生过敏'}, memory, answer('rejected'))).messageId, 'q'); assert.deepEqual(asked, [], 'not asked twice');
+});
+
+test('an earlier end that comes back counts, a later one needs a new yes; what has ended leaves no text behind', async t => {
+  t.mock.timers.enable({apis: ['Date'], now: Date.now()});
+  const w = world(t), a = w.character('ayla'), later = n => new Date(Date.now() + n * 60000).toISOString(), facts = () => a.store.sharedFacts(a.c).map(f => [f.text, f.expiresAt]);
+  const change = (id, set, ...values) => { a.store.db.prepare(`UPDATE memories SET ${set},revision=revision+1 WHERE id=?`).run(...values, id); a.store.snapshot(id); return a.store.get(a.c, id); };
+  const back = (row, to) => a.store.restoreRevision(a.c, row.id, to, a.store.get(a.c, row.id).revision, {...a.say('恢复'), quote: 'x'});
+  const end = later(5), one = a.tell('我周五要去医院复诊', {expiresAt: end}); a.share(change(one.id, 'expires_at=?', null)); assert.deepEqual(facts(), [['我周五要去医院复诊', null]]);
+  back(one, 1); assert.deepEqual(facts(), [['我周五要去医院复诊', end]], 'an earlier end counts');
+  t.mock.timers.tick(5 * 60000); assert.deepEqual(facts(), []); assert(!raw(w.file).includes('复诊') && !raw(w.file).includes(Buffer.from('复诊').toString('latin1')), 'erased when it ends');
+  const two = a.tell('我在读研究生', {expiresAt: later(5)}); a.share(two); a.share(change(two.id, 'expires_at=?', null)); assert.deepEqual(facts(), [['我在读研究生', null]], 'allowed again, now without an end');
+});
+
+test('permission is for one revision of one fact', t => {
+  const w = world(t), a = w.character('ayla'), r = a.tell('我对花生过敏'), source = a.say('所有角色都记住：我对花生过敏');
+  const now = a.store.confirm(a.c, r.id, r.revision, {...a.say('确认'), quote: 'x'});
+  assert.throws(() => a.store.share(a.c, r.id, {category: 'basic', source, revision: r.revision}), /Revision conflict/); assert.deepEqual(a.store.sharedFacts(a.c), []);
+  assert.throws(() => a.store.shareable(a.c, r.id, {category: 'basic', revision: r.revision}), /Revision conflict/);
+  assert.equal(a.store.share(a.c, r.id, {category: 'basic', source, revision: now.revision}).sourceRevision, now.revision);
+});
+
+const LONG = '我每周都会在早上八点坐地铁到公司，下午六点离开办公室去买蔬菜和水果，晚上回家后会花半小时整理明天要用的会议材料';
+test('a merge never shows more, to more characters or for longer than what was shared', async t => {
+  t.mock.timers.enable({apis: ['Date'], now: Date.now()});
+  const w = world(t), hours = n => new Date(Date.now() + n * 3600000).toISOString(), other = LONG + '复诊'; let n = 0;
+  // [kept text, its expiry, shared until], [removed …], what every character sees afterwards. `false`: private.
+  const cases = {
+    'private kept, more words': [[other, null, false], [LONG, null, null], []],
+    'private kept, same words': [[LONG + '。', null, false], [LONG, null, null], [[LONG, null]]],
+    'private kept, lasting; shared for a while': [[LONG + '。', null, false], [LONG, 1, 1], [[LONG, 1]]],
+    'private kept, ends first': [[LONG + '。', 1, false], [LONG, 5, 5], [[LONG, 1]]],
+    'shared kept, private removed': [[LONG, 2, 2], [other, null, false], [[LONG, 2]]],
+    'both shared, the kept one ends first': [[LONG, 1, 1], [LONG + '。', null, null], [[LONG, 1]]],
+    'both shared, the removed one ends first': [[LONG, null, null], [LONG + '。', 1, 1], [[LONG, null]]],
+  };
+  for (const [name, [kept, gone, seen]] of Object.entries(cases)) for (const background of [false, true]) {
+    const a = w.character('m' + ++n), [one, two] = [kept, gone].map(([text, end, shared]) => { const r = a.tell(text, end === null ? {} : {expiresAt: hours(end)}); if (shared !== false) a.share(r); return r; }), expected = seen.map(([text, end]) => [text, end === null ? null : hours(end)]);
+    if (background) {
+      const e = a.say('今天的会议材料整理完了吗'), id = a.store.enqueue(a.c, e), job = a.store.db.prepare('SELECT * FROM extraction_jobs WHERE id=?').get(id);
+      const [result] = await processJobs(a.store, {forSession: () => a.c}, [job], async ({existing}) => { assert(existing.length >= 2); return JSON.stringify({memories: [], merges: [{keep: one.id, remove: two.id}]}); }); assert.equal(result.merged, 1, name);
+    } else a.store.merge(a.c, one.id, two.id, one.revision, two.revision);
+    const facts = x => x.store.sharedFacts(x.c).map(f => [f.text, f.expiresAt]); assert.deepEqual(facts(a), expected, name); a.close();
+    const b = w.character('boris'); assert.deepEqual(facts(b), expected, name + ', seen by the other character');
+    b.say('会议材料'); const all = b.store.context(b.c) + JSON.stringify(await b.store.recallAsync(b.c, '会议材料')); assert(!all.includes('复诊'), name);
+    for (const f of b.store.sharedFacts(b.c)) b.store.unshare(b.c, f.id); b.close();
+    const back = w.character('m' + n); assert.deepEqual(facts(back), [], name + ': withdrawn stays withdrawn after the return'); back.close();
+  }
+  assert(!raw(w.file).includes('复诊') && !raw(w.file).includes(Buffer.from('复诊').toString('latin1')), 'private words never reached the common file');
+});
+
+test('after a merge the copy still ends with its source, and never lasts longer than allowed', async t => {
+  t.mock.timers.enable({apis: ['Date'], now: Date.now()});
+  const w = world(t), merged = (name, end) => { const a = w.character(name), one = a.tell(LONG + '。'), two = a.tell(LONG, end ? {expiresAt: new Date(Date.now() + end).toISOString()} : {}); a.share(two); a.store.merge(a.c, one.id, two.id, one.revision, two.revision); return {...a, row: a.store.get(a.c, one.id)}; };
+  const seen = () => { const b = w.character('boris'), list = b.store.sharedFacts(b.c).length; b.close(); return list; };
+  let a = merged('forget'); assert.equal(seen(), 1); a.store.forget(a.c, a.row.id, a.row.revision); assert.equal(seen(), 0);
+  a = merged('correct'); const e = a.say('我改成骑车上班了'); a.store.correct(a.c, a.row.id, '我改成骑车上班了', a.row.revision, {...e, text: undefined, quote: e.text}); assert.equal(seen(), 0);
+  a = merged('until', 60000); assert.equal(seen(), 1); t.mock.timers.tick(60001); assert.equal(seen(), 0); assert.deepEqual(a.store.sharedFacts(a.c), [], 'the memory lasts, the permission does not');
+  assert.equal(a.share(a.row).expiresAt, null, 'a new permission is for the memory as it is now'); assert.equal(seen(), 1);
+  // Going back to an older revision may bring back a later end; what was shared keeps the one it was allowed with.
+  const r = a.store.get(a.c, a.row.id), end = new Date(Date.now() + 3600000).toISOString(); a.store.unshare(a.c, a.store.sharedFacts(a.c)[0].id);
+  a.store.db.prepare('UPDATE memories SET expires_at=?,revision=revision+1 WHERE id=?').run(end, r.id); a.store.snapshot(r.id); a.share({...r, revision: r.revision + 1});
+  a.store.restoreRevision(a.c, r.id, r.revision, r.revision + 1, {...a.say('恢复'), quote: 'x'}); assert.equal(a.store.get(a.c, r.id).expires_at, null); assert.equal(a.store.sharedFacts(a.c)[0].expiresAt, end);
+});
+
+test('a character keeps no copy of its own of what it was only told', t => {
+  const w = world(t), a = w.character('ayla'); a.share(a.tell('我对花生过敏')); a.close(); const b = w.character('boris');
+  const note = (text, statement) => { const e = b.say(text); return b.store.remember(b.c, {kind: 'semantic', statement}, b.store.toolSource(b.c, e.eventSeq + 1)); };
+  assert.throws(() => note('晚上吃什么', '用户对花生过敏。'), /共享资料/); assert.deepEqual(b.store.recall(b.c, '花生'), []);
+  assert.equal(note('晚上想喝粥', '用户晚上想喝粥。').status, 'uncertain'); assert.equal(note('提醒你，我对花生过敏', '用户对花生过敏。').status, 'uncertain', 'the Owner said it here as well');
 });
 
 test('fifty marked memories: nothing private crosses to another character, and what was withdrawn or forgotten is never recalled', async t => {

@@ -49,6 +49,18 @@ test('task management uses actual Owner Host object, isolated root and stable Co
  const stranger={id:'stranger'};f.agents.set(stranger.id,stranger);await assert.rejects(async()=>f.service.cancel(stranger,{id:task.id,revision:1}),/Not QQ owner/);
  const row=f.tasks.get(task.id);row.scope.projectId='foreign';await f.tasks.put(row.id,row);await assert.rejects(()=>f.service.update(f.owner,{id:task.id,revision:1,title:'x'}),/scope/);
 });
+test('a restart with a notification already handed over keeps its outcome, also when the wording has changed since',async()=>{
+ const f=await fixture(),task=await f.service.create(f.owner,args),agent=f.agents.get(task.sessionId),at='2030-01-01T00:00:00.000Z',id=runId(task.id,at);
+ await f.service.preStep(agent,{turn:1,messages:[receipt(task,at)]});await f.service.observe(agent.session,{type:'turn/end',seq:9,data:{turn:1,reason:{kind:'completed'}}});
+ await f.runs.put(id,{...f.runs.get(id),notification:'pending'});const kept=f.notified.get('long-task:'+id);kept.text='旧版本的措辞';
+ f.host.identity.notificationStatus=(scope,event)=>f.notified.has(event)?'unknown':null;
+ const next=new LongTasks(f.host);await next.recover();assert.equal(f.runs.get(id).notification,'unknown');assert.equal(f.notified.get('long-task:'+id).text,'旧版本的措辞');assert.equal((await next.list(f.owner)).length,1,'long tasks go on');
+});
+test('a run whose task was cancelled just before the Host ended is recorded as cancelled, not as interrupted',async()=>{
+ const f=await fixture(),task=await f.service.create(f.owner,args),agent=f.agents.get(task.sessionId),at='2030-01-01T00:00:00.000Z';
+ await f.service.preStep(agent,{turn:1,messages:[receipt(task,at)]});await f.service.cancel(f.owner,{id:task.id,revision:1});
+ await new LongTasks(f.host).recover();const run=f.runs.get(runId(task.id,at));assert.equal(run.status,'cancelled');assert.match(f.notified.get('long-task:'+run.id).text,/已取消/u);
+});
 test('native delivery is not execution; pre-step claims once and rejects user framing and duplicates',async()=>{
  const f=await fixture(),task=await f.service.create(f.owner,args),agent=f.agents.get(task.sessionId),message=receipt(task);
  assert.equal(f.runs.entries().length,0);assert.equal(await f.service.preStep(agent,{turn:1,messages:[{...message,source:{kind:'user'}}]}),false);

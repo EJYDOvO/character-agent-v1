@@ -56,7 +56,7 @@ async function main(){
  {id:'qq-remote-ops',name:'dsh-remote-ops-local',config:{root:install.replaceAll('\\','/')}},
  {id:'im-qqbot',name:'dsh-character-qq-adapter',config:{preset:settings.presetId,access:{c2cMode:'allowlist',c2cAllow:[],groupMode:'disabled',groupAllow:[]},...roleHost?.qq}},
  {id:'character-console',name:'dsh-character-console',config:{directory:settings.dataDirectory,...(manager?{root:manager.root}:{}),rolePresets:roleHost?roleHost.characterIdentity.roles.presets:[]}},
- {id:'character-attention',name:'dsh-character-attention',config:{directory:settings.dataDirectory,...(manager?{compiledFile:current+'/compiled.json'}:{persona:{prefix:card.prefix,suffix:card.suffix??'',reminder:card.reminder??''}})}},
+ {id:'character-attention',name:'dsh-character-attention',config:{directory:settings.dataDirectory,...(manager?{compiledFile:current+'/compiled.json',contactTimes:manager.root+'/account/attention-contacts.json'}:{persona:{prefix:card.prefix,suffix:card.suffix??'',reminder:card.reminder??''}})}},
  // Folder grants never reach the installation, this source, the skills or the card.
  {id:'character-work',name:'dsh-character-work',config:{directory:settings.dataDirectory,protect:[install,root,settings.skillsDirectory,...(manager?[]:[settings.card.cardPath,settings.card.systemRulesPath,settings.card.reminderPath])].filter(Boolean)}},
  ...(manager?[{id:'character-manager',name:'dsh-character-manager',config:{root:manager.root,maintenanceDirectory:manager.root+'/maintenance',featuresFile:install.replaceAll('\\','/')+'/maintenance/features.json',profileFile:manager.root+'/profiles/desktop/cordis.patch.yml'}}]:[]),...workerIds.filter(id=>!externalIds.has(id)).map(workerPreset),executorPreset(),...presets];

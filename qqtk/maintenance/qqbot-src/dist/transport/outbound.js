@@ -62,6 +62,7 @@ class OutboundRouter {
         // Trusted identity of the native event behind each logical message: its
         // durable Session sequence and Turn. A repeated event keeps the same seq.
         const origin = { seq: raw.seq, turn: raw.data?.turn };
+        const step = raw.data?.step;
         switch (event.type) {
             case 'assistant/chunk':
                 // Not a settlement: the reply is sent only from its settled
@@ -81,7 +82,7 @@ class OutboundRouter {
                 this.onToolCall(event);
                 break;
             case 'tool/result':
-                this.onToolResult(record, event, origin);
+                this.onToolResult(record, event, origin, step);
                 break;
             case 'turn/end':
                 this.onTurnEnd(session.header.id, record, event, origin);
@@ -105,12 +106,12 @@ class OutboundRouter {
         this.toolCalls.set(event.callId, { name: event.name, args: event.arguments });
     }
     /** 工具结果：成功结果按开关；错误先记下，本轮结束仍未做成才说明 */
-    onToolResult(record, event, origin) {
+    onToolResult(record, event, origin, step) {
         const call = this.toolCalls.get(event.callId);
         this.toolCalls.delete(event.callId);
         if (call === undefined)
             return;
-        this.trackFailure(record, call, event, origin);
+        this.trackFailure(record, call, event, origin, step);
         if (event.error !== undefined || !this.config.showToolResults)
             return;
         const text = formatToolResult(call.name, call.args, event.raw, this.toolsRegistry, record.agent);
@@ -118,8 +119,8 @@ class OutboundRouter {
             return;
         void this.send(record, text, 'sendToolResult', { ...origin, kind: 'tool' });
     }
-    /** A later success of the same work settles its failure; a refusal without an error object settles nothing. */
-    trackFailure(record, call, event, origin) {
+    /** A success of the same work in a later step settles its failure: calls of one step were asked for together, so none of them is a second try. A refusal without an error object settles nothing. */
+    trackFailure(record, call, event, origin, step) {
         let state = this.failures.get(record.sessionId);
         if (state === undefined || state.turn !== origin.turn)
             this.failures.set(record.sessionId, state = { turn: origin.turn, open: new Map() });
@@ -127,8 +128,8 @@ class OutboundRouter {
         const key = file === undefined ? call.name : `file:${file}`;
         const message = event.raw?.message;
         if (event.error !== undefined)
-            state.open.set(key, { name: call.name, file, code: event.error?.code });
-        else if (message?.isError !== true && message?.content?.[0]?.isError !== true)
+            state.open.set(key, { name: call.name, file, code: event.error?.code, step });
+        else if (message?.isError !== true && message?.content?.[0]?.isError !== true && (step === undefined || state.open.get(key)?.step !== step))
             state.open.delete(key);
     }
     /** What this Turn left undone, as one message. Nothing for a Turn the user stopped. */

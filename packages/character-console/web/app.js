@@ -12,10 +12,10 @@ const RUN = {running: '运行中', completed: '已完成', failed: '失败', int
 const INTENT = {pending: '等待', sending: '正在发', sent: '已经问过你', not_sent: 'QQ 没有接受', fired: '当时会联系你', dropped: '已放弃', cancelled: '已取消', expired: '已过期'};
 const HANDED = {running: '进行中', finished: '已结束', failed: '失败', cancelled: '已停止', interrupted: '已中断'};
 const RUNS = {background: '后台任务', executor: '执行者'};
-const CHECKED = {passed: '核对通过', failed: '核对未通过'};
+const CHECKED = {passed: '核对通过', failed: '核对未通过'}, ACCEPTED = {passed: '你已验收通过', failed: '你判定未通过'};
 const MODE = {silent: '静默：不主动联系', low: '低频：每天最多 1 次', natural: '自然：每天最多 2 次', active: '活跃：每天最多 4 次', custom: '自定义'};
 const TOPICS = {off: '不找，只问记下的事', think: '偶尔想一个，不联网', search: '偶尔想一个，可以搜索公开网页'}, LOOKED = {topic: '想到一个话题', none: '没有合适的', failed: '没有成功'};
-const WHY = {silent: '现在是静默', busy: '它正在忙', model_later: '它想晚点再问', model_failed: '模型没有给出答案，稍后再试', not_delivered: '当时发不出去，稍后再试', platform_refused: 'QQ 最近没有接受主动消息，停一天', quiet_hours: '在休息时段', recent_conversation: '刚聊过', unanswered: '前几次还没有回应', daily_limit: '当天次数已满', min_interval: '离上次太近'};
+const WHY = {silent: '现在是静默', topics_off: '已设为不自己找话题', busy: '它正在忙', model_later: '它想晚点再问', model_failed: '模型没有给出答案，稍后再试', not_delivered: '当时发不出去，稍后再试', platform_refused: 'QQ 最近没有接受主动消息，停一天', quiet_hours: '在休息时段', recent_conversation: '刚聊过', unanswered: '前几次还没有回应', daily_limit: '当天次数已满', min_interval: '离上次太近'};
 const USE = {chat: '聊天', task: '长期任务', visitor: '其他账号', other: '未归属'};
 const PURPOSE = {'memory-extraction': '记忆整理', 'memory-consolidation': '记忆整理', 'attention-contact': '主动联系', 'attention-topic': '自己找话题', 'interaction-hang-on': '提示和插话判断', 'interaction-judge': '提示和插话判断'};
 const LAYERS = [['l1', 'L1 经历'], ['l2', 'L2 长期'], ['l3', 'L3 核心']];
@@ -152,7 +152,7 @@ export function start({document, fetch, setInterval, clearInterval}) {
     const handed = list.tasks.length > 0 && [el('h2', {}, '交给执行者的事'), list.tasks.map(task => {
       const box = el('div', {});
       return el('article', {class: 'item'}, el('div', {class: 'row'}, el('h3', {}, task.title), el('span', {class: 'tag'}, word(HANDED, task.status))), el('p', {class: 'text'}, task.output),
-        el('div', {class: 'row'}, muted(task.endedAt ? `${time(task.endedAt)} 结束${task.files === null ? '，没有产物清单' : `，改动 ${task.files} 个文件`}${task.verification ? ' · ' + word(CHECKED, task.verification.outcome) : ''}` : `${time(task.startedAt)} 开始`),
+        el('div', {class: 'row'}, muted(task.endedAt ? `${time(task.endedAt)} 结束${task.files === null ? '，没有产物清单' : `，改动 ${task.files} 个文件`}${task.verification ? ' · ' + word(task.verification.by === 'owner' ? ACCEPTED : CHECKED, task.verification.outcome) : task.status === 'finished' ? ' · 还没有核对' : ''}` : `${time(task.startedAt)} 开始`),
           task.status === 'running' && button('停止', () => askThen(box, '停止后，已经写好的文件会留下。', [['确定停止', 'cancel', {id: task.id}]], {path: WORK, view: 'tasks'}))), box);
     })];
     return [handed, el('h2', {}, '可写文件夹'),

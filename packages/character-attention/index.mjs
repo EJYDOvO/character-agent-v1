@@ -3,6 +3,7 @@
 // operations. The model's tool is a Preset plugin of its own (tools.mjs).
 import fs from 'node:fs';
 import path from 'node:path';
+import {ContactTimes} from './contact-times.mjs';
 import {Intents} from './intents.mjs';
 import {AttentionService, RULES} from './service.mjs';
 import {decider, transcript} from './contact.mjs';
@@ -25,12 +26,13 @@ export function rulesOf(changes = {}) {
 
 /**
  * @param {object} ctx
- * @param {{directory: string, rules?: object, persona?: {prefix?: string, suffix?: string, reminder?: string}, compiledFile?: string}} config
- *   directory: data of the running character; persona: its text, or compiledFile: where the character manager keeps it
+ * @param {{directory: string, rules?: object, persona?: {prefix?: string, suffix?: string, reminder?: string}, compiledFile?: string, contactTimes?: string}} config
+ *   directory: data of the running character; contactTimes: file shared by the characters of the Owner; persona: its text, or compiledFile: where the character manager keeps it
  */
 export function apply(ctx, config = {}) {
-  const {directory} = config;
-  if (typeof directory !== 'string' || !path.isAbsolute(directory)) throw Error('Invalid character attention option: directory');
+  const {directory, contactTimes} = config, absolute = value => typeof value === 'string' && path.isAbsolute(value);
+  if (!absolute(directory)) throw Error('Invalid character attention option: directory');
+  if (contactTimes !== undefined && !absolute(contactTimes)) throw Error('Invalid character attention option: contactTimes');
   const {characterId} = JSON.parse(fs.readFileSync(path.join(directory, 'binding.json'), 'utf8').replace(/^\uFEFF/, ''));
   if (typeof characterId !== 'string' || !characterId) throw Error('The character binding names no character');
   const identity = ctx.get('characterIdentity');
@@ -56,15 +58,15 @@ export function apply(ctx, config = {}) {
     },
   };
   const explore = explorer({...model,
-    work: () => (ctx.get('characterWork')?.tasks.list() ?? []).filter(t => t.status === 'finished').slice(-5).map(t => t.title),
+    work: () => (ctx.get('characterWork')?.tasks.list() ?? []).filter(t => t.status === 'finished' && t.verification?.outcome !== 'failed').slice(-5).map(t => t.title),
     search: async (request, signal) => { const web = ctx.get('web'); if (!web) throw Error('No web service'); return web.search(request, signal); },
   });
-  const service = new AttentionService({intents, identity, explore, decide: decider(model), rules: {...config.rules, timeZone}, open: allowed => (port = identity.proactive(allowed)), busy: () => live()?.status === 'running'});
+  const service = new AttentionService({intents, times: contactTimes && new ContactTimes({file: contactTimes, characterId}), identity, explore, decide: decider(model), rules: {...config.rules, timeZone}, open: allowed => (port = identity.proactive(allowed)), busy: () => live()?.status === 'running'});
   // A program check once a minute, no Schedule entry; a model is asked only when the
   // rules allow a contact. Times are stored, so what came due while the Host was off
   // is looked at when it starts.
   const check = () => void service.check().catch(() => ctx.logger?.warn('Attention check failed; tried again in a minute'));
-  ctx.effect(() => identity.onIngress((_trusted, input) => service.heard(input.receivedAt)));
+  ctx.effect(() => identity.onOwnerInput(time => service.heard(time)));
   ctx.effect(() => { check(); const timer = setInterval(check, CHECK_MS); return () => { clearInterval(timer); service.close(); }; });
   ctx.provide('characterAttention', service);
 

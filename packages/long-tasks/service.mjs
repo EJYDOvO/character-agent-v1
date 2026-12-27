@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {KEPT,PAGE,SUPPLEMENTS,SUPPLEMENT_LENGTH,SUPPLEMENT_PREFIX,changeSelector,closeSupplements,deliveredRevision,instruction,nativeTiming,occurrences,ownsTarget,pendingMessageIds,perRun,reply,runId,taskTarget,timingSelector} from './state.mjs';
-import {FIRST_REPORT_MS,REPORT_INTERVAL_MS,activityText,emptyActivity,foldActivity,reportDue,reportMarker,unreported} from './activity.mjs';
+import {FIRST_REPORT_MS,REPORT_INTERVAL_MS,activityText,emptyActivity,foldActivity,reportDue,reportMarker,toolResults,unreported} from './activity.mjs';
 const terminal=new Set(['completed','failed','interrupted','cancelled','needs_review']);
 // Instructions rebound by the pre-0.2.2 overdue recovery carry this suffix in
 // retained Schedule rows. Historical data only; nothing writes it any more.
@@ -154,9 +154,10 @@ export class LongTasks {
  });}
  async replyOf(run){
   const kept=run.result??'';if(run.executed===false)return {full:kept,shortened:false};
-  try{return {full:reply(this.h.agents.get(run.sessionId)?.session.snapshotEvents?.()??(await this.h.load(run.sessionId)).events??[],run)||kept,shortened:false};}
+  try{return {full:reply(await this.eventsOf(run),run)||kept,shortened:false};}
   catch{return {full:kept,shortened:(run.resultLength??kept.length)>=KEPT};}
  }
+ async eventsOf(run){return this.h.agents.get(run.sessionId)?.session.snapshotEvents?.()??(await this.h.load(run.sessionId)).events??[];}
  // The Owner's run by its own id; undefined when no task of this scope has it.
  ownRun(agent,runId){
   const scope=this.owner(agent),run=typeof runId==='string'?this.h.runs.get(runId):undefined,task=run&&this.h.tasks.get(run.taskId);
@@ -166,7 +167,14 @@ export class LongTasks {
  async reviewable(agent,runId){await this.ready;return this.serial(async()=>{
   const own=this.ownRun(agent,runId);if(!own)return undefined;
   if(own.run.status!=='completed')throw Error('Only a run that went through can be checked');
-  return {title:own.run.title??own.task.title,texts:[(await this.replyOf(own.run)).full]};
+  let records=[];try{records=toolResults(await this.eventsOf(own.run),own.run);}catch{/* the Session is gone: nothing left to check against */}
+  return {title:own.run.title??own.task.title,endedAt:own.run.endedAt,report:(await this.replyOf(own.run)).full,records,verification:own.run.verification};
+ });}
+ /** Runs that went through since then and that nobody has judged. */
+ async unreviewed(agent,since){await this.ready;return this.serial(()=>{
+  const scope=this.owner(agent);
+  return [...this.h.runs.entries()].flatMap(([,run])=>{const task=this.h.tasks.get(run.taskId);
+   return task&&SCOPE_KEYS.every(k=>task.scope[k]===scope[k])&&run.status==='completed'&&!run.verification&&Date.parse(run.endedAt)>=since?[{id:run.id,title:run.title??task.title,endedAt:run.endedAt}]:[];});
  });}
  async setVerification(agent,runId,verification){await this.ready;return this.serial(async()=>{
   const own=this.ownRun(agent,runId);if(!own)throw Error('Run not found');
@@ -375,7 +383,9 @@ export class LongTasks {
   const unexecuted=run.executed!==false?undefined:run.status==='cancelled'?'已取消（本次触发尚未开始执行）':run.review==='session_budget'?`未执行：本次 Host 运行中的任务 Session 已达上限（${this.runSessionBudget}），Host 重启前本任务后续触发都不会执行，也不再逐次通知`:UNEXECUTED[run.review??run.reason]??'未执行，待检查';
   const labels={completed:'本轮执行结束（不等同于目标已独立验收）',needs_review:run.review==='no_result'?'执行结束，但没有可用的最终回复，待检查':'执行结束，工具报告异常，待检查',failed:'执行失败',interrupted:'执行中断，未自动重放',cancelled:'已取消'};
   const late=run.supplements?.filter(s=>s.state==='missed').length,notes=(late?`\n（有 ${late} 条补充没有赶上，本轮未处理）`:'')+(run.resultLength>KEPT?`\n（以上是开头部分，完整结果共 ${run.resultLength} 字，需要时可以让我取出来）`:'');
-  const result=await this.h.identity.notifyConversation(task.scope,{eventId:'long-task:'+run.id,kind,text:`[长期任务] ${run.title??task.title}\n${unexecuted??labels[run.status]}\n${run.result??''}`.slice(0,2900-notes.length)+notes});
+  // Handed over before a restart: its row stays as it is, also when this version would word it differently.
+  const eventId='long-task:'+run.id,earlier=this.h.identity.notificationStatus?.(task.scope,eventId);
+  const result=earlier?{status:earlier}:await this.h.identity.notifyConversation(task.scope,{eventId,kind,text:`[长期任务] ${run.title??task.title}\n${unexecuted??labels[run.status]}\n${run.result??''}`.slice(0,2900-notes.length)+notes});
   await this.h.runs.put(run.id,{...run,notification:result.status});
  }
  // DSH 0.2.2 view(): the entry, or a miss with `code`.
@@ -427,7 +437,7 @@ export class LongTasks {
    if(run.status==='running'){
     // The run's own Session: its per-run Session, or the historical task root.
     const log=await this.h.load(run.sessionId),end=(log.events??[]).find(e=>e.type==='turn/end'&&e.data.turn===run.turn);
-    const next={...run,...closeSupplements(run),status:end?.data.reason?.kind==='completed'?'needs_review':'interrupted',reason:'restart_recovery',endedAt:new Date().toISOString(),notification:'pending'};await this.h.runs.put(run.id,next);await this.notify(task,next);
+    const next={...run,...closeSupplements(run),status:task.state==='cancelled'?'cancelled':end?.data.reason?.kind==='completed'?'needs_review':'interrupted',reason:'restart_recovery',endedAt:new Date().toISOString(),notification:'pending'};await this.h.runs.put(run.id,next);await this.notify(task,next);
    }else if(run.notification==='pending')await this.notify(task,run);
   }
   if(orphans)this.h.warn?.(`${orphans} long task run(s) have no task in the ledger; left for inspection`);

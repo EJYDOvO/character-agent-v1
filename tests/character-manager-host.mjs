@@ -86,7 +86,7 @@ export function apply(ctx,config){
    const tool=async(name,args)=>{const {agent}=record('mock-owner');return JSON.parse(await ctx.tools.get('character_'+name,agent).execute(args,{agent,signal:AbortSignal.timeout(5000)}));};
 
    // Folder grants: real tool calls in real turns, the native approval and the native sandbox.
-   const approvals=[];ctx.on('approval/request',(req,next)=>{if(req.toolName!=='work_grant')return next();approvals.push(req.reason);return Promise.resolve('allowed-once');},{prepend:true});
+   const approvals=[],shares=[];let shareAnswer='rejected';ctx.on('approval/request',(req,next)=>{if(req.toolName==='character_share'){shares.push(req.reason);return Promise.resolve(shareAnswer);}if(req.toolName!=='work_grant')return next();approvals.push(req.reason);return Promise.resolve('allowed-once');},{prepend:true});
    const use=async(name,args)=>{const id=`call-${phase}-${++n}`;await say('mock-owner',`CALL ${id} ${JSON.stringify({name,args})}`);
     const event=record('mock-owner').agent.session.snapshotEvents().find(e=>e.type==='tool/result'&&JSON.stringify(e.data).includes(id));assert(event,name+' answered');return JSON.stringify(event.data);};
    const {granted,other}=config.outside;
@@ -167,12 +167,12 @@ export function apply(ctx,config){
     const trusted=identity.forSession(ownerSession);
     memory.remember(trusted,{kind:'semantic',statement:MEMORY},{sessionId:ownerSession,eventSeq:1,messageId:'character-manager-memory',origin:'direct_user',quote:MEMORY});
     assert(JSON.stringify(memory.recall(identity.forSession(ownerSession),'A_PRIVATE_MEMORY_MARK')).includes('A_PRIVATE_MEMORY_MARK'),'A recalls its own memory');
-    // Shared facts: refused until the Owner says it, then given to every character.
-    await say('mock-owner','记一下 '+WITHDRAWN);const kept=await tool('remember',{kind:'semantic',statement:WITHDRAWN});
-    await assert.rejects(()=>tool('share',{id:kept.id,category:'basic'}),/所有角色都记住/);
-    await say('mock-owner','所有角色都记住：'+WITHDRAWN);await tool('share',{id:kept.id,category:'basic'});
-    await say('mock-owner','所有角色都记住：'+SHARED);await tool('share',{id:(await tool('remember',{kind:'semantic',statement:SHARED})).id,category:'basic'});
-    scenario('share','A shares two facts through its tools, only after the Owner asked for it');
+    // Shared facts: the Owner sees the exact text in a native approval, or has sent exactly that request.
+    await say('mock-owner','所有角色都记住我喜欢蓝色。还有 '+WITHDRAWN);const kept=await tool('remember',{kind:'semantic',statement:WITHDRAWN}),shareOne=row=>use('character_share',{id:row.id,revision:row.revision,category:'basic'}),given=()=>memory.sharedFacts(identity.forSession(ownerSession)).map(f=>f.text);
+    assert.match(await shareOne(kept),/没有同意/);assert.equal(shares.length,1);assert(shares[0].includes(WITHDRAWN)&&!shares[0].includes('蓝色'));assert.deepEqual(given(),[],'refused: nothing is shared');
+    shareAnswer='allowed-once';assert.match(await shareOne(kept),/shared:/);assert.deepEqual([shares.length,given()],[2,[WITHDRAWN]]);
+    await say('mock-owner','所有角色都记住：'+SHARED);await tool('share',{...await tool('remember',{kind:'semantic',statement:SHARED}).then(({id,revision})=>({id,revision})),category:'basic'});assert.equal(shares.length,2,'the exact request is not asked about again');
+    scenario('share','A shares two facts: one after a native approval that shows its text (a refusal shares nothing), one on the Owner\'s exact request');
     assert.equal(await canWrite('before',granted),false,'control: refused before the grant');assert.equal(approvals.length,0);
     assert.match(await use('write',{file_path:granted+'/escalated.txt',content:'x',sandbox_permissions:'danger-full-access',justification:'gate'}),/work_grant/);assert.equal(approvals.length,0,'full access is not even asked for');assert(!fs.existsSync(granted+'/escalated.txt'));
     assert.match(await use('work_grant',{purpose:'门禁',folders:[config.data]}),/cannot be granted/);assert.equal(approvals.length,0,'the installation cannot even be asked for');

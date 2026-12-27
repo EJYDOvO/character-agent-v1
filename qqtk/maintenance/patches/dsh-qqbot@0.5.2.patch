@@ -2749,7 +2749,7 @@ index cc39029..2706c8d 100644
 \ No newline at end of file
 +//# sourceMappingURL=config.js.map
 diff --git a/dist/transport/outbound.js b/dist/transport/outbound.js
-index f50e4b2..d7ef3aa 100644
+index f50e4b2..dfdf22a 100644
 --- a/dist/transport/outbound.js
 +++ b/dist/transport/outbound.js
 @@ -1,15 +1,44 @@
@@ -2800,13 +2800,14 @@ index f50e4b2..d7ef3aa 100644
      manager;
      bot;
      config;
-@@ -30,47 +59,37 @@ class OutboundRouter {
+@@ -30,47 +59,38 @@ class OutboundRouter {
          const record = this.manager.findBySessionId(session.header.id);
          if (record === undefined)
              return;
 +        // Trusted identity of the native event behind each logical message: its
 +        // durable Session sequence and Turn. A repeated event keeps the same seq.
 +        const origin = { seq: raw.seq, turn: raw.data?.turn };
++        const step = raw.data?.step;
          switch (event.type) {
              case 'assistant/chunk':
 -                this.onChunk(session.header.id, record, event);
@@ -2829,7 +2830,7 @@ index f50e4b2..d7ef3aa 100644
                  break;
              case 'tool/result':
 -                this.onToolResult(record, event);
-+                this.onToolResult(record, event, origin);
++                this.onToolResult(record, event, origin, step);
                  break;
              case 'turn/end':
 -                this.onTurnEnd(session.header.id, record, event);
@@ -2865,7 +2866,7 @@ index f50e4b2..d7ef3aa 100644
          const textParts = [];
          for (const block of event.content) {
              if (block.type === 'text' && block.text)
-@@ -79,55 +98,60 @@ class OutboundRouter {
+@@ -79,55 +99,60 @@ class OutboundRouter {
          const fullText = textParts.join('\n');
          if (!fullText.trim())
              return;
@@ -2880,13 +2881,13 @@ index f50e4b2..d7ef3aa 100644
 -    /** 工具结果：错误始终发送，成功结果按开关 */
 -    onToolResult(record, event) {
 +    /** 工具结果：成功结果按开关；错误先记下，本轮结束仍未做成才说明 */
-+    onToolResult(record, event, origin) {
++    onToolResult(record, event, origin, step) {
          const call = this.toolCalls.get(event.callId);
          this.toolCalls.delete(event.callId);
          if (call === undefined)
              return;
 -        if (event.error === undefined && !this.config.showToolResults)
-+        this.trackFailure(record, call, event, origin);
++        this.trackFailure(record, call, event, origin, step);
 +        if (event.error !== undefined || !this.config.showToolResults)
              return;
          const text = formatToolResult(call.name, call.args, event.raw, this.toolsRegistry, record.agent);
@@ -2907,8 +2908,8 @@ index f50e4b2..d7ef3aa 100644
 -            }
 -            this.buffers.delete(sessionId);
 -        }
-+    /** A later success of the same work settles its failure; a refusal without an error object settles nothing. */
-+    trackFailure(record, call, event, origin) {
++    /** A success of the same work in a later step settles its failure: calls of one step were asked for together, so none of them is a second try. A refusal without an error object settles nothing. */
++    trackFailure(record, call, event, origin, step) {
 +        let state = this.failures.get(record.sessionId);
 +        if (state === undefined || state.turn !== origin.turn)
 +            this.failures.set(record.sessionId, state = { turn: origin.turn, open: new Map() });
@@ -2916,8 +2917,8 @@ index f50e4b2..d7ef3aa 100644
 +        const key = file === undefined ? call.name : `file:${file}`;
 +        const message = event.raw?.message;
 +        if (event.error !== undefined)
-+            state.open.set(key, { name: call.name, file, code: event.error?.code });
-+        else if (message?.isError !== true && message?.content?.[0]?.isError !== true)
++            state.open.set(key, { name: call.name, file, code: event.error?.code, step });
++        else if (message?.isError !== true && message?.content?.[0]?.isError !== true && (step === undefined || state.open.get(key)?.step !== step))
 +            state.open.delete(key);
 +    }
 +    /** What this Turn left undone, as one message. Nothing for a Turn the user stopped. */
@@ -2957,7 +2958,7 @@ index f50e4b2..d7ef3aa 100644
      }
  }
  /**
-@@ -140,4 +164,4 @@ export function createOutboundHandler(manager, bot, config, logger, toolsRegistr
+@@ -140,4 +165,4 @@ export function createOutboundHandler(manager, bot, config, logger, toolsRegistr
      const router = new OutboundRouter(manager, bot, config, logger, toolsRegistry);
      return (session, event) => router.route(session, event);
  }

@@ -179,8 +179,8 @@ export function apply(ctx,config){
       assert.equal(a.session.snapshotEvents().filter(e=>e.type==='user/message'&&(e.data?.message??e.data)?.source?.kind==='schedule').length,1,'one occurrence per Session, no earlier run history');}
      const row=await ctx.schedule.view({id:twice.scheduleId});assert.equal(row.target.kind,'new');assert(sessions.includes(row.lastDelivery.targetSessionId),'native lastDelivery names the run Session');
      assert.equal(deliveries.filter(d=>d.text.startsWith('[长期任务] Per-run periodic')).length,2,'one result notification per run');
-     const [first]=runs,{title,texts}=await ctx.longTasks.reviewable(record.agent,first.id);assert.equal(title,'Per-run periodic');assert(texts[0].length>0);
-     await ctx.longTasks.setVerification(record.agent,first.id,{outcome:'passed',by:'character',evidence:texts[0].slice(0,20),at:new Date().toISOString()});
+     const [first]=runs,{title,report:words,records}=await ctx.longTasks.reviewable(record.agent,first.id);assert.equal(title,'Per-run periodic');assert(words.length>0);assert(Array.isArray(records)&&!records.includes(words),'what the run says is kept apart from what the Host recorded');
+     await ctx.longTasks.setVerification(record.agent,first.id,{outcome:'passed',by:'character',evidence:words.slice(0,20),at:new Date().toISOString()});
      assert.equal((await ctx.longTasks.result(record.agent,{id:twice.id,run_id:first.id})).goalVerification,'passed','a checked run says so');
      await ctx.longTasks.cancel(record.agent,{id:twice.id,revision:1});
      report.checks.push('C1 per-run Sessions: native target new creates a fresh long-task Session per occurrence (run-now + timed), two Runs settle and notify independently; no QQ history, Memory identity or extra tools');}

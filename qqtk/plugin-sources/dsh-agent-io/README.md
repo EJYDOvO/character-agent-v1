@@ -227,7 +227,7 @@ message: {
 
 - 接线：Gateway 启动时为该应用 `openConversation({platform: 'qq-official', accountId: <APP_ID>, manager, scopes: {direct: 'c2c', group: 'group'}, admits: 访问配置})`，入站与出站共用；Session Key 仍为 `qqbot:<appId>:<scope>:<peer>`。
 - 目标：首片及每个后续分片前由共享 `route` 复核：对端仍被该 Gateway 的访问配置（`c2cMode/c2cAllow`、`groupMode/groupAllow`，规则同 SDK accessPolicy）准入，否则 `unauthorized`；`origin.sessionId` 必须等于 Manager 当前记录的 Session，且 `manager.isCurrentSession(record)` 为真（记录仍是映射项、Session 仍为当前、原生 Agent 仍在），否则 `stale`。QQ 的 `check` 再要求记录的回复目标仍指向同一 Conversation。Manager 不提供 `isCurrentSession` 时接线拒绝创建。只比较 Host 填写的证据，不信任模型 ID、Owner 声明或 platformData。
-- 工具错误不逐次发送：同一工具（写文件按目标文件）在本轮后来成功就不提，本轮结束仍未做成才用中文合并说明一次，`/stop` 打断的不说明。
+- 工具错误不逐次发送：同一工具（写文件按目标文件）在本轮后面的步骤里成功就不提（同一步里一起发出的调用互不算重试），本轮结束仍未做成才用中文合并说明一次，`/stop` 打断的不说明。
 - 稳定 ID 与取消（Gateway 侧）：普通回复、工具失败说明、轮次错误各自用 `qq:<Session ID>:<原生事件 seq>:<assistant|tool|turn-error>`；每条消息带所属原生 Turn 的 `AbortSignal`（Iteration 05：仍在 I/O 中的提交持有该 Turn 控制器的租约，容量上限——每 Session 8 个、全局 256 个 Session——只淘汰空闲控制器，所以 `/stop` 总能取消排队中的旧 Turn 输出；正常结束的空闲控制器在 `turn/end` 即释放，中止的留作墓碑以拒绝迟到输出；没有 Turn 的输出共用一个 Session 控制器，`/stop` 后换新；Session 释放（轮换、移除、销毁）与 Gateway 关闭时中止并清理，被持有的数量受 I/O 队列上限约束；刚创建、尚未取得租约的控制器也不会被容量淘汰）。`/stop`、以 `aborted`/`interrupted` 结束的 Turn 会取消该 Session 尚未交给 QQ 的输出，含该 Turn 的迟到输出；因取消而结算的半截回复（`interrupted: true`）及取消后的缓冲不发送。已交给 QQ 的分片不撤回。旧配置项 `streaming` 已停用：普通回复不再打开 SDK 流式消息，整条回复在 settlement 后作为一条逻辑消息发送。正文只取结算的 `assistant/message` 文本块（DSH 0.2.1-rc.2/rc.3 的增量只在 `agent/assistant-stream` 上，不作为 `session/event` 发出）；即使收到 `assistant/chunk` 也不累积、不在 `turn/end` 补发，被放弃的尝试或未结算的增量不会发送。
 - 回复目标与被动回复限额：复用 Gateway 现有 Sender（同一 msg_id 4 次被动回复，超限/过期降级主动推送；诊断记录照旧）。
 - 分片：原 Markdown 分片器（`textChunkLimit`，默认 4500），超长单行再按上限切开且不拆代理对。

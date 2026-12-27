@@ -1,13 +1,31 @@
-const EVERYONE='(?:所有|全部|每个|每一个|各个|其他|其它|别的)的?角色们?',NOT='(?:不要|不用|不必|不想|不许|不能|不准|不该|不希望|无需|禁止|别(?!的|忘))';
-const SHARE=new RegExp('(?:'+EVERYONE+'(?:全都|都|也)?(?:要|得|能|应该|可以|给我|一起)?(?:记住|记得|记下|记一下|知道|了解|共享)|(?:共享|同步|分享|告诉|说)(?:给|到|一下)?'+EVERYONE+')(?!了?(?:吗|么|没|嘛|[?？]))','u');
-const REFUSED=new RegExp(NOT+'[^，。,；;！!？?\\n：:]{0,8}'+EVERYONE,'u');
-/** The Owner's current message as permission to share `memory`; `supported` says that the memory was taken from it. */
-export function shareEvidence(input,memory,{supported=false}={},now=Date.now()){
-  if(!input||input.origin!=='direct_user'||now-input.receivedAt>600000||now<input.receivedAt)throw Error('Recent Owner evidence required');
-  // A negation inside the fact itself must not count, so the fact is cut out first.
-  const named=input.text.includes(memory.statement),request=input.text.replaceAll(memory.statement,'。');
-  if(!(named||supported)||!SHARE.test(request)||REFUSED.test(request))throw Error('需要 Owner 亲口同意。请让 Owner 回复：所有角色都记住：'+memory.statement);
+// Sharing a memory with every character. Permission is for one fact in exactly
+// the words that become visible. The Owner's own message gives it only when it
+// is nothing but one plain request around that fact: whatever else it says (a
+// second fact, a "not", a question, a quotation, a condition) leaves something
+// over, and then the Owner is asked. This list is closed on purpose; a phrase
+// that is missing here costs one question, never a wrong share.
+const WHO='(?:所有|全部|每个|每一个|各个|其他|其它|别的)的?角色们?(?:全都|都|也)*',KNOW='(?:记住|记得|记下|知道|了解)';
+const REQUEST=new RegExp('^请?(?:'+WHO+'(?:要|得)?(?:记住|记下)|'+WHO+'(?:要|得)'+KNOW+'|(?:让|叫)'+WHO+'(?:要|能)?'+KNOW+'|(?:共享|同步|分享|告诉)给?'+WHO+')$','u');
+const trimmed=text=>text.replace(/^[\s，,：:；;。.！!]+|[\s，,：:；;。.！!]+$/gu,'');
+const unclear=()=>Object.assign(Error('需要 Owner 亲口同意'),{code:'SHARE_UNCLEAR'});
+/** The Owner's current message as permission to share `memory`, when it is exactly that request. */
+export function shareEvidence(input,memory,now=Date.now()){
+  if(input?.origin!=='direct_user'||!(now-input.receivedAt<=600000)||now<input.receivedAt)throw unclear();
+  const text=input.text.normalize('NFKC'),fact=trimmed(memory.statement.normalize('NFKC')),parts=fact?text.split(fact).map(trimmed):[];
+  if(parts.length!==2||!parts.includes('')||!REQUEST.test(parts.join('')))throw unclear();
   return {sessionId:input.sessionId,eventSeq:input.eventSeq,messageId:input.messageId,origin:'direct_user',quote:input.text};
+}
+/**
+ * The Owner's permission to share `memory` as it is now: the message itself, or the answer to a question that shows the text.
+ * @param {(text: string) => Promise<string>} [ask] DSH's native approval; without it only the message counts
+ */
+export async function sharePermission(input,memory,ask){
+  try{return shareEvidence(input,memory);}catch(error){if(error.code!=='SHARE_UNCLEAR')throw error;}
+  if(!ask)throw Error('需要 Owner 亲口同意。请让 Owner 回复：所有角色都记住：'+memory.statement);
+  const until=memory.expires_at?`到 ${new Date(memory.expires_at).toLocaleString('zh-CN')} 为止`:'长期有效，可以随时撤回';
+  const shown=`让所有角色都知道下面这一条，${until}：\n${memory.statement}`,outcome=await ask(shown);
+  if(outcome!=='allowed-once')throw Error('Owner 没有同意共享，什么都没有改变。停下来告诉用户，不要换个说法再申请');
+  return {origin:'direct_user',channel:'native-approval',quote:shown};
 }
 // QQ-specific confirmation remains in the Character identity integration.
 export function confirmationEvidence(input, memory, quote, now=Date.now()) {

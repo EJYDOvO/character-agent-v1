@@ -298,30 +298,46 @@ export class LayeredMemory extends MemoryStore {
     if(['direct_user','verified_tool'].includes(source?.origin)&&!source.originalSessionId)this.admit(ctx,{...source,text:source.text??source.quote??candidate.statement});
     const p=this.policy(ctx),e=this.db.prepare('SELECT status FROM experiences WHERE scope=? AND source_key=?').get(p.key,sourceKey(source));if(e&&e.status!=='active')throw Error('Retired evidence cannot regenerate memory');
     if(this.blocked(JSON.parse(p.key),validateStatement(candidate.statement),source))throw Error('Retired root-scope memory cannot be resurrected');
+    if(source.toolEventSeq!==undefined&&this.#told(ctx,candidate.statement,source))throw Error('这是共享资料，所有角色本来就能看到，不要另存一份');
     const row=this.#revive(super.remember(ctx,candidate,source),this.db.prepare('SELECT at FROM experiences WHERE scope=? AND source_key=?').get(p.key,sourceKey(source))?.at);this.#link(ctx,row,source);this.#markConflict(ctx,row);this.#clearProjection(ctx);return row;
   });}
   // ---- Lessons from work. Only the Host calls these, with a run whose result was checked (character-work/review.mjs).
   // They live with the general memories, so they work without personalization; `source.taskRun` marks them.
-  /** @param {{lesson: string, scope: string, run: {id: string, title: string, outcome: 'passed'|'failed', by: 'owner'|'character', evidence: string}}} learned */
+  /** @param {{lesson: string, scope: string, run: {id: string, title: string, outcome: 'passed'|'failed', by: 'owner'|'character', evidence: string, at: string}}} learned */
   learn(ctx,{lesson,scope,run},eventSeq){
     const part=(value,name,max)=>{const text=typeof value==='string'?value.trim():'';if(!text||text.length>max)throw Error(`${name} must be 1 to ${max} characters`);return text;};
-    const text=part(lesson,'lesson',300).replace(/[。；;，,]+$/u,''),where=part(scope,'scope',60),{id,title,outcome,by,evidence}=run;
+    const text=part(lesson,'lesson',300).replace(/[。；;，,]+$/u,''),where=part(scope,'scope',60),{id,title,outcome,by,evidence,at}=run;
     part(id,'run',100);part(evidence,'evidence',500);
     if(!['passed','failed'].includes(outcome)||!['owner','character'].includes(by))throw Error('Only a checked run teaches something');
     // Permission is decided each time by the native approval; it is never experience.
     if(/批准|授权|审批|(?:用户|主人|Owner|对方).{0,6}(?:同意|允许)|(?:不用|无需|不必|不需要).{0,4}(?:确认|同意|询问|再问)/iu.test(text))throw Error('An approval is no lesson');
-    const verdict=outcome==='passed'?'核对通过':'核对未通过',statement=`${text}（适用：${where}；来自一次${verdict}的任务）`;
-    // Evidence of its own for every lesson: forgetting one must not take the others of the same run along.
-    return this.remember(ctx,{kind:'procedural',statement},{sessionId:ctx.sessionId,eventSeq,messageId:'task-run:'+id+':'+hash(text).slice(0,16),origin:'verified_tool',quote:`任务“${title}”${verdict}（${by==='owner'?'用户确认':'角色核对'}）。依据：${evidence}`,taskRun:{id,outcome,by}});
+    const verdict=(by==='owner'?'用户验收':'核对')+(outcome==='passed'?'通过':'未通过'),statement=`${text}（适用：${where}；来自一次${verdict}的任务）`;
+    // Evidence of its own for every lesson: forgetting one must not take the others of the same run along. And of its own
+    // for every verdict: what a changed verdict retired cannot come back through it, a later check can teach the same again.
+    return this.remember(ctx,{kind:'procedural',statement},{sessionId:ctx.sessionId,eventSeq,messageId:'task-run:'+id+':'+outcome+':'+hash([text,at??'']).slice(0,16),origin:'verified_tool',quote:`任务“${title}”${verdict}（${by==='owner'?'用户确认':'角色核对'}）。依据：${evidence}`,taskRun:{id,outcome,by}});
   }
-  /** The verdict on a run. Lessons drawn from the opposite one no longer hold. */
+  /** The verdict on a run. Lessons drawn from the opposite one no longer hold, nor does anything concluded from them. */
   reviewed(ctx,{id,outcome}){return this.transaction(()=>{
-    this.policy(ctx,'write');
-    const old=this.#rows(ctx).filter(r=>{const run=JSON.parse(r.source).taskRun;return run?.id===id&&run.outcome!==outcome;});
-    for(const r of old){this.db.prepare("UPDATE memories SET status='superseded',revision=revision+1,updated_at=? WHERE id=?").run(now(),r.id);this.snapshot(r.id);this.#semanticNotify(r.id);}
-    if(old.length){this.#settleShared(ctx);this.#clearProjection(ctx);}
+    const p=this.policy(ctx,'write'),taught=r=>JSON.parse(r.source).taskRun;
+    const old=this.#rows(ctx).filter(r=>taught(r)?.id===id&&taught(r).outcome!==outcome);
+    // By its name too: the lesson may have been merged into another one. Records from before the name had an outcome are found by their link.
+    const evidence=this.db.prepare("SELECT * FROM experiences WHERE scope=? AND origin='verified_tool' AND status='active' AND instr(source_key,?)>0").all(p.key,':task-run:'+id+':');
+    const linked=e=>old.some(r=>this.db.prepare('SELECT 1 FROM memory_evidence WHERE memory_id=? AND evidence_id=?').get(r.id,e.id));
+    const retired=evidence.filter(e=>e.source_key.includes(':task-run:'+id+':'+(outcome==='passed'?'failed':'passed')+':')||linked(e));
+    for(const r of old){
+      this.db.prepare("UPDATE memories SET status='superseded',revision=revision+1,updated_at=? WHERE id=?").run(now(),r.id);this.snapshot(r.id);
+      this.db.prepare('DELETE FROM memory_evidence WHERE memory_id=?').run(r.id);this.#semanticNotify(r.id);
+    }
+    // Left active, the evidence would be extracted once more and bring the lesson back; what rests on it fails #valid from here on.
+    for(const e of retired){this.#retire(e);for(const {memory_id} of this.db.prepare('SELECT memory_id FROM memory_evidence WHERE evidence_id=?').all(e.id))this.#semanticNotify(memory_id);}
+    if(old.length||retired.length){this.#settleShared(ctx);this.#clearProjection(ctx);}
     return {withdrawn:old.length};
   });}
+  #retire(e){
+    this.db.prepare("UPDATE experiences SET status='retired',body='' WHERE id=?").run(e.id);
+    const jobId=hash((JSON.parse(e.scope).join(':')+e.source_key).normalize('NFKC').trim());
+    this.db.prepare("UPDATE extraction_jobs SET status='cancelled',evidence='{}',error='evidence_retired' WHERE id=?").run(jobId);
+  }
   // ---- Facts shared with every character (shared.mjs). Copies live in a common file; this
   // character's own memories decide whether the copies it gave away are still true.
   get sharing(){return !!this.#shared;}
@@ -332,16 +348,25 @@ export class LayeredMemory extends MemoryStore {
   }
   /** Facts every character of this Owner knows, newest first. */
   sharedFacts(ctx){if(!this.#shared)return [];this.#settleShared(ctx);return this.#shared.list(JSON.parse(this.policy(ctx).key));}
-  /** Whether the message `source` is among the evidence of this memory. */
-  supports(ctx,id,source){const {row}=this.#resolve(ctx,id),p=this.policy(ctx);return this.#valid(row,ctx)&&!!this.db.prepare("SELECT 1 FROM memory_evidence l JOIN experiences e ON e.id=l.evidence_id WHERE l.memory_id=? AND e.scope=? AND e.source_key=? AND e.status='active'").get(id,p.key,sourceKey(source));}
-  /** Let every character know one memory. `source` is the Owner's own request, checked by the Host. */
-  share(ctx,id,{category,source}={}){
+  // A fact another character shared: a private copy of it would outlive its withdrawal. When the Owner says it here too, it is this character's own.
+  #told(ctx,statement,source){
+    const {key}=this.policy(ctx),own=JSON.parse(key)[1],heard=this.db.prepare('SELECT body FROM experiences WHERE scope=? AND source_key=?').get(key,sourceKey(source))?.body.toLowerCase()??'';
+    return this.sharedFacts(ctx).some(f=>{const words=selectiveRecallTerms(f.text.slice(0,200));return f.sourceCharacterId!==own&&similarity(f.text,statement)>=0.6&&words.filter(w=>heard.includes(w)).length<words.length/2;});
+  }
+  /** Whether this memory, at this revision, may be shared at all; `known` is the entry that already covers it. */
+  shareable(ctx,id,{category,revision}={}){
     const p=this.policy(ctx,'write');if(!this.#shared)throw Error('Sharing between characters is not enabled');
-    this.evidence(ctx,source);if(source.origin!=='direct_user')throw Error('Only the Owner can share a memory');
     if(!Object.hasOwn(CATEGORIES,category??''))throw Error('Unknown shared category');
-    const {row,purpose}=this.#resolve(ctx,id);if(!this.#valid(row,ctx))throw Error('Invalidated or expired memory cannot be shared');
+    const {row,purpose}=this.#resolve(ctx,id);if(revision!==undefined&&row.revision!==revision)throw Error('Revision conflict: read the memory again');
+    if(!this.#valid(row,ctx))throw Error('Invalidated or expired memory cannot be shared');
     if(!['general','user'].includes(purpose))throw Error('A '+purpose+' memory belongs to this character alone');
-    this.#settleShared(ctx);return this.#shared.add(JSON.parse(p.key),row,category);
+    this.#settleShared(ctx);return {memory:this.#public(row),known:this.#shared.known(JSON.parse(p.key),row)};
+  }
+  /** Let every character know one memory. `source` is the Owner's own permission for this revision, checked by the Host. */
+  share(ctx,id,{category,source,revision}={}){
+    const {memory}=this.shareable(ctx,id,{category,revision});
+    this.evidence(ctx,source);if(source.origin!=='direct_user')throw Error('Only the Owner can share a memory');
+    return this.#shared.add(JSON.parse(this.policy(ctx).key),memory,category);
   }
   /** Any character of the same Owner can withdraw a shared fact; the source memory itself stays. */
   unshare(ctx,id){const p=this.policy(ctx,'write');if(!this.#shared)throw Error('Sharing between characters is not enabled');return this.#shared.revoke(JSON.parse(p.key),id);}
@@ -358,14 +383,12 @@ export class LayeredMemory extends MemoryStore {
       if(evidence)for(const e of this.db.prepare('SELECT e.id,e.scope,e.source_key FROM memory_evidence l JOIN experiences e ON e.id=l.evidence_id WHERE l.memory_id=?').all(id)){
         this.db.prepare('INSERT OR IGNORE INTO forgotten_sources VALUES(?,?,?,?)').run(...root,e.source_key);
         for(const sibling of this.db.prepare('SELECT m.fingerprint FROM memory_evidence l JOIN memories m ON m.id=l.memory_id WHERE l.evidence_id=? AND m.id!=?').all(e.id,id))this.db.prepare('INSERT OR IGNORE INTO blocked VALUES(?,?,?,?)').run(...root,sibling.fingerprint);
-        this.db.prepare("UPDATE experiences SET status='retired',body='' WHERE id=?").run(e.id);
-        const jobId=hash((JSON.parse(e.scope).join(':')+e.source_key).normalize('NFKC').trim());
-        this.db.prepare("UPDATE extraction_jobs SET status='cancelled',evidence='{}',error='evidence_retired' WHERE id=?").run(jobId);
+        this.#retire(e);
       }
     // Inside the caller's transaction: the copy is withdrawn before the change itself is committed.
     this.#settleShared(ctx);this.#clearProjection(ctx);
   }
-  correct(ctx,id,statement,revision,source){const {cap,row:old,purpose}=this.#resolve(ctx,id),policy=this.policy(ctx);if(purpose!=='general'&&policy.mode==='assistant'&&!assistantCompatible(statement))throw Error('Assistant policy rejected');source={...source,memoryPolicy:purpose==='general'?JSON.parse(old.source).memoryPolicy:policy.mode+':v1'};return this.transaction(()=>{if(this.blocked(JSON.parse(this.policy(ctx,'write').key),validateStatement(statement),source))throw Error('Retired root-scope memory cannot be resurrected');const row=super.correct(cap,id,statement,revision,source);this.#invalidate(ctx,id,{retiredFingerprint:old.fingerprint});this.db.prepare('INSERT OR IGNORE INTO forgotten_sources VALUES(?,?,?,?)').run(...JSON.parse(this.policy(ctx).key),sourceKey(JSON.parse(old.source)));this.db.prepare('DELETE FROM memory_evidence WHERE memory_id=?').run(id);if(source.origin==='direct_user'){const evidenceId=this.admit(ctx,{...source,text:source.text??source.quote??statement});if(this.db.prepare('SELECT status FROM experiences WHERE id=?').get(evidenceId).status!=='active')throw Error('Correction requires new evidence');}this.#link(ctx,row,source);return this.get(ctx,row.id);});}
+  correct(ctx,id,statement,revision,source){const {cap,row:old,purpose}=this.#resolve(ctx,id),policy=this.policy(ctx);if(purpose!=='general'&&policy.mode==='assistant'&&!assistantCompatible(statement))throw Error('Assistant policy rejected');source={...source,memoryPolicy:purpose==='general'?JSON.parse(old.source).memoryPolicy:policy.mode+':v1',...(source.origin==='inference'&&JSON.parse(old.source).taskRun?{taskRun:JSON.parse(old.source).taskRun}:{})};return this.transaction(()=>{if(this.blocked(JSON.parse(this.policy(ctx,'write').key),validateStatement(statement),source))throw Error('Retired root-scope memory cannot be resurrected');const row=super.correct(cap,id,statement,revision,source);this.#invalidate(ctx,id,{retiredFingerprint:old.fingerprint});this.db.prepare('INSERT OR IGNORE INTO forgotten_sources VALUES(?,?,?,?)').run(...JSON.parse(this.policy(ctx).key),sourceKey(JSON.parse(old.source)));this.db.prepare('DELETE FROM memory_evidence WHERE memory_id=?').run(id);if(source.origin==='direct_user'){const evidenceId=this.admit(ctx,{...source,text:source.text??source.quote??statement});if(this.db.prepare('SELECT status FROM experiences WHERE id=?').get(evidenceId).status!=='active')throw Error('Correction requires new evidence');}this.#link(ctx,row,source);return this.get(ctx,row.id);});}
   forget(ctx,id,revision){const {cap}=this.#resolve(ctx,id);return this.transaction(()=>{const result=super.forget(cap,id,revision);this.#invalidate(ctx,id);return result;});}
   confirm(ctx,id,revision,source){const {cap,row}=this.#resolve(ctx,id);if(!this.#valid(row,ctx))throw Error('Invalidated or expired memory cannot be confirmed');return this.transaction(()=>{
     this.evidence(ctx,source);

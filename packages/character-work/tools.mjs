@@ -42,7 +42,7 @@ export function apply(ctx) {
     register('work_task', '查看或停止交给执行者的任务。收到结束通知后用 result 取产物清单和报告，对照验收条件打开文件核对，用 work_review 记下结论，再答复用户。',
       {action: {type: 'string', required: true, enum: ['list', 'result', 'cancel']}, id: {type: 'string', description: 'result 和 cancel 必填'}},
       (args, exec) => work.task(exec.agent, args));
-    register('work_review', '核对完一次任务后记下结论。run 是 work_task 的任务 id，或 long_task_result 返回的 runId。evidence 必须是结果里的原文（至少 4 个字），或用户刚发来的整条消息；执行者说自己成功了不算。下次还用得上的做法或教训才写 lesson，并写明适用范围 scope；临时报错、一次性的批准不要写。',
+    register('work_review', '核对完一次任务后记下结论。run 是 work_task 的任务 id，或 long_task_result 返回的 runId。evidence 必须是产物或工具结果里的原文（至少 4 个字）；执行者的报告只能用来证明没通过。没有这样的依据，或需要用户验收时，请用户回复“任务名：通过”或“任务名：不通过”，再用整条回复作依据。用户给过结论后你不能改。没有核对过就说还没有核对，不要说任务成功了。下次还用得上的做法或教训才写 lesson，并写明适用范围 scope；临时报错、一次性的批准不要写。',
       {
         run: {type: 'string', required: true}, outcome: {type: 'string', required: true, enum: ['passed', 'failed']}, evidence: {type: 'string', required: true},
         lesson: {type: 'string', description: '不超过 300 字'}, scope: {type: 'string', description: '有 lesson 时必填，不超过 60 字'},

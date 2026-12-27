@@ -6,7 +6,7 @@ import path from 'node:path';
 import yaml from 'js-yaml';
 import {appendUpload, archiveCharacter, beginUpload, characterDir, importCharacter} from '../packages/character-manager/registry.mjs';
 import {REQUEST_FILE, RESULT_FILE} from '../packages/character-manager/switch.mjs';
-import {DELIVERY_MS, Switcher, WAIT_FILE, WAIT_MS} from '../packages/character-manager/switcher.mjs';
+import {DELIVERY_MS, HOLD_MS, Switcher, WAIT_FILE, WAIT_MS} from '../packages/character-manager/switcher.mjs';
 import {switchCommand} from '../packages/character-manager/command.mjs';
 
 const START = Date.parse('2026-12-27T10:00:00Z');
@@ -19,10 +19,10 @@ function world(t) {
   const add = id => { const uploadId = beginUpload(root); appendUpload(root, uploadId, 0, Buffer.from(JSON.stringify(CARD)).toString('base64')); importCharacter(root, {uploadId, id, parseYaml: text => yaml.load(text)}); };
   const point = id => { const link = path.join(root, 'character-current'); fs.rmSync(link, {force: true}); fs.symlinkSync(characterDir(root, id), link, 'junction'); };
   add('a'); fs.writeFileSync(path.join(characterDir(root, 'a'), 'binding.json'), JSON.stringify({appId: 'app', ownerId: 'owner', projectId: 'p', characterId: 'a'})); point('a'); add('b');
-  const w = {root, now: START, tasks: [], reminders: [], pending: 0, stops: 0, onStop: () => { w.tasks = []; }, point,
+  const w = {root, now: START, tasks: [], reminders: [], pending: 0, stops: 0, held: () => false, onStop: () => { w.tasks = []; }, point,
     file: name => path.join(maintenanceDirectory, name), has: name => fs.existsSync(path.join(maintenanceDirectory, name)), read: name => JSON.parse(fs.readFileSync(path.join(maintenanceDirectory, name), 'utf8')),
     watchdog(on = true) { fs.writeFileSync(featuresFile, JSON.stringify({watchdog: {enabled: on}})); fs.writeFileSync(w.file('watchdog-state.json'), JSON.stringify({checkedAt: new Date(w.now).toISOString()})); },
-    start: () => new Switcher({root, maintenanceDirectory, featuresFile, now: () => w.now, work: {tasks: async () => w.tasks, stop: async () => { w.stops++; await w.onStop(); }, reminders: async () => w.reminders, pendingOutbox: () => w.pending}}),
+    start: () => new Switcher({root, maintenanceDirectory, featuresFile, now: () => w.now, work: {hold: held => { w.held = held; }, tasks: async () => w.tasks, stop: async () => { w.stops++; await w.onStop(); }, reminders: async () => w.reminders, pendingOutbox: () => w.pending}}),
     // Time passes and the watchdog has checked in again.
     async later(switcher, ms) { w.now += ms; w.watchdog(); await switcher.tick(); }};
   w.watchdog(); return w;
@@ -31,7 +31,7 @@ function world(t) {
 test('nothing running: the switch is requested at once, with the revision that was shown', async t => {
   const w = world(t), s = w.start(); w.reminders = [{id: 'r', title: null, nextAt: 'x'}]; w.pending = 1;
   const seen = await s.preflight(); assert.deepEqual({...seen, revision: ''}, {tasks: [], reminders: w.reminders, pendingOutbox: 1, revision: '', waiting: null}); assert(!w.has(REQUEST_FILE), 'looking changes nothing');
-  const done = await s.switch({id: 'b', revision: seen.revision}); assert.equal(done.status, 'requested'); assert.deepEqual([w.read(REQUEST_FILE).target, w.read(REQUEST_FILE).previous], ['b', 'a']); assert.equal(w.stops, 0);
+  const done = await s.switch({id: 'b', revision: seen.revision}); assert.equal(done.status, 'requested'); assert.deepEqual([w.read(REQUEST_FILE).target, w.read(REQUEST_FILE).previous], ['b', 'a']); assert.equal(w.stops, 0); assert(w.held(), 'no new work until the Host stops'); w.now += HOLD_MS; assert(!w.held(), 'a request nobody takes blocks no longer'); w.now -= HOLD_MS; fs.rmSync(w.file(REQUEST_FILE)); assert(!w.held(), 'refused: free again');
 });
 
 test('work that started or ended after the Owner looked asks again; running work needs a choice', async t => {
@@ -44,10 +44,10 @@ test('work that started or ended after the Owner looked asks again; running work
 
 test('stopping: the request is written only after everything stopped, and nothing is stopped for a switch that cannot happen', async t => {
   const w = world(t), s = w.start(); w.tasks = [task('1')]; const {revision} = await s.preflight(), stop = () => s.switch({id: 'b', revision, policy: 'cancel'});
-  w.onStop = () => { throw Error('A background task has not stopped yet'); }; await assert.rejects(stop(), /not stopped yet/); assert(!w.has(REQUEST_FILE));
+  w.onStop = () => { throw Error('A background task has not stopped yet'); }; await assert.rejects(stop(), /not stopped yet/); assert(!w.has(REQUEST_FILE)); assert(!w.held(), 'free again when it fails');
   w.onStop = () => { w.tasks = [task('new')]; }; await assert.rejects(stop(), /没有停下来/); assert(!w.has(REQUEST_FILE)); assert.equal(w.stops, 2);
   w.tasks = [task('1')]; w.watchdog(false); await assert.rejects(stop(), /watchdog/); w.watchdog(); await assert.rejects(s.switch({id: 'absent', revision, policy: 'cancel'}), /未注册/); await assert.rejects(s.switch({id: 'a', revision, policy: 'cancel'}), /当前角色/); assert.equal(w.stops, 2);
-  w.onStop = () => { assert(!w.has(REQUEST_FILE), 'not before the end'); w.tasks = []; }; assert.equal((await stop()).status, 'requested'); assert.equal(w.stops, 3);
+  w.onStop = () => { assert(w.held(), 'held before anything is stopped'); assert(!w.has(REQUEST_FILE), 'not before the end'); w.tasks = []; }; assert.equal((await stop()).status, 'requested'); assert.equal(w.stops, 3);
 });
 
 test('waiting: goes on after a Host restart, gives the last results time to be sent, then asks once', async t => {
@@ -69,7 +69,7 @@ test('waiting ends after a day, when the Owner gives up, when the character chan
 
 test('a waiting switch the watchdog or the target refuses says why and tries again; an unusable record switches nobody', async t => {
   const w = world(t), s = w.start(); w.tasks = [task('1')]; const {revision} = await s.preflight(); await s.switch({id: 'b', revision, policy: 'wait'}); w.tasks = [];
-  w.watchdog(false); await s.tick(); assert.match(s.waiting().problem, /watchdog/); assert(!w.has(REQUEST_FILE)); await w.later(s, 5000); assert(w.has(REQUEST_FILE)); fs.rmSync(w.file(REQUEST_FILE));
+  w.watchdog(false); await s.tick(); assert.match(s.waiting().problem, /watchdog/); assert(!w.has(REQUEST_FILE)); assert(!w.held()); await w.later(s, 5000); assert(w.has(REQUEST_FILE)); fs.rmSync(w.file(REQUEST_FILE));
   for (const text of ['{broken', 'null', '{}', JSON.stringify({target: 'b', previous: 'a'})]) { fs.writeFileSync(w.file(WAIT_FILE), text); assert.equal(s.waiting(), null, text); await w.later(s, 5000); assert(!w.has(REQUEST_FILE), text); }
 });
 

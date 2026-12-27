@@ -8,7 +8,8 @@ import path from 'node:path';
 import {futurePath, realFolder} from './paths.mjs';
 import {review} from './review.mjs';
 
-const brief = t => ({id: t.id, title: t.title, status: t.status, output: t.output, startedAt: t.startedAt, endedAt: t.endedAt, ...(t.verification ? {verification: t.verification} : {})});
+// status: whether it ran to its end; goalVerification: whether anyone found that it did what was asked.
+const brief = t => ({id: t.id, title: t.title, status: t.status, goalVerification: t.verification?.outcome ?? (t.status === 'finished' ? 'unverified' : null), output: t.output, startedAt: t.startedAt, endedAt: t.endedAt, ...(t.verification ? {verification: t.verification} : {})});
 const refuse = () => { throw Error('Invalid request'); };
 
 export class WorkService {
@@ -17,13 +18,19 @@ export class WorkService {
    *   register: (session: object, folder: string) => () => void, tasks: WorkTasks, workspaceOf: (session: object) => string,
    *   memory: () => object | undefined, background: () => object | undefined}} parts  the last two are optional plugins, looked up when used
    */
-  constructor(parts) { Object.assign(this, parts); this.held = new Map(); }
+  constructor(parts) { Object.assign(this, parts); this.held = new Map(); this.asking = new Set(); }
 
   async request(agent, args, {callId, signal} = {}) {
     this.#owner(agent);
-    const plan = this.grants.plan(args), open = new Set(this.grants.writable());
-    if (plan.folders.every(folder => open.has(folder))) { this.sync(agent); return {status: 'already_granted', folders: plan.folders}; }
-    const until = new Date(this.grants.now() + plan.hours * 3600000).toLocaleString('zh-CN');
+    const plan = this.grants.plan(args), granted = this.grants.until(plan.folders);
+    // Shown to the second, so it is granted to the second.
+    const end = new Date(Math.floor((this.grants.now() + plan.hours * 3600000) / 1000) * 1000), expiresAt = end.toISOString();
+    if (granted && (args.hours === undefined || granted >= expiresAt)) { this.sync(agent); return {status: 'already_granted', folders: plan.folders, expiresAt: granted}; }
+    if (plan.folders.some(folder => this.asking.has(folder))) return {status: 'already_asked', folders: plan.folders, note: 'Owner 还没有回答上一次申请。等他回答，不要重复申请。'};
+    for (const folder of plan.folders) this.asking.add(folder);
+    try { return await this.#ask(agent, args, plan, end.toLocaleString('zh-CN'), expiresAt, {callId, signal}); } finally { for (const folder of plan.folders) this.asking.delete(folder); }
+  }
+  async #ask(agent, args, plan, until, expiresAt, {callId, signal}) {
     const reason = `允许角色写入下面的文件夹（包括里面的全部内容），到 ${until} 为止：\n${plan.folders.join('\n')}\n用途：${plan.purpose}`;
     const outcome = await this.approval.request({agent, toolName: 'work_grant', ...(callId === undefined ? {} : {callId}), reason, ...(signal ? {signal} : {})});
     if (outcome !== 'allowed-once') return {status: outcome, folders: plan.folders, note: '没有得到授权。停下来告诉用户，不要改用其他办法写入；用户再次要求时才重新申请。'};
@@ -31,7 +38,7 @@ export class WorkService {
     this.#owner(agent);
     const again = this.grants.plan(args);
     if (JSON.stringify(again.folders) !== JSON.stringify(plan.folders)) throw Error('A folder changed while waiting for approval; nothing was granted');
-    const grant = this.grants.add(args);
+    const grant = this.grants.add(args, expiresAt);
     this.sync(agent);
     return {status: 'granted', folders: plan.folders, expiresAt: grant.expiresAt};
   }
@@ -79,7 +86,7 @@ export class WorkService {
     this.#owner(agent);
     if (action === 'list') return {tasks: this.tasks.list().map(brief)};
     if (typeof id !== 'string') throw Error('id is required');
-    if (action === 'result') { const {goal, acceptance, report, inputs, files, unlisted, ...task} = await this.tasks.result(id); return {...brief(task), goal, acceptance, inputs, files, unlisted, report, note: 'files 由宿主比对得出；report 是执行者自己的说法，需要核对'}; }
+    if (action === 'result') { const {goal, acceptance, report, inputs, files, unlisted, ...task} = await this.tasks.result(id); return {...brief(task), goal, acceptance, inputs, files, unlisted, report, note: 'files 由宿主比对得出；report 是执行者自己的说法，不能证明完成。finished 只说明执行结束，goalVerification 才是目标是否达成'}; }
     if (action === 'cancel') return brief(await this.tasks.cancel(id));
     throw Error('Unknown action');
   }
@@ -87,13 +94,15 @@ export class WorkService {
   /** Records whether a run of the Executor or of a background task did what was asked, and what was learned from it. */
   review(agent, args) {
     const owner = this.#owner(agent), memory = this.memory?.(), background = this.background?.();
-    const mine = {reviewable: (_agent, id) => this.tasks.reviewable(id), setVerification: (_agent, id, v) => this.tasks.setVerification(id, v)};
+    const mine = {reviewable: (_agent, id) => this.tasks.reviewable(id), unreviewed: (_agent, since) => this.tasks.unreviewed(since), setVerification: (_agent, id, v) => this.tasks.setVerification(id, v)};
     return review({ledgers: [mine, ...(background ? [background] : [])], agent, input: this.identity.latestInput(owner),
       ...(memory ? {memory: {reviewed: run => memory.reviewed(owner, run), learn: lesson => memory.learn(owner, lesson, agent.session.seq)}} : {})}, args);
   }
 
   /** Host only, for a character switch: what the Executor does now, and stopping all of it. */
   running() { return this.tasks.list().filter(t => t.status === 'running').map(t => ({id: t.id, title: t.title, startedAt: t.startedAt})); }
+  /** Host only: a character switch begins; no new task while held() says so. */
+  hold(held) { this.tasks.held = held; }
   async stopAll() { await Promise.all(this.running().map(t => this.tasks.cancel(t.id))); }
 
   /** What the calling Session may read and write as an Executor; asked before every file operation. */
