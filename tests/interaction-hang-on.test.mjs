@@ -77,11 +77,19 @@ test('a draft from an earlier turn never leaks into the next turn',async()=>{
  assert.equal(f.status()[0][2].reply,2);await f.p.dispose();
 });
 
-test('unsafe, empty or failing drafts fall back to the fixed text',async()=>{
- for(const drafter of [()=>'还要大概3分钟',()=>'**稍等**',()=>'',()=>'稍'.repeat(61),()=>{throw Error('sync');},async()=>{throw Error('async');},()=>'见 https://example.invalid']){
-  const f=fixture({},drafter);f.start();await f.advance(8000);assert.deepEqual(f.status().map(s=>s[1]),['还在处理中，稍等一下。']);await f.p.dispose();
+test('a draft counts when it is one short line; what it says is the model\'s own', async () => {
+ // Actions, digits, brackets and links were refused by a list of characters: a character whose every line has an action never got its own line.
+ for (const text of ['*轻轻点头* 还在处理，请稍等我一下。', '等我 1 分钟～', '(๑•̀ㅂ•́)و 马上看', '还在看 https://example.invalid 那一页', '稍'.repeat(60)]) {
+  const f = fixture({}, () => text); f.start(); await f.advance(8000); assert.deepEqual(f.status().map(s => s[1]), [text]); await f.p.dispose();
  }
- assert.equal(hangOnLine('「嗯，稍等我一下。」\n'),'嗯，稍等我一下。');
+ assert.equal(hangOnLine('「嗯，稍等\n我一下。」\n'), '嗯，稍等 我一下。');
+ assert.equal(hangOnLine('「」'), null);
+});
+
+test('missing, overlong or failing drafts fall back to the fixed text', async () => {
+ for (const drafter of [() => '', () => ' \n ', () => undefined, () => '稍'.repeat(61), () => { throw Error('sync'); }, async () => { throw Error('async'); }]) {
+  const f = fixture({}, drafter); f.start(); await f.advance(8000); assert.deepEqual(f.status().map(s => s[1]), ['还在处理中，稍等一下。']); await f.p.dispose();
+ }
 });
 
 test('drafting runs concurrently and never blocks generation',async()=>{
@@ -165,7 +173,7 @@ test('hang-on diagnostics distinguish ready, late, failed, rejected and no draft
  const ready=await outcome();assert.equal(ready.sent.draft,'ready');assert.equal(ready.sent.dynamic,true);assert.deepEqual(ready.drafts.map(d=>d.draft),['ready']);assert.equal(typeof ready.drafts[0].elapsedMs,'number');
  const gate=deferred();const late=await outcome(()=>gate.promise,8000);assert.equal(late.sent.draft,'late');assert.equal(late.sent.dynamic,false);
  const failed=await outcome(()=>Promise.reject(Error('offline')));assert.equal(failed.sent.draft,'failed');assert.deepEqual(failed.drafts.map(d=>d.draft),['failed']);
- const rejected=await outcome(()=>'预计 3 分钟完成');assert.equal(rejected.sent.draft,'rejected');
+ const rejected=await outcome(()=>'稍'.repeat(61));assert.equal(rejected.sent.draft,'rejected');
  const none=await outcome(null);assert.equal(none.sent.draft,'none');assert.deepEqual(none.drafts,[]);
 });
 test('the draft sees a request excerpt and recent lines, never the full history',async()=>{

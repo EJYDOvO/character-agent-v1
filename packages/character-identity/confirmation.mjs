@@ -30,8 +30,9 @@ export function shareEvidence(input,memory,now=Date.now()){
 export async function sharePermission(input,memory,ask,{until=memory.expires_at??null,category}={}){
   if(!ask)throw Error('现在没有办法让 Owner 看着原文同意，什么都没有改变。请 Owner 在 /character/ 的“记忆”页里共享这一条');
   let said='';try{shareEvidence(input,memory);}catch{if(input?.origin==='direct_user'&&input.text?.trim())said=`\n你刚才说的是：“${input.text.trim().slice(0,200)}”`;}
-  const shown=`让所有角色都知道下面这一条：\n${memory.statement}\n\n对象：你的全部角色，包括以后新建的\n有效期：${until?`到 ${new Date(until).toLocaleString('zh-CN')} 为止，到时自动失效`:'长期有效，直到撤回'}\n正文里写的期限、条件或例外不会自动生效，只有上面的有效期算数。${said}`;
-  if(await ask(shown)!=='allowed-once')throw Error('Owner 没有同意共享，什么都没有改变。停下来告诉用户，不要换个说法再申请');
+  const shown=`让所有角色都知道下面这一条：\n${memory.statement}\n\n对象：你的全部角色，包括以后新建的\n有效期：${until?`到 ${new Date(until).toLocaleString('zh-CN',{dateStyle:'full',timeStyle:'medium'})} 为止，到时自动失效`:'长期有效，直到撤回'}\n正文里写的期限、条件或例外不会自动生效，只有上面的有效期算数。${said}`;
+  const outcome=await ask(shown);
+  if(outcome!=='allowed-once')throw Error((outcome==='rejected'?'Owner 拒绝了，':'没有得到 Owner 的回答，')+'所以没有共享，什么都没有改变。停下来告诉用户，不要换个说法再申请');
   return {origin:'direct_user',channel:'native-approval',quote:shown,grant:{memoryId:memory.id,revision:memory.revision,statement:memory.statement,category,until}};
 }
 // QQ-specific confirmation remains in the Character identity integration.
