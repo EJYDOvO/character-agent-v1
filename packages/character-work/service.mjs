@@ -153,5 +153,5 @@ export class WorkService {
   }
 
   #owner(agent) { return this.identity.forSession(agent.session.header.id); }
-  #syncAll() { for (const agent of [...this.held.keys()]) this.sync(agent); }
+  #syncAll() { this.tasks.recheck(); for (const agent of [...this.held.keys()]) this.sync(agent); }
 }

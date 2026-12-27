@@ -18,7 +18,7 @@ function world(t, {characterId = 'a'} = {}) {
   const home = make('user'), dsh = make('user', 'dsh'), workspace = make('user', 'dsh', 'workspace'), data = make('user', 'dsh', 'data'), docs = make('user', 'Documents');
   const w = {dir, home, workspace, data, docs, make, put, runs: [], granted: [], clock: {now: Date.parse('2030-01-01T00:00:00Z')}};
   w.start = (id = characterId) => new WorkTasks({file: path.join(data, 'work-tasks.json'), characterId: id, home, protect: [dsh, data], now: () => w.clock.now, retryMs: 10, writable: () => w.granted,
-    start: async spec => { w.starting = spec; await w.slow; if (w.refuse) throw Error('no provider'); const run = {...spec, ...Promise.withResolvers(), disposed: 0}; w.runs.push(run); return {result: run.promise, dispose: async () => { run.disposed++; if (w.deaf) return new Promise(() => {}); run.resolve({stopReason: 'aborted', output: []}); }}; }});
+    start: async spec => { w.starting = spec; await w.slow; if (w.refuse) throw Error('no provider'); const run = {...spec, ...Promise.withResolvers(), disposed: 0}; w.runs.push(run); if (w.dies) run.reject(Error('late failure')); return {result: run.promise, dispose: async () => { run.disposed++; if (w.deaf) return new Promise(() => {}); run.resolve({stopReason: 'aborted', output: []}); }}; }});
   w.end = (run, stopReason = 'completed', text = '{"worker":"worker-executor"}') => { run.resolve({stopReason, output: [{type: 'text', text}]}); return new Promise(resolve => setTimeout(resolve, 20)); };
   w.give = (tasks, over = {}) => tasks.delegate({id: 'owner-session'}, {title: '整理会议', goal: '列出日程', acceptance: '每条有日期', ...over}, {workspace: w.workspace, signal: AbortSignal.timeout(1000)});
   return w;
@@ -230,13 +230,39 @@ test('an Executor that never reacts to a stop blocks nothing for long', async t 
   await assert.rejects(tasks.cancel(id, 5), /not stopped yet/); await assert.rejects(w.give(tasks, {output}), /another task/); assert.equal((await tasks.result(id, 1000)).status, 'cancelled'); assert.equal(tasks.runs.size, 0); await w.give(tasks, {output});
   const {endedAt} = tasks.get(id); w.clock.now += 5000; await w.end(run, 'completed', 'too late'); assert.deepEqual([tasks.get(id).status, tasks.get(id).endedAt, tasks.get(id).report], ['cancelled', endedAt, ''], 'what comes in later changes nothing'); assert.equal(tasks.runs.size, 1, 'and frees no other task');
   // The same while it is still being started.
-  const v = world(t), late = v.start(); late.graceMs = 40; const free = slowly(v), given = v.give(late, {output: 'out'}); given.catch(() => {}); await new Promise(r => setImmediate(r)); await assert.rejects(late.cancel(late.list()[0].id, 5)); assert.equal((await late.result(late.list()[0].id, 1000)).status, 'cancelled'); assert.equal(late.runs.size, 0);
-  free(); await assert.rejects(given, /启动时被停止/); assert.equal(v.runs[0].disposed, 1, 'and what starts after all is ended'); assert.equal(late.list()[0].status, 'cancelled');
+  const v = world(t), late = v.start(); late.graceMs = 40; const free = slowly(v), given = v.give(late, {output: 'out'}); given.catch(() => {}); await new Promise(r => setImmediate(r)); assert.equal((await late.cancel(late.list()[0].id, 5)).status, 'cancelled', 'nothing runs yet, so nothing is waited for'); await assert.rejects(given, /启动时被停止/); assert.equal(late.runs.size, 0); assert.deepEqual(fs.readdirSync(v.workspace), []);
+  free(); await until(() => v.runs[0]?.disposed === 1, 'what starts after all is ended'); assert.equal(late.list()[0].status, 'cancelled');
   // It fails to start after it was given up: the folder may already belong to another task.
-  const y = world(t), again = y.start(); again.graceMs = 20; const go = slowly(y), first = y.give(again, {output: 'out'}); first.catch(() => {}); await new Promise(r => setImmediate(r)); const [{id: lost}] = again.list(); await assert.rejects(again.cancel(lost, 5)); await again.result(lost, 1000);
-  y.slow = undefined; const second = await y.give(again, {output: 'out'}); y.refuse = true; go(); await assert.rejects(first, /no provider/); assert(fs.existsSync(second.output)); assert.deepEqual(again.list().map(x => x.status), ['cancelled', 'running']);
+  const y = world(t), again = y.start(); again.graceMs = 20; const go = slowly(y), first = y.give(again, {output: 'out'}); first.catch(() => {}); await new Promise(r => setImmediate(r)); const [{id: lost}] = again.list(); await again.cancel(lost, 5); await assert.rejects(first, /启动时被停止/);
+  y.slow = undefined; const second = await y.give(again, {output: 'out'}); y.refuse = true; go(); await new Promise(r => setTimeout(r, 5)); assert(fs.existsSync(second.output)); assert.deepEqual(again.list().map(x => x.status), ['cancelled', 'running']);
   // A task whose time is over is stopped by the Host, not only cut off from its files.
   const x = world(t), limited = x.start(); limited.maxRunMs = 30; const long = await x.give(limited); await until(() => limited.get(long.id).status === 'cancelled', 'stopped at its end'); assert.equal(x.runs[0].disposed, 1);
+});
+
+test('a start that never answers: whoever waits for it gets an answer, whatever ends it, and what appears later has no power', async t => {
+  const soon = p => Promise.race([p.then(v => ({v}), error => ({error})), new Promise(r => setTimeout(r, 1000, 'still waiting'))]), tick = () => new Promise(r => setImmediate(r));
+  const ENDINGS = {
+    cancelled: [(_w, tasks, id) => tasks.cancel(id, 50), 'cancelled', /启动时被停止/],
+    'the character\'s turn ended': [w => w.turn.abort(), 'cancelled', /启动时被停止/],
+    'time is over': [(_w, tasks) => { assert.equal(tasks.startMs, 30); }, 'failed', /没有启动/],
+    'folder taken back': [(w, tasks) => { tasks.recheck(); assert.deepEqual([...tasks.runs.values()].map(r => r.phase), ['starting'], 'one that may still write goes on'); w.granted = []; tasks.recheck(); }, 'cancelled', /授权已经收回/],
+    'character switch': [(w, tasks) => new WorkService({tasks, identity: {}}).stopAll(), 'cancelled', /启动时被停止/],
+    'Host closing': [(_w, tasks) => tasks.close(), 'running', /启动时被停止/], // the next Host says interrupted
+  };
+  for (const [name, [act, status, why]] of Object.entries(ENDINGS)) {
+    const w = world(t), tasks = w.start(), free = slowly(w), timers = []; w.turn = new AbortController(); w.granted = [w.docs]; tasks.graceMs = 60000; if (name === 'time is over') tasks.startMs = 30;
+    const given = tasks.delegate({id: 'p'}, {title: '整理', goal: 'g', acceptance: 'a', output: path.join(w.docs, 'new')}, {workspace: w.workspace, signal: w.turn.signal}); given.catch(() => {}); await tick();
+    const [{id, childSessionId}] = tasks.list(); assert.equal(tasks.phase(id), 'starting', name); timers.push(...tasks.runs.get(id).timers); await act(w, tasks, id);
+    const end = await soon(given); assert.match(String(end.error), why, name); assert.deepEqual([tasks.get(id).status, tasks.runs.size, tasks.roots(childSessionId), w.starting.signal.aborted], [status, 0, undefined, true], name);
+    assert(timers.length && timers.every(x => x._destroyed), 'no timer is left, ' + name); assert(!fs.existsSync(path.join(w.docs, 'new')), 'its empty folder is gone, ' + name); if (name === 'Host closing') { assert.equal(w.start().get(id).status, 'interrupted'); continue; }
+    // The folder is taken by the next task before the lost Executor appears, writes and says "completed".
+    w.granted = [w.docs]; w.slow = undefined; const next = await tasks.delegate({id: 'p'}, {title: '整理', goal: 'g', acceptance: 'a', output: path.join(w.docs, 'new')}, {workspace: w.workspace, signal: AbortSignal.timeout(1000)}), before = structuredClone(tasks.list());
+    w.put(path.join(next.output, 'a.md')); w.dies = true; free(); await until(() => w.runs.length === 2, name); const lost = w.runs.find(run => run.childId === childSessionId); await until(() => lost.disposed === 1, 'ended, ' + name); await tick();
+    assert.deepEqual(tasks.list(), before, name); assert.equal(tasks.roots(childSessionId), undefined); assert(fs.existsSync(path.join(next.output, 'a.md'))); assert.deepEqual(tasks.roots(w.runs.find(run => run !== lost).childId).write, [next.output]);
+  }
+  // A signal that was over before, and one after the start: that turn may end, the task goes on.
+  const w = world(t), tasks = w.start(), dead = AbortSignal.abort(); await assert.rejects(tasks.delegate({id: 'p'}, {title: 'a', goal: 'g', acceptance: 'a'}, {workspace: w.workspace, signal: dead}), /启动时被停止/); assert.deepEqual([tasks.runs.size, w.runs.length], [0, 0], 'not even started');
+  const turn = new AbortController(), {id} = await tasks.delegate({id: 'p'}, {title: 'b', goal: 'g', acceptance: 'a'}, {workspace: w.workspace, signal: turn.signal}); turn.abort(); await tick(); assert(tasks.phase(id) === 'running' && tasks.roots(w.runs[0].childId)); await w.end(w.runs[0]); assert(fs.existsSync(tasks.get(id).output), 'a run that ended without a file keeps its folder');
 });
 
 // Any order of starts, ends, stops, broken disks and restarts. A failure names its seed: the run can be repeated with it.

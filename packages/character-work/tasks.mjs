@@ -3,6 +3,10 @@
 // starts and every file operation asks roots() again, so an ended task, a
 // withdrawn grant or an exchanged folder closes access at once.
 //
+// A start may never answer. What waits for it waits for the end of the run as
+// well, so a stop, a withdrawn grant or the time limit settles it at once; an
+// Executor that appears afterwards is disposed of and changes nothing.
+//
 // A run is starting, running or settling (its files are being listed), then it
 // is over. Only the start needs the record on disk. How a run ended is a fact
 // whether or not it can be written: it counts in memory at once, frees slot,
@@ -14,7 +18,7 @@ import {futurePath, isInside, protectedReason, within} from './paths.mjs';
 import {changes, contents, snapshot} from './output-files.mjs';
 import {saveJson} from './json-file.mjs';
 
-const MAX_RUNNING = 3, MAX_INPUTS = 20, KEEP_ENDED = 50, MAX_TITLE = 60, MAX_TEXT = 8000, MAX_REPORT = 4000, MAX_RUN_MS = 24 * 3600000, GRACE_MS = 30000, RETRY_MS = 30000;
+const MAX_RUNNING = 3, MAX_INPUTS = 20, KEEP_ENDED = 50, MAX_TITLE = 60, MAX_TEXT = 8000, MAX_REPORT = 4000, MAX_RUN_MS = 24 * 3600000, GRACE_MS = 30000, START_MS = 120000, RETRY_MS = 30000;
 const ENDS = {completed: 'finished', aborted: 'cancelled'};
 
 function text(value, name, max) {
@@ -23,6 +27,8 @@ function text(value, name, max) {
   return clean;
 }
 const unchanged = place => { try { return fs.realpathSync.native(place) === place; } catch { return false; } };
+
+const removeEmpty = folders => { for (const folder of folders) try { fs.rmdirSync(folder); } catch { break; } };
 
 /** Whether `done` settled within the time. */
 async function atMost(done, ms) {
@@ -35,11 +41,11 @@ export class WorkTasks {
   /**
    * @param {{file: string, characterId: string, home: string, protect: string[], writable: () => string[], now?: () => number,
    *   start: (spec: {childId: string, parent: object, cwd: string, label: string, prompt: string, signal: AbortSignal}) => Promise<{result: Promise<object>, dispose: () => Promise<void>}>}} parts
-   *   writable: the folders granted to the character now; graceMs: how long an Executor may take to end after it was stopped;
+   *   writable: the folders granted to the character now; graceMs: how long an Executor may take to end after it was stopped; startMs: how long its start may take;
    *   retryMs: between two attempts to write a record that could not be written
    */
   constructor(parts) {
-    Object.assign(this, {now: Date.now, maxRunMs: MAX_RUN_MS, graceMs: GRACE_MS, retryMs: RETRY_MS, ...parts, records: [], spentKeys: [], runs: new Map(), broken: false, unsaved: false, closing: false, held: () => false});
+    Object.assign(this, {now: Date.now, maxRunMs: MAX_RUN_MS, graceMs: GRACE_MS, startMs: START_MS, retryMs: RETRY_MS, ...parts, records: [], spentKeys: [], runs: new Map(), broken: false, unsaved: false, closing: false, held: () => false});
     try {
       const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       if (saved.version !== 1 || !Array.isArray(saved.tasks) || !saved.tasks.every(valid) || !texts(saved.spent)) throw Error('Unknown format');
@@ -67,39 +73,52 @@ export class WorkTasks {
     run.stop = () => {
       if (run.stopping || run.phase === 'settling') return;
       run.stopping = true;
+      const {phase} = run;
       stop.abort();
+      // Nothing runs yet that could need time to end.
+      if (phase === 'starting') return void this.#finish(task, {stopReason: 'aborted', output: []}, run);
       // It has no access any more. One that never answers must not hold slot, folder and character switch for good.
       this.#later(run, this.graceMs, () => this.#finish(task, {stopReason: 'aborted', output: []}, run));
     };
     this.runs.set(task.id, run);
-    let started;
+    let starting;
     try {
       fs.mkdirSync(output, {recursive: true});
       run.before = snapshot(output);
       this.#save([...this.records, task]);
-      const starting = Promise.resolve().then(() => this.start({childId: task.childSessionId, parent, cwd: output, label: title, prompt: brief(task), signal: signal ? AbortSignal.any([signal, stop.signal]) : stop.signal}));
-      run.dispose = () => run.gone ??= starting.then(s => s.dispose(), () => {});
-      this.#later(run, this.maxRunMs, () => { run.stop(); return run.dispose(); });
-      started = await starting;
-      if (run.phase === 'starting') run.phase = 'running';
-      void started.result.catch(() => ({stopReason: 'error', output: []})).then(result => this.#finish(task, result, run));
+      run.created = created;
+      starting = Promise.resolve().then(() => stop.signal.throwIfAborted() ?? this.start({childId: task.childSessionId, parent, cwd: output, label: title, prompt: brief(task), signal: signal ? AbortSignal.any([signal, stop.signal]) : stop.signal}));
     } catch (error) {
-      if (!run.over) {
-        // Only what was made for this task, and only while it is empty.
-        for (const folder of created) try { fs.rmdirSync(folder); } catch { break; }
-        if (!this.closing && this.records.some(t => t.id === task.id)) this.#settle(this.#with(task.id, {status: run.stopping ? 'cancelled' : 'failed', endedAt: this.#at()}));
-        this.#release(task.id, run);
-      }
+      removeEmpty(created);
+      this.#release(task.id, run);
       throw error;
     }
+    run.dispose = () => run.gone ??= starting.then(s => s.dispose(), () => {});
+    this.#later(run, this.maxRunMs, () => { run.stop(); return run.dispose(); });
+    let late = false;
+    this.#later(run, this.startMs, () => { if (run.phase !== 'starting') return undefined; late = true; const done = this.#finish(task, {stopReason: 'error', output: []}, run); stop.abort(); return done; });
+    signal?.addEventListener('abort', run.stop, {once: true});
+    if (signal?.aborted) run.stop();
+    let started, failure;
+    try { started = await Promise.race([starting, run.ended]); } catch (error) { failure = error; }
+    signal?.removeEventListener('abort', run.stop);
     // Stopped, or its folder taken back, while it was starting: it must not go on unseen.
-    if (!this.roots(task.childSessionId)) {
-      run.stop();
-      void run.dispose().catch(() => {});
-      throw Error('任务在启动时被停止，或产出文件夹的授权已经收回');
+    if (started && run.phase === 'starting' && !this.roots(task.childSessionId)) run.stop();
+    if (started && run.phase === 'starting') {
+      run.phase = 'running';
+      void started.result.catch(() => ({stopReason: 'error', output: []})).then(result => this.#finish(task, result, run));
+      return {id: task.id, status: 'running', output};
     }
-    return {id: task.id, status: 'running', output};
+    if (failure) void this.#finish(task, {stopReason: 'error', output: []}, run);
+    starting.then(s => { s.result.catch(() => {}); return run.dispose(); }).catch(() => {});
+    await run.ended;
+    if (late) throw Error(`Executor 在 ${Math.ceil(this.startMs / 1000)} 秒内没有启动，任务没有执行`);
+    if (failure && !run.stopping) throw failure;
+    throw Error('任务在启动时被停止，或产出文件夹的授权已经收回');
   }
+
+  /** A grant was taken back. A start that may no longer write ends now, not when it answers. */
+  recheck() { for (const task of this.list()) if (this.phase(task.id) === 'starting' && !this.roots(task.childSessionId)) this.runs.get(task.id).stop(); }
 
   /** The files and folders this Session may use now; undefined: none. */
   roots(sessionId) {
@@ -137,9 +156,11 @@ export class WorkTasks {
   async cancel(id, waitMs = 10000) {
     const run = this.runs.get(this.get(id).id);
     if (!run) throw Error('This task is not running');
+    // One that has not started has nothing to dispose of yet; delegate() does it if it ever comes.
+    const started = run.phase !== 'starting';
     run.stop();
     // What is settling already ended by itself: its result stands.
-    if (!await atMost(Promise.all([run.stopping && !run.over ? run.dispose() : undefined, run.ended]), waitMs)) throw Error(`The Executor has no access to files any more but has not stopped yet; it is given up after ${Math.ceil(this.graceMs / 1000)} seconds`);
+    if (!await atMost(Promise.all([started && run.stopping && !run.over ? run.dispose() : undefined, run.ended]), waitMs)) throw Error(`The Executor has no access to files any more but has not stopped yet; it is given up after ${Math.ceil(this.graceMs / 1000)} seconds`);
     return this.get(id);
   }
 
@@ -191,12 +212,15 @@ export class WorkTasks {
     if (run.over || run.phase === 'settling') return; // given up before, and what comes in now changes nothing
     // Access ended when it was stopped, so a "completed" that came in after that is none. A stop after this moment is too late.
     const status = run.stopping ? 'cancelled' : ENDS[stopReason] ?? 'failed';
+    const started = run.phase !== 'starting';
     run.phase = 'settling';
     let listed = {files: null}, report = '';
     try { report = (output ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n').slice(0, MAX_REPORT); } catch { /* no readable report */ }
     try { listed = await changes(run.before, task.output); } catch { /* the folder is gone or unreadable: no list, and the page says so */ }
     // Recorded before the folder is free for another task. A Host that is stopping records nothing: the next one says interrupted.
     if (!this.closing) this.#settle(this.#with(task.id, {status, endedAt: this.#at(), report, files: listed.files, unlisted: listed.unlisted ?? 0}));
+    // Only what was made for this task, only while it is empty, and before another task can have the folder.
+    if (!started) removeEmpty(run.created);
     this.#release(task.id, run);
   }
   #release(id, run) { run.over = true; run.timers.forEach(clearTimeout); this.runs.delete(id); run.end(); }
