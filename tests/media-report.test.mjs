@@ -91,7 +91,7 @@ test('a material that changed is quoted as it is now', async () => {
   fs.writeFileSync(file, 'x'); fs.utimesSync(file, 1000, 1000); const {version} = await versionOf('v.txt', workspace), native = time => ['read', 'v.txt', body, false, {time}];
   assert.match(await write(old(version)), /已写好/); assert.match(await write(native(1000500)), /已写好/);
   fs.utimesSync(file, 900, 900); await assert.rejects(write(old(version)), /材料 1 在读过之后改过。重新读一遍/, 'an older file put in its place'); fs.utimesSync(file, 1001, 1001); await assert.rejects(write(native(1000500)), /改过/);
-  fs.utimesSync(file, 9e9, 9e9); assert.match(await write(native(1000500)), /已写好/, 'a date in the future says nothing'); fs.rmSync(file); assert.match(await write(old(version)), /已写好/, 'a file that is gone stays as it was read');
+  const tomorrow = Date.now() / 1000 + 86400; fs.utimesSync(file, tomorrow, tomorrow); assert.match(await write(native(1000500)), /已写好/, 'a date in the future says nothing'); fs.rmSync(file); assert.match(await write(old(version)), /已写好/, 'a file that is gone stays as it was read');
   fs.rmSync(at('reports'), {recursive: true});
 });
 test('without the Python of DSH the report is a Markdown file; an earlier one stays', async () => {
