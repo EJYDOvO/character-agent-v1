@@ -21,7 +21,7 @@ export class Speaking {
    */
   constructor({speech, deliver, folder, file, mode = 'asked', timeoutMs = 45000, log = () => {}}) {
     if (!MODES.includes(mode)) throw Error('Invalid voice reply mode');
-    Object.assign(this, {speech, deliver, folder, file, fallback: mode, timeoutMs, log});
+    Object.assign(this, {speech, deliver, folder, file, fallback: mode, timeoutMs, log, allowed: new AbortController()});
   }
 
   mode() {
@@ -31,6 +31,8 @@ export class Speaking {
   setMode(mode) {
     if (!MODES.includes(mode)) throw Error('mode 只能是 ' + MODES.join('、'));
     const draft = this.file + '.' + randomUUID(); fs.writeFileSync(draft, JSON.stringify({mode}), {mode: 0o600}); fs.renameSync(draft, this.file);
+    // Also for a voice that is being made or waits to be sent.
+    if (mode === 'off') { this.allowed.abort(Error('voice replies were switched off')); this.allowed = new AbortController(); }
     return {off: '已关闭语音回复。', asked: '好，用户要求时才用语音。', free: '好，由你决定什么时候用语音。'}[mode];
   }
   /** What the character has to know beyond the tool's description. */
@@ -52,10 +54,10 @@ export class Speaking {
     if (this.mode() === 'off') throw Error('用户关闭了语音回复，直接用文字回答');
     const words = spoken(String(text ?? '')); if (!words) throw Error('没有可以说的内容');
     if (words.length > MAX_CHARACTERS) throw Error(`一条语音最多 ${MAX_CHARACTERS} 字，这段有 ${words.length} 字。缩短，或改用文字`);
-    const key = createHash('sha256').update(words).digest('hex').slice(0, 16); let file, why;
+    const key = createHash('sha256').update(words).digest('hex').slice(0, 16), wanted = AbortSignal.any([this.allowed.signal, ...(signal ? [signal] : [])]); let file, why;
     try {
-      file = await this.#sound(words, AbortSignal.any([AbortSignal.timeout(this.timeoutMs), ...(signal ? [signal] : [])]));
-      const sent = await this.deliver(agent, {attachments: [{kind: 'voice', name: 'voice.wav', size: fs.statSync(file).size, resource: {type: 'local', path: file}}]}, {key: 'voice:' + key, signal});
+      file = await this.#sound(words, AbortSignal.any([AbortSignal.timeout(this.timeoutMs), wanted])); wanted.throwIfAborted();
+      const sent = await this.deliver(agent, {attachments: [{kind: 'voice', name: 'voice.wav', size: fs.statSync(file).size, resource: {type: 'local', path: file}}]}, {key: 'voice:' + key, signal: wanted});
       if (sent.status === 'sent') return '已经用语音发出这段话，不要再用文字重复。没有别的要说就结束。';
       // It may have arrived: the same words again would be said twice.
       if (sent.status !== 'not-sent') return '语音已经交给 QQ，但没有收到确认。不要重发，也不要用文字重复。';

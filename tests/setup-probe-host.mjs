@@ -14,7 +14,7 @@ import {writeWave} from '../packages/character-media/wave.mjs';
 async function documents(ctx, agent, cwd) {
   const call = (name, args) => ctx.tools.get(name, agent).execute(args, {agent, signal: AbortSignal.timeout(90000), callId: 'probe-' + randomUUID()});
   fs.writeFileSync(path.join(cwd, 'paper.pdf'), pdf(['Revenue grew 12 percent', '']));
-  const read = await call('read_material', {source: 'paper.pdf'});
+  const {text: read} = await call('read_material', {source: 'paper.pdf'});
   // What the pipeline reports once the Office skill is loaded.
   ctx.emit('tools/result', {agent, name: 'skill', arguments: {name: 'office'}, callId: 'probe', signal: AbortSignal.timeout(1000)}, {isError: false, content: [], value: {}});
   const toolsAfterSkill = toolNames(ctx, agent).sort(), {python} = await call('load_workspace_dependencies', {});
@@ -22,11 +22,11 @@ async function documents(ctx, agent, cwd) {
   const converted = await call('document_convert', {input: path.join(cwd, 'report.docx'), format: 'pdf'});
   // The report of a job with three materials: one is damaged, one is a recording that nothing here can write down yet.
   fs.writeFileSync(path.join(cwd, 'broken.pdf'), pdf(['x']).subarray(0, 60)); fs.writeFileSync(path.join(cwd, 'talk.wav'), writeWave(new Float32Array(32000)));
-  const log = [], note = async source => { let text, isError = false; try { text = await call('read_material', {source}); } catch (error) { text = 'Error: ' + error.message; isError = true; } const callId = 'r' + log.length; log.push({type: 'tool/call', data: {turn: 1, callId, name: 'read_material', arguments: JSON.stringify({source})}}, {type: 'tool/result', data: {turn: 1, message: {source: {callId}, content: [{type: 'text', text}], isError}}}); };
+  const log = [], note = async source => { let text, meta, isError = false; try { const value = await call('read_material', {source}); text = value.text; meta = ctx.tools.get('read_material', agent).output.presentationMeta({source}, value); if (!meta.version) throw Error('no version noted for ' + source); } catch (error) { text = 'Error: ' + error.message; isError = true; } const callId = 'r' + log.length; log.push({type: 'tool/call', data: {turn: 1, callId, name: 'read_material', arguments: JSON.stringify({source})}}, {type: 'tool/result', data: {turn: 1, message: {source: {callId}, content: [{type: 'text', text}], isError}, meta}}); };
   for (const source of ['paper.pdf', 'broken.pdf', 'talk.wav']) await note(source);
   const written = await ctx.get('characterMedia').reports.write({seq: log.length, eventAt: seq => log[seq]}, {title: '第一季度经营情况', materials: ['paper.pdf', 'broken.pdf', 'talk.wav'], points: [
     {section: '收入', text: '收入比上一季度增长百分之十二，是本季度最明显的变化。', sources: [{material: 1, quote: 'Revenue grew 12 percent'}]}, {section: '收入', text: '推断：如果趋势不变，下一季度仍会增长。', sources: [{material: 1, quote: 'grew 12 percent'}]}]}, {workspace: cwd, signal: AbortSignal.timeout(90000)});
-  return {written, pdf: read, toolsAfterSkill, python, convertedText: await call('read_material', {source: converted.file})};
+  return {written, pdf: read, toolsAfterSkill, python, convertedText: (await call('read_material', {source: converted.file})).text};
 }
 
 export const name = 'setup-probe';

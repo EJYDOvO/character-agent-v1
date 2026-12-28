@@ -5,11 +5,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {versionOf} from './materials.mjs';
 import {readPdf} from './pdf.mjs';
+import {lettersIn, locate, nearest, runsOf, solid} from './quotes.mjs';
 import {clock, secondsOf} from './timeline.mjs';
 
 const SOURCES = {read_material: 'source', web_fetch: 'url', read: 'file_path'}, LIMITS = {materials: 20, points: 60, sources: 5, text: 1000, quote: 200, title: 60}, SHORTEST = 6;
-const bare = text => text.normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase();
 const isLink = text => /^https?:\/\//i.test(text);
 /** The same material, however it was written. */
 const keyOf = (source, workspace) => isLink(source) ? (URL.canParse(source) ? new URL(source).href : source) : path.resolve(workspace, source);
@@ -18,27 +19,58 @@ const keyOf = (source, workspace) => isLink(source) ? (URL.canParse(source) ? ne
 export function readings(session, workspace) {
   const calls = new Map(), out = [];
   for (let seq = 0; seq < session.seq; seq++) {
-    const {type, data} = session.eventAt(seq) ?? {};
-    if (type === 'tool/call' && Object.hasOwn(SOURCES, data.name)) { try { const source = JSON.parse(data.arguments)[SOURCES[data.name]]; if (typeof source === 'string' && source.trim()) calls.set(data.callId, {tool: data.name, key: keyOf(source.trim(), workspace), turn: data.turn}); } catch { /* the call itself failed then */ } }
+    const {type, data, time} = session.eventAt(seq) ?? {};
+    if (type === 'tool/call' && Object.hasOwn(SOURCES, data.name)) { try { const source = JSON.parse(data.arguments)[SOURCES[data.name]]; if (typeof source === 'string' && source.trim()) calls.set(data.callId, {tool: data.name, key: keyOf(source.trim(), workspace), turn: data.turn, time}); } catch { /* the call itself failed then */ } }
     if (type !== 'tool/result') continue;
     const call = calls.get(data.message?.source?.callId); if (!call) continue;
     const text = data.message.content.filter(b => b.type === 'text').map(b => b.text).join('\n');
-    out.push({...call, failed: data.message.isError === true, text});
+    out.push({...call, failed: data.message.isError === true, text, version: data.meta?.version});
   }
   return out;
 }
+/** Marks the readings of files that have changed since; a file that is gone stays as it was read. */
+async function present(all) {
+  const files = new Map();
+  for (const {key} of all) if (!isLink(key) && !files.has(key)) files.set(key, await versionOf(key));
+  // A native read notes no version: then the time of the change tells, unless it lies in the future.
+  return all.map(r => { const now = files.get(r.key); return {...r, stale: !!now && (r.version ? r.version !== now.version : now.changed > r.time && now.changed <= Date.now())}; });
+}
 
 const field = (text, name) => new RegExp(`^${name}：(.*)$`, 'm').exec(text)?.[1];
-/** One reading of read_material: its parts by page or time, how far it went and what it says is missing. */
+/** web_fetch answers in Markdown: the marks around words, and what escapes a real sign, are not the page's. A sign between two numbers or alone stays. */
+const unmarked = text => text.replace(/\\([\\`*_[\]#+=~>.|-])|[*_`]+/g, (all, sign, at) => {
+  const sides = [text[at - 1] ?? ' ', text[at + all.length] ?? ' '];
+  return sign ?? (sides.every(s => /[\p{sc=Latin}\p{N}]/u.test(s)) || sides.every(s => /\s/.test(s)) ? all : '');
+});
+/**
+ * One reading: its parts in order, each with the stretch `[from, to)` of the material it holds, in pages, lines
+ * or seconds; which stretch was read, of what whole, and what the answer says is missing. What the tool
+ * writes around the material is left out.
+ */
 export function parts({tool, text}) {
-  if (tool !== 'read_material') return {parts: [{text}]};
-  const [head, ...rest] = text.split('\n\n'), body = rest.join('\n\n'), found = [];
-  const marks = /^第 \d+–/.test(field(head, '读了') ?? '') ? /^\[(第 \d+ 页)\]()$/ : /^\[(\d+(?::\d\d){1,2})\] (.*)$/;
-  for (const line of body.split('\n')) { const mark = marks.exec(line); if (mark) found.push({at: mark[1], text: mark[2]}); else if (found.length) found.at(-1).text += '\n' + line; }
-  const page = /第 (\d+)–(\d+) 页/.exec(field(head, '读了') ?? ''), time = /^([\d:]+)–([\d:]+)/.exec(field(head, '读了') ?? ''), name = field(head, '材料') ?? '';
-  return {parts: found, name: name.replace(/（[^（）]*）$/, ''), lost: field(head, '没读到'),
-    range: page ? [+page[1], +page[2] + 1] : time ? [secondsOf(time[1]), secondsOf(time[2])] : undefined,
-    whole: page ? [1, +/共 (\d+) 页/.exec(name)?.[1] + 1] : time && /长 ([\d:]+)/.test(name) ? [0, secondsOf(/长 ([\d:]+)/.exec(name)[1])] : undefined, pages: !!page};
+  if (tool === 'web_fetch') {
+    const [body, rest] = text.replace(/^Fetched [^\n]*\n\n[^\n]*\n\n/, '').split(/\n\n\(Content truncated\.[^\n]*\)$/);
+    return {parts: [{from: 0, to: 1, text: unmarked(body)}], range: [0, 1], lost: rest === undefined ? undefined : '网页太长，只有前面一部分'};
+  }
+  if (tool === 'read') {
+    const body = /^<path>[^\n]*<\/path>\n<type>file<\/type>\n<content>\n([\s\S]*)\n<\/content>$/.exec(text)?.[1]; if (body === undefined) return {parts: [{from: 0, to: 1, text}], range: [0, 1]};
+    const lines = body.split('\n').flatMap(line => { const m = /^(\d+): ([\s\S]*)$/.exec(line); if (!m) return []; const whole = m[2].replace(/\.\.\. \(line truncated to \d+ chars\)$/, ''); return [{at: `第 ${m[1]} 行`, from: +m[1], to: +m[1] + (whole === m[2] ? 1 : 0.5), text: whole}]; });
+    const total = /\((?:End of file - total|Showing lines \d+-\d+ of) (\d+)[^\n]*\)$/.exec(body)?.[1];
+    return {parts: lines, unit: '行', range: lines.length ? [lines[0].from, lines.at(-1).from + 1] : undefined, whole: total && +total ? [1, +total + 1] : undefined};
+  }
+  const [head, ...rest] = text.split('\n\n'), read = field(head, '读了') ?? '', lost = field(head, '没读到'), name = field(head, '材料') ?? '', found = [];
+  const page = /第 (\d+)–(\d+) 页/.exec(read), time = /^([\d:]+)–([\d:]+)/.exec(read), marks = page ? /^\[(第 (\d+) 页)\]()$/ : /^\[((\d+(?::\d\d){1,2}))\] (.*)$/;
+  const range = page ? [+page[1], +page[2] + 1] : time ? [secondsOf(time[1]), secondsOf(time[2])] : undefined;
+  if (range) for (const line of rest.join('\n\n').replace(/\n\[画面 [\d:]+\] [\s\S]*$/, '').split('\n')) { const mark = marks.exec(line); if (mark) found.push({at: mark[1], from: page ? +mark[2] : secondsOf(mark[2]), text: mark[3]}); else if (found.length) found.at(-1).text += '\n' + line; }
+  // A page of which only the beginning was read, and sound that nobody could write down, end a stretch.
+  const cut = new Set(/第 ([\d、]+) 页太长/.exec(lost ?? '')?.[1].split('、').map(Number)), holes = [...(lost ?? '').matchAll(/([\d:]+)–([\d:]+) 没有转写出来/g)].map(m => secondsOf(m[1]));
+  found.forEach((part, i) => {
+    if (page) { part.to = part.from + (cut.has(part.from) ? 0.5 : 1); return; }
+    part.to = Math.min(found[i + 1]?.from ?? range[1], ...holes.filter(at => at >= part.from));
+    if (!i && !holes.some(at => at < part.from)) part.from = range[0];
+  });
+  const long = /长 ([\d:]+)/.exec(name)?.[1];
+  return {parts: found, name: name.replace(/（[^（）]*）$/, ''), lost, range, unit: page ? '页' : undefined, whole: page ? [1, +/共 (\d+) 页/.exec(name)?.[1] + 1] : time && long ? [0, secondsOf(long)] : undefined};
 }
 /** `[from, to)` without what the ranges cover. */
 function gaps([from, to], ranges) {
@@ -46,46 +78,40 @@ function gaps([from, to], ranges) {
   for (const [start, end] of [...ranges].sort((a, b) => a[0] - b[0])) { if (start > at) open.push([at, Math.min(start, to)]); at = Math.max(at, end); if (at >= to) break; }
   if (at < to) open.push([at, to]); return open.filter(([a, b]) => b > a);
 }
-const span = ([from, to], pages) => pages ? (to - 1 === from ? `第 ${from} 页` : `第 ${from}–${to - 1} 页`) : `${clock(from)}–${clock(to)}`;
+const span = ([from, to], unit) => unit ? (to - 1 === from ? `第 ${from} ${unit}` : `第 ${from}–${to - 1} ${unit}`) : `${clock(from)}–${clock(to)}`;
 
-/** What is known of one material: its texts, how much was read, what is missing. */
+/** Whether two readings can be of the same content: by the version noted then; without one, by what both of them hold. */
+function agree(a, b) {
+  if (a.version && b.version) return a.version === b.version;
+  const [here, there] = [a, b].map(r => { const texts = new Map(); for (const {at, text} of r.parts) texts.set(at, (texts.get(at) ?? '') + text); return texts; });
+  // One of them may have stopped in the middle of a part.
+  return [...here].every(([at, text]) => !there.has(at) || text.startsWith(there.get(at)) || there.get(at).startsWith(text));
+}
+/** The readings of one tool as one text: the newest one of a stretch counts, an older one adds what lies outside, unless the material has changed since. */
+function together(readings) {
+  const kept = [], covered = [], found = [], missing = [];
+  for (const r of readings.toReversed()) {
+    // Nothing was read then: why counts until a later one reads something.
+    if (!r.range) { if (r.lost && !kept.length) missing.push(r.lost); continue; }
+    if (!kept.every(k => agree(k, r))) continue;
+    kept.push(r); if (r.lost && gaps(r.range, covered).length) missing.push(r.lost);
+    found.push(...r.parts.filter(p => gaps([p.from, Math.max(p.to, p.from + 0.01)], covered).length)); covered.push(r.range);
+  }
+  const last = kept.find(r => r.whole), left = last ? gaps(last.whole, covered) : [];
+  if (left.length) missing.push('没有读' + left.map(g => span(g, last.unit)).join('、'));
+  return {runs: runsOf(found.sort((a, b) => a.from - b.from)), missing};
+}
+
+/** What is known of one material: its texts, how much was read, what is missing; `changed` when the file is no longer what was read. */
 export function materialOf(source, all, workspace) {
-  const key = keyOf(source, workspace), mine = all.filter(r => r.key === key), read = mine.filter(r => !r.failed).map(parts);
+  const key = keyOf(source, workspace), mine = all.filter(r => r.key === key), read = mine.filter(r => !r.failed && !r.stale).map(r => ({...r, ...parts(r)}));
   const label = read.findLast(r => r.name)?.name ?? (isLink(source) ? source : path.basename(source));
   if (!mine.length) return {label, tried: false};
-  const missing = [], covered = [];
-  // The newest reading of a stretch counts; an older one adds only what lies outside.
-  for (const r of read.toReversed()) { const fresh = !r.range || gaps(r.range, covered).length; if (r.lost && fresh) missing.push(r.lost); if (r.range) covered.push(r.range); }
-  const last = read.findLast(r => r.whole), left = last ? gaps(last.whole, covered) : [];
-  if (left.length) missing.push('没有读' + left.map(g => span(g, last.pages)).join('、'));
-  const words = read.flatMap(r => r.parts);
+  if (mine.at(-1).stale) return {label, tried: true, changed: true, runs: [], missing: []};
+  const texts = Object.values(Object.groupBy(read, r => r.tool)).map(together), runs = texts.flatMap(t => t.runs), missing = texts.flatMap(t => t.missing);
   if (!read.length) missing.push(mine.at(-1).text.replace(/^(?:Error: )+/, '').split('\n')[0].slice(0, 200));
-  if (!words.length && !missing.length) missing.push('没有读到文字');
-  return {label, tried: true, link: isLink(source) ? source : undefined, read: words.length > 0, parts: words, missing};
-}
-/** Where the words stand: {at} or undefined. Words may run on into the next part. */
-export function locate(quote, list) {
-  const wanted = bare(quote);
-  for (let i = 0; i < list.length; i++) {
-    const own = bare(list[i].text), next = list[i + 1] ? bare(list[i + 1].text) : '', found = (own + next).indexOf(wanted);
-    if (found >= 0 && found < own.length) return {at: list[i].at};
-  }
-  return undefined;
-}
-
-/** The words of the material that share the longest stretch with a quote that is not there, or undefined. */
-export function nearest(quote, list) {
-  const wanted = [...bare(quote)], raw = [...list.map(p => p.text).join('\n')], from = [], signs = [];
-  raw.forEach((sign, i) => { for (const s of bare(sign)) { signs.push(s); from.push(i); } });
-  let best = 0, start = 0, before = new Uint16Array(wanted.length + 1);
-  signs.forEach((sign, i) => {
-    const row = new Uint16Array(wanted.length + 1);
-    for (let j = 1; j <= wanted.length; j++) if (wanted[j - 1] === sign && (row[j] = before[j - 1] + 1) > best) { best = row[j]; start = i + 1 - j; }
-    before = row;
-  });
-  if (best < SHORTEST) return undefined;
-  const [first, last] = [Math.max(0, start), Math.min(signs.length, start + wanted.length) - 1];
-  return raw.slice(from[first], from[last] + 1).join('').replace(/\s+/g, ' ').slice(0, LIMITS.quote);
+  if (!runs.length && !missing.length) missing.push('没有读到文字');
+  return {label, tried: true, link: isLink(source) ? source : undefined, read: runs.length > 0, runs, missing};
 }
 
 const checked = (value, name, limit) => { const text = typeof value === 'string' ? value.replace(/[\s\p{Cc}]+/gu, ' ').trim() : ''; if (!text || text.length > limit) throw Error(`${name} 要有内容，最多 ${limit} 字`); return text; };
@@ -94,22 +120,23 @@ const amount = (list, name, limit) => { if (!Array.isArray(list) || !list.length
 /** @returns {{blocks: {kind: string, text: string}[], materials: object[], points: number}} the checked report, or an Error that names every problem */
 export function compose({title, materials, points}, all, workspace) {
   title = checked(title, 'title', LIMITS.title); const wrong = [], used = new Set();
-  const known = amount(materials, 'materials', LIMITS.materials).map((m, i) => { const material = materialOf(checked(m, 'materials', 2000), all, workspace); if (!material.tried) wrong.push(`材料 ${i + 1} 还没有读过。先读它；读不了也要试一次，失败的原因会写进报告`); return material; });
+  const known = amount(materials, 'materials', LIMITS.materials).map((m, i) => { const material = materialOf(checked(m, 'materials', 2000), all, workspace); if (!material.tried) wrong.push(`材料 ${i + 1} 还没有读过。先读它；读不了也要试一次，失败的原因会写进报告`); else if (material.changed) wrong.push(`材料 ${i + 1} 在读过之后改过。重新读一遍，按现在的内容引用`); return material; });
   const blocks = []; let section;
   amount(points, 'points', LIMITS.points).forEach((point, i) => {
     const text = checked(point?.text, `第 ${i + 1} 条的 text`, LIMITS.text), from = [];
     for (const {material: number, quote} of amount(point.sources, `第 ${i + 1} 条的 sources`, LIMITS.sources)) {
       const material = known[number - 1], words = checked(quote, `第 ${i + 1} 条的 quote`, LIMITS.quote);
       if (!material) { wrong.push(`第 ${i + 1} 条：没有材料 ${number}`); continue; }
-      const place = bare(words).length < SHORTEST ? undefined : material.read ? locate(words, material.parts) : undefined;
+      if (!material.tried || material.changed) continue;
+      if (lettersIn(words) < SHORTEST) { wrong.push(`第 ${i + 1} 条：“${words}”太短，至少 ${SHORTEST} 个字`); continue; }
+      const place = locate(words, material.runs), near = place ? undefined : nearest(words, material.runs, {shortest: SHORTEST, limit: LIMITS.quote});
       if (place) { used.add(number); from.push(`[${number}]${place.at ? ' ' + place.at : ''}“${words}”`); }
-      else if (material.tried && bare(words).length < SHORTEST) wrong.push(`第 ${i + 1} 条：“${words}”太短，至少 ${SHORTEST} 个字`);
-      else if (material.tried) { const near = nearest(words, material.parts); wrong.push(`第 ${i + 1} 条：读到的材料 ${number} 里没有“${words}”` + (near ? `，最接近的原文是“${near}”` : '')); }
+      else wrong.push(`第 ${i + 1} 条：读到的材料 ${number} 里没有“${words}”` + (near ? `，最接近的原文是“${near}”` : ''));
     }
     if (point.section !== undefined && point.section !== section) { section = checked(point.section, 'section', LIMITS.title); blocks.push({kind: 'heading', text: section}); }
     blocks.push({kind: 'point', text}, {kind: 'source', text: '来源：' + from.join('；')});
   });
-  if (wrong.length) throw Error('报告没有写。' + wrong.join('；') + '。quote 要照抄工具返回的原文；材料里没有的结论不要写');
+  if (wrong.length) throw Error('报告没有写。' + wrong.join('；') + '。quote 要照抄工具返回的原文，连同标点、正负号和完整的数字；材料里没有的结论不要写');
   const incomplete = known.filter(m => m.missing.length);
   return {points: points.length, materials: known, blocks: [{kind: 'title', text: title},
     ...(incomplete.length ? [{kind: 'note', text: `有 ${incomplete.length} 份材料没有读到或没有读全，见文末“材料”。`}] : []), ...blocks, {kind: 'heading', text: '材料'},
@@ -146,7 +173,7 @@ export class Reports {
 
   /** @returns {Promise<string>} the files and what is missing, for the character */
   async write(session, args, {workspace, signal}) {
-    const all = readings(session, workspace), report = compose(args, all, workspace), files = await this.#files(report.blocks, workspace, signal);
+    const all = await present(readings(session, workspace)), report = compose(args, all, workspace), files = await this.#files(report.blocks, workspace, signal);
     const listed = new Set(args.materials.map(m => keyOf(m.trim(), workspace))), turn = all.at(-1)?.turn, others = [...new Set(all.filter(r => r.failed && r.turn === turn && r.tool === 'read_material' && !listed.has(r.key)).map(r => r.key))];
     return [`报告已写好，重新打开核对过：${files[0]}`, ...files.slice(1).map(f => `可以编辑的版本：${f}`), `${report.points} 条结论都在材料里找到了原文。这只说明引用是真的，结论对不对由你负责。`,
       ...report.materials.flatMap((m, i) => m.missing.length ? [`材料 ${i + 1}（${m.label}）缺：${m.missing.join('；')}`] : []), ...(others.length ? [`这一轮还有读取失败、没有列入报告的材料：${others.join('、')}`] : []),
@@ -166,8 +193,8 @@ export class Reports {
     try {
       const bytes = fs.readFileSync(base + '.docx'), version = randomUUID(), kit = this.office(); if (!kit) throw Error('no converter');
       fs.writeFileSync(base + '.pdf', (await kit.convert({extension: 'docx', priority: 'foreground', source: {key: 'character-report:' + version, version, bytes: bytes.length, read: async () => ({bytes, version})}}, signal)).pdf);
-      const {pages} = await readPdf(base + '.pdf', {run: this.run, python: this.python, limit: 1e6, signal}), shown = bare(pages.map(p => p.text ?? '').join(''));
-      if (!blocks.every(b => shown.includes(bare(b.text)))) throw Error('the PDF does not show every line');
+      const {pages} = await readPdf(base + '.pdf', {run: this.run, python: this.python, limit: 1e6, signal}), shown = solid(pages.map(p => p.text ?? '').join('\n'));
+      if (!blocks.every(b => shown.includes(solid(b.text)))) throw Error('the PDF does not show every line');
       return [base + '.pdf', base + '.docx'];
     } catch (error) { fs.rmSync(base + '.pdf', {force: true}); signal?.throwIfAborted(); this.log('Report without PDF: ' + error.message); return [base + '.docx']; }
   }
