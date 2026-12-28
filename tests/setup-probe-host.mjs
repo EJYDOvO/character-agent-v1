@@ -26,8 +26,7 @@ async function documents(ctx, agent, cwd) {
   for (const source of ['paper.pdf', 'broken.pdf', 'talk.wav']) await note(source);
   const written = await ctx.get('characterMedia').reports.write({seq: log.length, eventAt: seq => log[seq]}, {title: '第一季度经营情况', materials: ['paper.pdf', 'broken.pdf', 'talk.wav'], points: [
     {section: '收入', text: '收入比上一季度增长百分之十二，是本季度最明显的变化。', sources: [{material: 1, quote: 'Revenue grew 12 percent'}]}, {section: '收入', text: '推断：如果趋势不变，下一季度仍会增长。', sources: [{material: 1, quote: 'grew 12 percent'}]}]}, {workspace: cwd, signal: AbortSignal.timeout(90000)});
-  const {speaking} = ctx.get('characterMedia'), before = speaking.mode(); await call('voice_setting', {mode: 'off'}); const voice = speaking.mode(); await call('voice_setting', {mode: before});
-  return {written, voice, pdf: read, toolsAfterSkill, python, convertedText: (await call('read_material', {source: converted.file})).text};
+  return {written, pdf: read, toolsAfterSkill, python, convertedText: (await call('read_material', {source: converted.file})).text};
 }
 
 export const name = 'setup-probe';
@@ -46,7 +45,13 @@ export function apply(ctx, {cwd, result, presets}) {
           tools: toolNames(ctx, agent).sort(),
           skills: (await ctx.skills.list({scope: agent, cwd})).map(skill => skill.name).sort(),
         };
-        if (preset === 'qq-character') report.documents = await documents(ctx, agent, cwd);
+        if (preset === 'qq-character') {
+          report.documents = await documents(ctx, agent, cwd);
+          // From the reply policy, inside the scope of the character, to the service of character-media.
+          const replies = ctx.get('voiceReplies'); let asked; replies.heard = message => { asked = message; };
+          ctx.agentPresets.serviceFor(agent, 'interactionPolicy').get(agent).admitInput({id: 'probe'}, {text: '你好', voice: true}); delete replies.heard;
+          report.heard = {agent: asked?.agent === agent, text: asked?.text, voice: asked?.voice, ask: typeof asked?.ask};
+        }
       }
       const speech = ctx.get('speechToText')?.snapshot();
       report.speech = {providers: speech?.providers.map(p => [p.id, p.location, p.preparation.phase]), heard: ctx.get('voiceTranscriber')?.state()};

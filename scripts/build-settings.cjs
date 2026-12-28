@@ -13,7 +13,7 @@ function managerSettings(value,install){
 // Voice replies: how often, which voice of the Mac, or a speech server on this computer.
 function voiceSettings(v){
  if(v===undefined)return undefined;const holds=(o,keys)=>!!o&&typeof o==='object'&&!Array.isArray(o)&&Object.entries(o).every(([k,value])=>keys.includes(k)&&(k==='server'||typeof value==='string'&&value));
- if(!holds(v,['replies','name','server'])||v.replies!==undefined&&!['off','asked','free'].includes(v.replies)||v.server!==undefined&&!(holds(v.server,['url','model','voice'])&&v.server.url))throw Error('voice must be {replies: "off"|"asked"|"free", name, server: {url, model, voice}}');
+ if(!holds(v,['replies','name','server'])||v.replies!==undefined&&!['off','asked','follow','random','always','free'].includes(v.replies)||v.server!==undefined&&!(holds(v.server,['url','model','voice'])&&v.server.url))throw Error('voice must be {replies: "off"|"asked"|"follow"|"random"|"always", name, server: {url, model, voice}}');
  return v;
 }
 module.exports=()=>{

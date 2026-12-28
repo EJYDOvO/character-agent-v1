@@ -117,7 +117,9 @@ export function createConversations(io,host){
    try{onInput?.(record,message,p||undefined,input);}
    catch(error){return {status:'not-delivered',reason:'entry-error',error};}
    diagnostics?.emit('conversation','input',{sessionId:record.sessionId,conversation:target(record)?.conversation,inputId:input?.message?.id,status:'accepted'});
-   if(p)p.admitInput?.(message);
+   // The user's own words, without what the adapter adds for the model.
+   const said=input?.message,spoken=(said?.attachments??[]).filter(a=>a.kind==='voice');
+   if(p)p.admitInput?.(message,said?{text:[said.text,...spoken.map(a=>a.transcript)].filter(Boolean).join('\n'),voice:spoken.length>0}:undefined);
    let mode;
    if(revise){p.revise(message);mode='revise';}
    else if(interactive&&record.agent.status==='running'){p.intervene(message);mode='intervene';}

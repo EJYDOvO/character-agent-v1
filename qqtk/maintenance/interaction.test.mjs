@@ -45,6 +45,12 @@ test('with streaming on or off, a policy bubble is one Unified I/O request and n
  }
 });
 
+test('an answer sent as a voice does not wait for the policy that is sending it; a file of a tool does',async()=>{
+ const p={bind(t){this.transport=t;},event(){},idle:()=>new Promise(()=>{})},f=outbound(p),voice={attachments:[{kind:'voice',resource:{type:'local',path:'/v.wav'}}]};f.handler(f.session,{type:'turn/start'});
+ await p.transport.sendText(voice,{kind:'assistant',reply:1,bubble:1});assert.deepEqual(JSON.parse(JSON.stringify(f.delivered[0].message)),voice);
+ void f.manager.submitOutput(f.record,voice,{delivery:{kind:'tool-or-error'}});await new Promise(r=>setTimeout(r,20));assert.equal(f.delivered.length,1);
+});
+
 test('native Host context does not stop QQ output, and cannot clear background suppression',()=>{
  const events=[],p={bind(t){this.transport=t;},admitInput(){},event:e=>events.push(e.type),stopOutput(){this.stops=(this.stops??0)+1;}};
  const f=outbound(p);f.manager.trackInteractionInput(f.record,{id:'qq',source:{kind:'user'}});

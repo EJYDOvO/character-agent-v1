@@ -1,5 +1,6 @@
 // Host plugin: what the character can hear and read beyond text files.
 // `voiceTranscriber` is what the QQ gateway asks about a voice message;
+// `voiceReplies` is what the reply policy asks about sending an answer as a voice;
 // `characterMedia` serves the character's own tools (tools.mjs).
 // The voice of the character is registered with the Host's speech service.
 import fs from 'node:fs';
@@ -7,6 +8,7 @@ import path from 'node:path';
 import {Hearing} from './hearing.mjs';
 import {Materials} from './materials.mjs';
 import {bundledPython, programs} from './programs.mjs';
+import {VoiceReplies} from './replies.mjs';
 import {Reports} from './report.mjs';
 import {Screen} from './screen.mjs';
 import {Speaking} from './speaking.mjs';
@@ -34,6 +36,7 @@ export function apply(ctx, {cache, voices, directory, voice = {}} = {}) {
     if (provider) inner.effect(() => inner.textToSpeech.register(provider));
   });
   ctx.provide('voiceTranscriber', hearing);
+  ctx.provide('voiceReplies', new VoiceReplies({speaking, isCurrent: agent => ctx.get('characterIdentity')?.isCurrentAgent(agent) === true, log}));
   ctx.provide('characterMedia', {
     screen: process.platform === 'darwin' ? new Screen({run, approval: ctx.approval, isCurrent: agent => ctx.get('characterIdentity')?.isCurrentAgent(agent) === true}) : undefined,
     hearing, speaking, materials: new Materials({run, videos, hearing, python}), reports: new Reports({run, python, office: () => ctx.get('officeKit'), log}),
