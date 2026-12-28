@@ -12,7 +12,7 @@ export function apply(ctx) {
     inner.effect(() => inner.systemPrompt.context({name: 'character:voice', order: 83, interpolate: false, text: () => media.speaking.context()}));
     inner.tools.register(defineTool({
       name: 'voice_reply',
-      description: '用你的声音给用户发一条语音，代替文字回复。只在用户要求语音时用，除非用户让你自己决定。text 写成口语，最多 200 字，不写链接、代码、表格和动作描写。发出后不要用文字重复同样的话；没有成功时程序会自动改发文字。',
+      description: '用你的声音给用户发一条语音，代替文字回复。只在用户这次要求语音时用。text 写成口语，最多 200 字，不写链接、代码、表格和动作描写。发出后不要用文字重复同样的话；没有成功时程序会自动改发文字。',
       parameters: {
         text: {type: 'string', required: true, description: '要说的话'},
       },
@@ -21,14 +21,6 @@ export function apply(ctx) {
         if (!exec.agent) throw Error('Owning session required');
         return media.speaking.say(exec.agent, text, {signal: exec.signal});
       },
-    }));
-    // A tool of its own: as an option of voice_reply the model took it for a wish to remember, or only said yes.
-    inner.tools.register(defineTool({
-      name: 'voice_setting',
-      description: '设置以后要不要用语音回复。用户对以后发不发语音提出要求时，先调用它再回答。这是程序的开关：不调用就没有改变，记进长期记忆也不起作用。',
-      parameters: {mode: {type: 'string', required: true, enum: ['off', 'asked', 'free'], description: 'off 不发语音，只用文字；asked 用户要求时才发；free 由你决定什么时候发'}},
-      output: {schema: {type: 'string'}, render: (_args, value) => [{type: 'text', text: value}]},
-      async execute({mode}, exec) { if (!exec.agent) throw Error('Owning session required'); return media.speaking.setMode(mode); },
     }));
     if (media.screen) inner.tools.register(defineTool({
       name: 'take_screenshot',

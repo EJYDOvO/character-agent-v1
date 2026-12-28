@@ -47,10 +47,10 @@ test('voice switched off in the meantime: no sound goes out, the words do', asyn
   await speaking.say(agent, '你好'); assert.deepEqual(sent, ['voice', '你好']); speaking.setMode('asked'); speaking.deliver = async (_agent, _message, {signal}) => { assert(!signal.aborted); return {status: 'sent'}; }; assert.match(await speaking.say(agent, '再说'), /用语音发出/);
 });
 test('the Owner decides how often; the choice stays', async () => {
-  const {dir, sent, speaking} = setup(); assert.equal(speaking.mode(), 'asked'); assert.equal(speaking.context(), '', 'the usual case costs no words');
+  const {dir, sent, speaking} = setup(); assert.equal(speaking.mode(), 'follow'); assert.match(speaking.context(), /用户发来语音时.*不用记进长期记忆/); assert.match(new Speaking({folder: dir}).context(), /没有可用的声音/);
   speaking.setMode('off'); await assert.rejects(speaking.say(agent, '你好'), /关闭了语音/); assert.equal(sent.length, 0);
-  const again = new Speaking({folder: dir, file: path.join(dir, 'mode.json'), mode: 'free'}); assert.equal(again.mode(), 'off'); again.setMode('free'); assert.match(speaking.context(), /自己决定/);
-  fs.writeFileSync(path.join(dir, 'mode.json'), '{'); assert.equal(speaking.mode(), 'asked'); assert.throws(() => speaking.setMode('always'), /mode/); assert.throws(() => new Speaking({mode: 'x'}), /mode/);
+  const again = new Speaking({folder: dir, file: path.join(dir, 'mode.json'), mode: 'free'}); assert.equal(again.mode(), 'off'); again.setMode('random'); assert.match(speaking.context(), /偶尔/); fs.writeFileSync(path.join(dir, 'mode.json'), '{"mode":"free"}'); assert.equal(speaking.mode(), 'random', 'the name of an earlier version'); assert.equal(new Speaking({folder: dir, mode: 'free'}).mode(), 'random');
+  fs.writeFileSync(path.join(dir, 'mode.json'), '{'); assert.equal(speaking.mode(), 'follow'); assert.throws(() => speaking.setMode('never'), /mode/); assert.throws(() => new Speaking({mode: 'x'}), /mode/);
   await assert.rejects(speaking.say(agent, '长'.repeat(201)), /200 字/); await assert.rejects(speaking.say(agent, '😀'), /没有可以说/);
 });
 test('the voices of a Mac: Chinese ones, the wanted or usual one first', () => {

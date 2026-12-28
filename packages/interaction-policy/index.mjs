@@ -87,19 +87,25 @@ export function apply(ctx,input={}){
  // Routing only: classifies an input that arrives while the Agent runs. Same
  // native llm route as the hang-on draft, no sessionId, nothing persisted; the
  // policy treats any failure or timeout as an independent follow-up.
- const judge=async({agent,current,incoming,phase,signal})=>{
-  const message={id:randomUUID(),role:'user',source:{kind:'interaction-judge'},content:[{type:'text',text:`当前请求：${current||'（未知）'}\n助手状态：${JUDGE_PHASES[phase]??JUDGE_PHASES.text}\n新消息：${incoming}`}]};
+ const oneWord=async(agent,system,question,signal)=>{
+  const message={id:randomUUID(),role:'user',source:{kind:'interaction-judge'},content:[{type:'text',text:question}]};
   let text='';
-  for await(const chunk of ctx.llm.stream({...route(agent),system:judgePrompt,messages:[message],maxTokens:16,signal:AbortSignal.any([signal,AbortSignal.timeout(5000)])})){
+  for await(const chunk of ctx.llm.stream({...route(agent),system,messages:[message],maxTokens:16,signal})){
    if(chunk.type==='text-delta')text+=chunk.text;else if(chunk.type==='tool-call-delta')throw Error('Interaction judge requested a tool');
   }
+  return text;
+ };
+ const judge=async({agent,current,incoming,phase,signal})=>{
+  const text=await oneWord(agent,judgePrompt,`当前请求：${current||'（未知）'}\n助手状态：${JUDGE_PHASES[phase]??JUDGE_PHASES.text}\n新消息：${incoming}`,AbortSignal.any([signal,AbortSignal.timeout(5000)]));
   return /\b(revise|priority|supplement|append)\b/u.exec(text.toLowerCase())?.[1]??'append';
  };
+ // Optional Host service: whether an answer goes out as a voice (character-media).
+ const voice=message=>ctx.get?.('voiceReplies')?.heard({...message,ask:(system,question)=>oneWord(message.agent,system,question,AbortSignal.timeout(8000))});
  // Native scoped callbacks admit real Agents. The public lookup cannot enroll
  // an arbitrary Agent or a model-supplied Session ID.
  const admit=agent=>{
   if(disposed||!agent?.session)throw Error('Interaction scope unavailable');
-  let policy=controllers.get(agent);if(!policy){policy=new Interaction(agent,config,undefined,drafter,judge);controllers.set(agent,policy);}return policy;
+  let policy=controllers.get(agent);if(!policy){policy=new Interaction(agent,config,undefined,drafter,judge,voice);controllers.set(agent,policy);}return policy;
  };
  const get=agent=>{const p=controllers.get(agent);if(disposed||!p)throw Error('Agent outside Interaction scope');return p;};
  ctx.provide('interactionPolicy',Object.freeze({contractVersion:1,get}));

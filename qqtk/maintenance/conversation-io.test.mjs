@@ -259,9 +259,9 @@ test('duplicate deliveries through the wiring create one input, also concurrentl
 });
 
 test('Interaction: input during a run is an intervention, an idle Agent gets a followup, revisions need a policy, a failed lookup withholds',async t=>{
- const h=host(t),calls=[],seen=[];let policy;
+ const h=host(t),calls=[],seen=[],said=[];let policy;
  const p=platform(createAgentIO(),h.manager,{policy:agent=>{if(policy==='throw')throw Error('scope unavailable');assert.equal(typeof agent.followup,'function');return policy;},onInput:(record,message,pol)=>seen.push([message.id,!!pol])});
- policy={intervene:m=>calls.push(['intervene',m.content[0].text]),admitInput:m=>calls.push(['admit',m.id]),revise:m=>calls.push(['revise',m.content[0].text])};
+ policy={intervene:m=>calls.push(['intervene',m.content[0].text]),admitInput:(m,words)=>{calls.push(['admit',m.id]);said.push(words);},revise:m=>calls.push(['revise',m.content[0].text])};
  await p.receive('u1','i0','开始');const record=current(h.manager,'dm','u1');
  assert.deepEqual(texts(record),['开始'],'an idle Agent gets a native followup, also with Interaction');
  record.agent.status='running';
@@ -269,6 +269,9 @@ test('Interaction: input during a run is an intervention, an idle Agent gets a f
  assert.equal(r.mode,'intervene');assert.equal(r.interactive,true);assert.deepEqual(texts(record),['开始'],'no second native input');
  assert.deepEqual(calls.slice(-2),[['admit',r.message.id],['intervene','插话']],'the policy admits the input before it acts');
  assert.deepEqual(seen.at(-1),[r.message.id,true]);
+ assert.deepEqual(said.at(-1),{text:'插话',voice:false});
+ await p.conversation.handoff({platform:'chat-a',adapter:'chat-a-gateway',accountId:'acct',conversation:{type:'direct',id:'u1'},sender:{id:'u1'},message:{id:'i2',text:'',attachments:[{kind:'voice',transcript:'说的话'}]}},{replyTarget:{peer:'u1',input:'i2'},content:'[Voice message] 说的话'});
+ assert.deepEqual(said.at(-1),{text:'说的话',voice:true},'his own words, without the labels for the model');
  const revised=p.conversation.submit(record,'更正：别删',{revise:true});assert.equal(revised.mode,'revise');assert.deepEqual(calls.at(-1),['revise','更正：别删']);
  policy=undefined;record.agent.status='running';
  assert.deepEqual({...p.conversation.submit(record,'更正',{revise:true})},{status:'not-delivered',reason:'no-interaction'});

@@ -231,7 +231,8 @@ export function createInteractionOutbound(ctx, manager, sender, config, logger, 
     async function submit(record,text,{id,input,turn,signal,delivery}){
         if(!io){logger.error?.('im-qqbot: output withheld: Unified Agent I/O unavailable');return {id,status:'not-sent',reason:'adapter-unavailable',parts:[]};}
         // A file or voice follows the text written before it, which the policy may still be sending.
-        if(typeof text!=='string'&&text?.attachments)await policyFor(record)?.idle?.();
+        // An answer sent as a voice comes from the policy itself, in its own order.
+        if(typeof text!=='string'&&text?.attachments&&delivery?.kind!=='assistant')await policyFor(record)?.idle?.();
         // The lease keeps this Turn's controller (and so /stop) reachable until the
         // I/O has settled the message; capacity never evicts a held controller.
         const lease=turns.acquire(record.sessionId,turn);

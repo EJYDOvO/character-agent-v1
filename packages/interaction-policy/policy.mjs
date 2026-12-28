@@ -158,7 +158,10 @@ export class Interaction {
   // not append Session events, create Agents or touch Memory.
   // judge({agent,current,incoming,phase,signal}) classifies an input that arrives
   // mid-run as revise/priority/supplement/append. It routes only; it never answers.
-  constructor(agent,config={},clock={now:Date.now,set:setTimeout,clear:clearTimeout},drafter,judge) {
+  // voice({agent,text,voice}) hears each message of the user and says how its answer may
+  // be spoken: {fits(reply), record(reply,signal) -> {message,done} or nothing}.
+  constructor(agent,config={},clock={now:Date.now,set:setTimeout,clear:clearTimeout},drafter,judge,voice) {
+    this.voice=typeof voice==='function'?voice:null;
     this.agent=agent;this.config=options(config);this.clock=clock;this.drafter=typeof drafter==='function'?drafter:null;this.judge=typeof judge==='function'?judge:null;this.intervention=null;this.hold=null;this.draftControl=null;this.candidate=null;this.chain=Promise.resolve();this.token=ticket();this.active=false;this.closed=false;this.transport=null;this.tools=new Set();this.seen=new WeakSet();this.revision=-1;this.errors=[];this.message=null;this.children=new Map();this.replyCtx=null;
   }
   bind(transport) {
@@ -168,14 +171,16 @@ export class Interaction {
     if(transport.requireIngress&&!this.transport?.requireIngress)this.background=true;
     this.transport=transport;if(this.message&&!this.message.transport)this.message.transport=transport;return true;
   }
-  admitInput(message){
+  /** @param said the user's own words and whether he spoke them; nothing when unknown */
+  admitInput(message,said){
     if(!message||typeof message!=='object')throw Error('Native input required');
     this.inputs??=new Map();
     // Expired entries stay recognisable until the bounded table needs the room:
     // event() answers a late input instead of mistaking it for an unknown source.
     if(this.inputs.size>=100)for(const [key,input]of this.inputs)if(this.expired(input))this.inputs.delete(key);
     if(this.inputs.size>=100)throw Error('Too many pending interaction inputs');
-    this.inputs.set(message.id??message,{message,at:this.clock.now()});
+    let voice;if(said&&this.voice)try{voice=this.voice({agent:this.agent,text:said.text,voice:said.voice});}catch{this.note('voice-unavailable');}
+    this.inputs.set(message.id??message,{message,at:this.clock.now(),voice});
   }
   expired(input){return this.clock.now()-input.at>this.config.inputTtlMs;}
   queue(fn,token=this.token) {
@@ -250,7 +255,9 @@ export class Interaction {
     if(!this.transport)return;
     if(final){
       const parts=semanticParts(m.pending,this.config,Math.max(1,this.config.maxBubbles-this.bubbles));
-      for(const part of parts){this.finishBubble(m,part);if(part.trim())this.bubbles++;}
+      // Words before a tool runs stay text; the answer itself is spoken.
+      if(!this.toolSeen&&this.spoken(m)){const token=this.token;this.bubbles++;this.queue(()=>this.speak(m,m.full,parts,token));}
+      else for(const part of parts){this.finishBubble(m,part);if(part.trim())this.bubbles++;}
       m.pending='';m.finished=true;
     }
   }
@@ -264,7 +271,7 @@ export class Interaction {
     // Read the latest cumulative snapshot when execution begins, not at enqueue.
     this.queue(async()=>{
       m.queued=false;
-      while(!m.finished&&this.config.maxBubbles-this.bubbles>1){
+      while(!m.finished&&!this.spoken(m)&&this.config.maxBubbles-this.bubbles>1){
         const cut=progressiveCut(m.pending,this.config);if(!cut)break;
         const head=m.pending.slice(0,cut);m.pending=m.pending.slice(cut);m.committed=(m.committed??0)+cut;this.bubbles++;
         await this.deliver(m,head,m.token??this.token);
@@ -274,6 +281,27 @@ export class Interaction {
   finishBubble(m,text){
     if(!text.trim())return;
     const token=this.token;this.queue(()=>this.deliver(m,text,token));
+  }
+  // Held back while it can still be spoken as a whole; never once a part of it is shown.
+  spoken(m){return !m.committed&&!!m.context?.voice?.fits(m.full);}
+  // One voice instead of the bubbles. The text follows only when the voice certainly did not go out.
+  async speak(m,text,parts,token){
+    const transport=m.transport,context=m.context;
+    if(!transport||token.cancelled)return;
+    if(!context.failed){
+      let made;try{made=await context.voice.record(text,token.signal);}catch{this.note('voice-unavailable');}
+      if(made)try{
+        if(token.cancelled)return;
+        const metadata=this.metadata(token,context);
+        try{await transport.sendText(made.message,{...metadata,cancelled:()=>token.cancelled});metadata.onDelivered();this.trace('voice-sent',{});return;}
+        catch(error){
+          if(token.cancelled)return;
+          if(error?.delivery!=='not-sent'){metadata.onDelivered();context.failed=true;this.note('voice-delivery-unknown');return;}
+          this.note('voice-not-sent');
+        }
+      }finally{made.done();}
+    }
+    for(const part of parts)await this.deliver(m,part,token);
   }
   // One complete bubble is handed to the transport once; the platform side owns
   // reliable delivery. A bubble that was not confirmed is never resent, and the
@@ -341,15 +369,15 @@ export class Interaction {
       if(hostContext(incoming.source))return;
       // A Worker started from an admitted reply continues that reply when it
       // settles, however long it ran. Unknown children stay background.
-      const child=this.settledChild(incoming),key=incoming?.id??incoming;let late=false;
+      const child=this.settledChild(incoming),key=incoming?.id??incoming;let late=false,voice;
       if(this.transport?.requireIngress){
         const admitted=this.inputs?.get(key);
         this.inputs?.delete(key);
-        late=!child&&!!admitted&&this.expired(admitted);
+        late=!child&&!!admitted&&this.expired(admitted);voice=admitted?.voice;
         this.background=!child&&(!admitted||late);
       }else this.background=!child&&incoming.source?.kind!==undefined&&incoming.source.kind!=='user';
       if(this.background){this.invalidate();if(late)this.expiredNotice(key);}else if(this.token.cancelled){this.token=ticket();this.suppressSettlement=false;}
-      if(!this.background&&this.active){const input=child?child.input:key;if(this.replyCtx&&(this.replyCtx.input!==undefined||this.replyCtx.seq>0))this.beginReply(input);else if(this.replyCtx)this.replyCtx.input=input;if(!child&&this.replyCtx)this.replyCtx.text=textOf(incoming).slice(-1500);}
+      if(!this.background&&this.active){const input=child?child.input:key;if(this.replyCtx&&(this.replyCtx.input!==undefined||this.replyCtx.seq>0))this.beginReply(input);else if(this.replyCtx)this.replyCtx.input=input;if(!child&&this.replyCtx){this.replyCtx.text=textOf(incoming).slice(-1500);this.replyCtx.voice=voice;}}
     }
     if(event.type!=='turn/start'&&d.turn!==undefined&&this.turn!==undefined&&d.turn!==this.turn)return;
     if(event.type==='turn/start')this.start(d.turn);
