@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {memoryPolicy,purposes,policyPrompt,assistantCompatible} from './personality.mjs';
 import {estimateTokens as defaultEstimator} from './token-budget.mjs';
 import {CATEGORIES,earlier,sharedUntil} from './shared.mjs';
+import {modelJson} from './extraction.mjs';
 const hash=x=>createHash('sha256').update(typeof x==='string'?x:JSON.stringify(x)).digest('hex');
 const now=()=>new Date().toISOString();
 const sourceKey=e=>`${e.originalSessionId??e.sessionId}:${e.messageId??e.eventSeq}`;
@@ -11,7 +12,7 @@ const plainLesson=text=>text.trim().replace(/[。；;，,]+$/u,'');
 const lessonKey=({id,outcome,lesson,at})=>'task-run:'+id+':'+outcome+':'+hash([plainLesson(lesson),at??'']).slice(0,16);
 const lessonKeys=({id,outcome,lessons=[]})=>lessons.map(({lesson,at})=>lessonKey({id,outcome,lesson,at}));
 const validStatus=r=>['active','uncertain'].includes(r.status)&&(!r.expires_at||r.expires_at>now());
-const parse=s=>JSON.parse(s.trim().replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,''));
+const parse=modelJson;
 
 // Words that say nothing about the subject. Recall may match on them; a question may not.
 const COMMON=new Set('今天 明天 昨天 最近 一个 什么 怎么 可以 已经 用户 the and is are to of in it my'.split(' ')),PARTICLE=/[我你他她它们的了是在有不没也都就和与吗呢吧啊呀这那很还只]/u;

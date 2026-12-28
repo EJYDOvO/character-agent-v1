@@ -68,7 +68,7 @@ export function apply(ctx,config){
   try{
    const results=await processJobs(store,identity,usable,input=>generate(trusted,input,EXTRACTION_PROMPT,'memory-extraction'));
    if(!closed)usable.forEach((job,i)=>settle(job,'done',JSON.stringify(results[i]),true));
-  }catch{if(!closed){retryAt=Date.now()+retryMs;for(const job of usable)settle(job,job.attempts+1>=3?'failed':'pending','extraction_failed');}}
+  }catch(error){if(!closed){ctx.logger?.warn('Memory extraction failed: '+(error instanceof SyntaxError?'the answer is not JSON':error.message));retryAt=Date.now()+retryMs;for(const job of usable)settle(job,job.attempts+1>=3?'failed':'pending','extraction_failed');}}
  }
  async function drain(){
   const waited=Date.now()-lastActivity;
