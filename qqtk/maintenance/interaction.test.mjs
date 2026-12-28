@@ -50,7 +50,9 @@ test('native Host context does not stop QQ output, and cannot clear background s
  const f=outbound(p);f.manager.trackInteractionInput(f.record,{id:'qq',source:{kind:'user'}});
  const context=kind=>f.handler(f.session,{type:'user/message',data:{message:{source:{kind}}}});
  for(const kind of ['agent-instructions','runtime-context','skill-catalog','time-context','ptc-mode','todo-reminder','latest-reminder','plugin-reference'])context(kind);
+ for(const source of [{kind:'repeat-tool-reminder',form:'notice',summary:'x'},{kind:'tool-jobs',form:'notice',summary:'x'},{kind:'later-plugin',form:'recall'}])f.handler(f.session,{type:'user/message',data:{message:{source}}});
  f.handler(f.session,{type:'assistant/message'});assert.equal(p.stops??0,0);assert.equal(events.at(-1),'assistant/message');
+ for(const source of [{kind:'webhook',form:'notice',summary:'x'},{kind:'subagent-settled',form:'notice',summary:'x'},{kind:'im',form:'relay'}]){f.handler(f.session,{type:'user/message',data:{message:{source}}});assert.equal(f.record.interactionSuppressed,true,source.kind);f.manager.trackInteractionInput(f.record,{id:'again-'+source.kind,source:{kind:'user'}});}
  for(const kind of ['web','schedule','unknown']){
   context(kind);const before=events.length;context('time-context');context('agent-instructions');
   f.handler(f.session,{type:'assistant/message'});assert.equal(events.length,before);assert.equal(f.record.interactionSuppressed,true);

@@ -73,6 +73,21 @@ export function locate(quote, list) {
   return undefined;
 }
 
+/** The words of the material that share the longest stretch with a quote that is not there, or undefined. */
+export function nearest(quote, list) {
+  const wanted = [...bare(quote)], raw = [...list.map(p => p.text).join('\n')], from = [], signs = [];
+  raw.forEach((sign, i) => { for (const s of bare(sign)) { signs.push(s); from.push(i); } });
+  let best = 0, start = 0, before = new Uint16Array(wanted.length + 1);
+  signs.forEach((sign, i) => {
+    const row = new Uint16Array(wanted.length + 1);
+    for (let j = 1; j <= wanted.length; j++) if (wanted[j - 1] === sign && (row[j] = before[j - 1] + 1) > best) { best = row[j]; start = i + 1 - j; }
+    before = row;
+  });
+  if (best < SHORTEST) return undefined;
+  const [first, last] = [Math.max(0, start), Math.min(signs.length, start + wanted.length) - 1];
+  return raw.slice(from[first], from[last] + 1).join('').replace(/\s+/g, ' ').slice(0, LIMITS.quote);
+}
+
 const checked = (value, name, limit) => { const text = typeof value === 'string' ? value.replace(/[\s\p{Cc}]+/gu, ' ').trim() : ''; if (!text || text.length > limit) throw Error(`${name} 要有内容，最多 ${limit} 字`); return text; };
 const amount = (list, name, limit) => { if (!Array.isArray(list) || !list.length || list.length > limit) throw Error(`${name} 要有 1–${limit} 项`); return list; };
 
@@ -88,7 +103,8 @@ export function compose({title, materials, points}, all, workspace) {
       if (!material) { wrong.push(`第 ${i + 1} 条：没有材料 ${number}`); continue; }
       const place = bare(words).length < SHORTEST ? undefined : material.read ? locate(words, material.parts) : undefined;
       if (place) { used.add(number); from.push(`[${number}]${place.at ? ' ' + place.at : ''}“${words}”`); }
-      else if (material.tried) wrong.push(`第 ${i + 1} 条：` + (bare(words).length < SHORTEST ? `“${words}”太短，至少 ${SHORTEST} 个字` : `读到的材料 ${number} 里没有“${words}”`));
+      else if (material.tried && bare(words).length < SHORTEST) wrong.push(`第 ${i + 1} 条：“${words}”太短，至少 ${SHORTEST} 个字`);
+      else if (material.tried) { const near = nearest(words, material.parts); wrong.push(`第 ${i + 1} 条：读到的材料 ${number} 里没有“${words}”` + (near ? `，最接近的原文是“${near}”` : '')); }
     }
     if (point.section !== undefined && point.section !== section) { section = checked(point.section, 'section', LIMITS.title); blocks.push({kind: 'heading', text: section}); }
     blocks.push({kind: 'point', text}, {kind: 'source', text: '来源：' + from.join('；')});
