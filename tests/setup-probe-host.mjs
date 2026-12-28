@@ -26,7 +26,8 @@ async function documents(ctx, agent, cwd) {
   for (const source of ['paper.pdf', 'broken.pdf', 'talk.wav']) await note(source);
   const written = await ctx.get('characterMedia').reports.write({seq: log.length, eventAt: seq => log[seq]}, {title: '第一季度经营情况', materials: ['paper.pdf', 'broken.pdf', 'talk.wav'], points: [
     {section: '收入', text: '收入比上一季度增长百分之十二，是本季度最明显的变化。', sources: [{material: 1, quote: 'Revenue grew 12 percent'}]}, {section: '收入', text: '推断：如果趋势不变，下一季度仍会增长。', sources: [{material: 1, quote: 'grew 12 percent'}]}]}, {workspace: cwd, signal: AbortSignal.timeout(90000)});
-  return {written, pdf: read, toolsAfterSkill, python, convertedText: (await call('read_material', {source: converted.file})).text};
+  const {speaking} = ctx.get('characterMedia'), before = speaking.mode(); await call('voice_setting', {mode: 'off'}); const voice = speaking.mode(); await call('voice_setting', {mode: before});
+  return {written, voice, pdf: read, toolsAfterSkill, python, convertedText: (await call('read_material', {source: converted.file})).text};
 }
 
 export const name = 'setup-probe';

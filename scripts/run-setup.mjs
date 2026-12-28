@@ -88,7 +88,7 @@ try {
   if (process.platform === 'darwin' && seen.voice.providers.length) { assert.deepEqual(seen.voice.providers, [['character-voice', 'host-local']]); assert(seen.voice.seconds > 0.8 && seen.voice.seconds < 15, 'a voice of this Mac: ' + seen.voice.seconds); }
   const {voice} = seen; delete seen.voice;
   // A document from beginning to end with what the Host ships: write, convert, read back.
-  const made = seen.documents; delete seen.documents;
+  const made = seen.documents; delete seen.documents; assert.equal(made.voice, 'off', 'voice_setting changes what the program does');
   for (const part of ['共 2 页', '[第 1 页]\nRevenue grew 12 percent', '第 2 页没有文字']) assert(made.pdf.includes(part), made.pdf);
   for (const tool of ['document_render', 'document_convert', 'document_recalculate']) assert(!own.tools.includes(tool) && made.toolsAfterSkill.includes(tool), tool + ' comes with the Office skill');
   const sample = /核对过：(.+\.pdf)$/m.exec(made.written)?.[1]; assert(sample && fs.existsSync(sample.replace(/pdf$/, 'docx')), 'a report as PDF and Word: ' + made.written);
@@ -96,7 +96,7 @@ try {
   // To look at it: DSH_REPORT_SAMPLE names a folder.
   if (process.env.DSH_REPORT_SAMPLE) for (const end of ['pdf', 'docx']) fs.copyFileSync(sample.replace(/pdf$/, end), path.join(process.env.DSH_REPORT_SAMPLE, 'sample.' + end));
   assert(made.python.startsWith(home + '/dsh-runtimes/'), 'the Office skill gets the Python of DSH, copied out of the signed app'); assert.match(made.convertedText, /Every claim has a source/);
-  assert(own.tools.includes('voice_reply') && !seen.cordis.tools.includes('voice_reply'), 'only the character speaks'); assert.equal(own.tools.includes('take_screenshot'), process.platform === 'darwin'); assert(!seen.cordis.tools.includes('take_screenshot') && !seen['worker-executor'].tools.includes('take_screenshot'), 'only the character asks for a picture of the screen'); assert(own.tools.includes('read_material') && !seen.cordis.tools.includes('read_material') && !seen['worker-executor'].tools.includes('load_workspace_dependencies'), 'only the character reads material');
+  for (const tool of ['voice_reply', 'voice_setting']) assert(own.tools.includes(tool) && !seen.cordis.tools.includes(tool), 'only the character speaks'); assert.equal(own.tools.includes('take_screenshot'), process.platform === 'darwin'); assert(!seen.cordis.tools.includes('take_screenshot') && !seen['worker-executor'].tools.includes('take_screenshot'), 'only the character asks for a picture of the screen'); assert(own.tools.includes('read_material') && !seen.cordis.tools.includes('read_material') && !seen['worker-executor'].tools.includes('load_workspace_dependencies'), 'only the character reads material');
   console.log(JSON.stringify({given: Object.fromEntries(Object.entries(seen).map(([id, v]) => [id, {systemChars: v.system.length, tools: v.tools.length, skills: v.skills.length}]))}));
   assert(!shown.includes(KEY) && !/token=/.test(shown), 'neither the key nor the login link is printed');
   assert.deepEqual(fs.readdirSync(path.join(user, 'Library/LaunchAgents')), ['local.dsh-character.plist']);
