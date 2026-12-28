@@ -95,7 +95,10 @@ function together(readings) {
     if (!r.range) { if (r.lost && !kept.length) missing.push(r.lost); continue; }
     if (!kept.every(k => agree(k, r))) continue;
     kept.push(r); if (r.lost && gaps(r.range, covered).length) missing.push(r.lost);
-    found.push(...r.parts.filter(p => gaps([p.from, Math.max(p.to, p.from + 0.01)], covered).length)); covered.push(r.range);
+    // Words cannot be cut by time: a part that reaches into a newer reading may say there what is no longer said.
+    const halves = [], same = !!r.version && r.version === kept[0].version;
+    for (const p of r.parts) { const whole = [p.from, Math.max(p.to, p.from + 0.01)], open = gaps(whole, covered); if (!open.length) continue; if (same || open.length === 1 && String(open[0]) === String(whole)) found.push(p); else halves.push(whole); }
+    covered.push(...gaps(r.range, halves));
   }
   const last = kept.find(r => r.whole), left = last ? gaps(last.whole, covered) : [];
   if (left.length) missing.push('没有读' + left.map(g => span(g, last.unit)).join('、'));

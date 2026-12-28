@@ -6,8 +6,11 @@ import {plain} from './pdf.mjs';
 /** Written without spaces: a space or line break beside one of these says nothing. */
 const UNSPACED = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\u3001-\u303F，：；！？（）]/u;
 const TWINS = {'“': '"', '”': '"', '‘': "'", '’': "'", '−': '-', '‐': '-', '‑': '-'};
-/** What cannot be cut without saying something else: a number with its sign, all its digits and its unit; a word of letters. */
-const PIECE = /(?:[-+±<>≤≥≈~负\p{Sc}]*\p{N}|\p{sc=Latin})[\p{sc=Latin}\p{N}]*(?:[-–~.,:/百千万亿点]+\p{N}+)*[%‰°百千万亿]*|负?[零〇一二两三四五六七八九十百千万亿点]+/gu;
+/**
+ * What cannot be cut without saying something else: a number with its sign, all its digits and its unit; a word of letters.
+ * PDFs put spaces inside a number. Only a point or comma before a space ends one: "in 2024. 2025 was".
+ */
+const PIECE = /(?:(?:[-–+±<>≤≥≈~负\p{Sc}] ?){0,3}\p{N}|\p{sc=Latin})[\p{sc=Latin}\p{N}]*(?:(?![.,:/] ) ?[-–~.,:/百千万亿点]+ ?\p{N}+)*(?: ?[%‰°℃℉]|[百千万亿])*|负?[零〇一二两三四五六七八九十百千万亿点]+/gu;
 const LETTER = /[\p{L}\p{N}]/u, DIGIT = /\p{Nd}/u;
 const tidy = text => plain(text).normalize('NFC');
 

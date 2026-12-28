@@ -57,11 +57,12 @@ test('what was not read is counted over all readings', async () => {
 });
 test('a quote keeps every sign that means something; only width, quote marks and line breaks may differ', () => {
   const at = (quote, ...texts) => locate(quote, runsOf(texts.map((text, i) => ({from: i, to: i + 1, at: i, text}))))?.at;
-  for (const [quote, text] of [['利润为+12.5万元', '利润为-12.5万元'], ['利润为125万元', '利润为12.5万元'], ['12.5万元，同比', '利润-12.5万元，同比'], ['利润为125', '利润为1250万元'], ['利润为125', '利润为125万元'], ['预算为3', '预算为3-5万元'], ['面积102平方', '面积10²平方'], ['共12,150元', '共12，\n150元'], ['合计100200元', '合计100 200元'], ['功率5MW', '功率5mW'], ['已经批准。', '已经批准？'], ['不同意', '不，同意'], ['十二人参加', '二十二人参加'], ['approved plan', 'unapproved plan']]) {
+  for (const [quote, text] of [['利润为+12.5万元', '利润为-12.5万元'], ['利润为125万元', '利润为12.5万元'], ['12.5万元，同比', '利润-12.5万元，同比'], ['利润为125', '利润为1250万元'], ['利润为125', '利润为125万元'], ['预算为3', '预算为3-5万元'], ['面积102平方', '面积10²平方'], ['共12,150元', '共12，\n150元'], ['合计100200元', '合计100 200元'], ['功率5MW', '功率5mW'], ['已经批准。', '已经批准？'], ['不同意', '不，同意'], ['十二人参加', '二十二人参加'], ['approved plan', 'unapproved plan'],
+    ['7.3亿元亏损', '本年 – 7.3亿元亏损'], ['8.1毫米以内', '误差 ±\n8.1毫米以内'], ['40元一份', '每份 ¥ 40元一份'], ['下降了 6', '下降了 6 ‰'], ['共需 4', '共需 4 ~ 9 天'], ['9 天完成', '共需 4 ~ 9 天完成'], ['6万元整', '共 31 . 6万元整']]) {
     assert.equal(at(quote, text), undefined, `${quote} is not ${text}`);
     const runs = runsOf([{from: 0, to: 1, text}]), near = nearest(quote, runs, {shortest: 2, limit: 200}); assert(near && locate(near, runs), `what is suggested can be quoted: ${near}`);
   }
-  for (const [quote, text] of [['利润为-12.5万元', '利润为－１２．５万元，同比'], ['增长 12%,他说"好"', '增长12%，\n他说“好”'], ['grew 12 percent', 'Revenue grew 12\npercent']]) assert.equal(at(quote, text), 0, quote);
+  for (const [quote, text] of [['利润为-12.5万元', '利润为－１２．５万元，同比'], ['增长 12%,他说"好"', '增长12%，\n他说“好”'], ['grew 12 percent', 'Revenue grew 12\npercent'], ['– 7.3亿元', '– 7.3亿元亏损'], ['降了 6 ‰', '降了 6 ‰，好转'], ['ended in 2024.', 'ended in 2024. 2025 was calm'], ['于 2025 年', '于 2025 年完成']]) assert.equal(at(quote, text), 0, quote);
   assert.equal(at('前半后半部分', '前半', '后半部分'), 0); assert.equal(at('后半部分内容', '前半', '后半部分内容'), 1); assert.equal(at('一二三四五', '一二', '三', '四五'), 0);
 });
 test('words run on only where the reading did', async () => {
@@ -80,6 +81,10 @@ test('a material that changed is quoted as it is now', async () => {
   const old = v => ['read_material', 'v.txt', page(1, '项目已经获得批准'), false, {version: v}], other = v => ['read_material', 'v.txt', page(3, '附录没有变化'), false, {version: v}], fresh = v => ['read_material', 'v.txt', page(1, '项目尚未批准'), false, {version: v}];
   for (const known of [know(old(), other(), fresh()), know(old('a'), other('a'), fresh('b')), know(old('a'), ['read_material', 'v.txt', page(2, '第二页'), false, {version: 'b'}])]) assert(!has(known, '项目已经获得批准'));
   const same = know(old('a'), other('a')); assert(has(same, '项目已经获得批准') && has(same, '附录没有变化')); assert.deepEqual(same.missing, ['没有读第 2 页']); assert.deepEqual(know(old('a'), other('a'), fresh('b')).missing, ['没有读第 2–3 页']);
+  // A link has no version. A stretch of speech that reaches into a newer reading is not used, and what it held before that is unread again.
+  const clip = (from, to, ...body) => ['read_material', 'https://a.example/c', `材料：课（长 01:00）\n读了：${from}–${to}\n\nx\n${body.join('\n')}`], heard = (...calls) => materialOf('https://a.example/c', readings(session(...calls), workspace), workspace);
+  const half = heard(clip('00:00', '00:40', '[00:00] 开场介绍嘉宾', '[00:20] 报名截止到周五下午'), clip('00:30', '01:00', '[00:30] 报名已经提前截止')); assert(has(half, '开场介绍嘉宾') && has(half, '报名已经提前截止') && !has(half, '报名截止到周五下午')); assert.deepEqual(half.missing, ['没有读00:20–00:30']);
+  const beside = heard(clip('00:00', '00:30', '[00:00] 开场介绍嘉宾'), clip('00:30', '01:00', '[00:30] 报名已经提前截止')); assert(has(beside, '开场介绍嘉宾报名已经') || has(beside, '开场介绍嘉宾 报名已经')); assert.deepEqual(beside.missing, []);
   const web = ['一', '二'].map(n => ['web_fetch', 'https://a.example/v', `网页内容第${n}版本`]), page2 = materialOf('https://a.example/v', readings(session(...web), workspace), workspace); assert(!has(page2, '网页内容第一版本') && has(page2, '网页内容第二版本'));
   // The file itself decides, also when nobody opened it again.
   const file = at('v.txt'), reports = new Reports({run: null}), write = (...calls) => reports.write(session(...calls), {title: 'v', materials: ['v.txt'], points: [point(1, '项目已经获得批准')]}, {workspace}), body = '<path>x</path>\n<type>file</type>\n<content>\n1: 项目已经获得批准\n\n(End of file - total 1 lines)\n</content>';
