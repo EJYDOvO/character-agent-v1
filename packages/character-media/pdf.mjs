@@ -23,7 +23,7 @@ finish(total=total, pages=pages)
 
 // Many PDFs store a sign that only looks like the ordinary one, such as U+2F64 for 用 or one sign for "fi".
 // A model that copies such text goes wrong, and no search finds it.
-const plain = text => text.replace(/[\u2E80-\u2FDF\uF900-\uFAFF\uFB00-\uFB06]/g, sign => sign.normalize('NFKC'));
+export const plain = text => text.replace(/[\u2E80-\u2FDF\uF900-\uFAFF\uFB00-\uFB06]/g, sign => sign.normalize('NFKC'));
 
 /** @returns {Promise<{total: number, pages: {page: number, text?: string, cut?: boolean, failed?: boolean}[]}>} pages from `first` on, as many as fit in `limit` characters */
 export async function readPdf(file, {run, python, first = 1, last = 1e6, limit, signal}) {

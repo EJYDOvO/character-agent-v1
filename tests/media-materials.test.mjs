@@ -20,6 +20,9 @@ test('times and subtitles are read as people and sites write them', () => {
   const vtt = 'WEBVTT\nKind: captions\n\n00:01.000 --> 00:03.000 align:start\n<c>大家好</c>\n\n00:03.000 --> 00:05.000\n大家好\n今天说 A &amp; B\n\n00:05.000 --> 00:06.000\n今天说 A &amp; B\n';
   assert.deepEqual(readSubtitles(vtt), [{start: 1, text: '大家好'}, {start: 3, text: '今天说 A & B'}], 'a line that rolls through several cues counts once');
   assert.deepEqual(readSubtitles('\uFEFF1\r\n01:00:02,500 --> 01:00:04,000\r\n{\\an8}第一句\r\n第二句\r\n\r\n2\r\n01:00:40,000 --> 01:00:41,000\r\n第三句\r\n'), [{start: 3602, text: '第一句 第二句'}, {start: 3640, text: '第三句'}]);
+  const said = (...cues) => readSubtitles(cues.map(([from, to, text]) => `00:${from} --> 00:${to}\n${text}`).join('\n\n')).map(c => c.text);
+  assert.deepEqual(said(['01.800', '02.500', '开始'], ['03.000', '04.000', '开始'], ['59.000', '59.500', '开始']), ['开始', '开始', '开始'], 'said again after a pause'); assert.deepEqual(said(['01.000', '02.000', '甲'], ['02.000', '02.010', '甲'], ['02.010', '04.000', '甲\n乙'], ['04.000', '05.000', '乙']), ['甲', '乙']);
+  assert.deepEqual(said(['01.000', '09.000', '甲'], ['02.000', '03.000', '甲\n乙'], ['05.000', '09.500', '甲']), ['甲', '乙'], 'still on the screen'); assert.deepEqual(said(['01.000', '02.000', '- 对\n- 对']), ['- 对 - 对'], 'two people in one cue');
   assert.deepEqual(readSubtitles('<html>not found</html>'), []);
   assert.deepEqual(paragraphs([{start: 0, text: 'a'}, {start: 20, text: 'b'}, {start: 31, text: 'c'}]), [{start: 0, text: 'a b'}, {start: 31, text: 'c'}]);
   assert.equal(bestLanguage(['en', 'danmaku', 'zh-Hans'], 'en'), 'zh-Hans'); assert.equal(bestLanguage(['fr', 'ja-orig', 'en'], 'ja'), 'ja-orig'); assert.equal(bestLanguage(['danmaku']), undefined);

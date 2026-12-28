@@ -40,6 +40,12 @@ test('stopping the reply sends nothing more', async () => {
   const stop = new AbortController(), {sent, speaking} = setup({sound: async function* () { stop.abort(Error('stopped')); throw Error('killed'); }});
   await assert.rejects(speaking.say(agent, '你好', {signal: stop.signal}), /stopped/); assert.equal(sent.length, 0);
 });
+test('voice switched off in the meantime: no sound goes out, the words do', async () => {
+  const making = setup({sound: async function* () { making.speaking.setMode('off'); yield writeWave(tone(1, 24000), 24000).subarray(44); }}); await making.speaking.say(agent, '你好'); assert.deepEqual(making.sent.map(s => [s.text, !!s.wav]), [['你好', false]]); assert.deepEqual(fs.readdirSync(making.dir), ['mode.json']);
+  // While it waits behind other messages: the gateway gives up what has not been handed over.
+  const sent = [], waiting = setup(), {speaking} = waiting; speaking.deliver = async (_agent, message, {signal}) => { sent.push(message.text ?? 'voice'); if (message.text) return {status: 'sent'}; speaking.setMode('off'); return {status: signal.aborted ? 'not-sent' : 'sent', reason: 'cancelled'}; };
+  await speaking.say(agent, '你好'); assert.deepEqual(sent, ['voice', '你好']); speaking.setMode('asked'); speaking.deliver = async (_agent, _message, {signal}) => { assert(!signal.aborted); return {status: 'sent'}; }; assert.match(await speaking.say(agent, '再说'), /用语音发出/);
+});
 test('the Owner decides how often; the choice stays', async () => {
   const {dir, sent, speaking} = setup(); assert.equal(speaking.mode(), 'asked'); assert.equal(speaking.context(), '', 'the usual case costs no words');
   speaking.setMode('off'); await assert.rejects(speaking.say(agent, '你好'), /关闭了语音/); assert.equal(sent.length, 0);

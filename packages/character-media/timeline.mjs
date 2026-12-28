@@ -13,19 +13,24 @@ export function clock(seconds) {
 }
 
 const ENTITIES = {amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ', lrm: '', rlm: ''};
-/** Cues of a WebVTT or SubRip file. Recognised subtitles repeat a line while the next one appears: it counts once. */
+const secondsIn = ([h, m, s]) => Number(h ?? 0) * 3600 + Number(m) * 60 + Number(s.replace(',', '.')), STILL = 0.1;
+/**
+ * Cues of a WebVTT or SubRip file. Recognised subtitles show a line again while the next one appears: it counts once
+ * as long as it stays on the screen. The same words later on were said again.
+ */
 export function readSubtitles(text) {
-  const cues = [], last = [];
+  const cues = [], until = new Map();
   for (const block of text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n').split(/\n[ \t]*\n/)) {
     const lines = block.split('\n'), at = lines.findIndex(line => line.includes('-->'));
-    const [, h, m, s] = at < 0 ? [] : /(?:(\d+):)?(\d{1,2}):(\d{2})[.,]\d{3}\s*-->/.exec(lines[at]) ?? [];
-    if (s === undefined) continue;
-    const fresh = [];
+    const times = at < 0 ? [] : [...lines[at].matchAll(/(?:(\d+):)?(\d{1,2}):(\d{2}[.,]\d{3})/g)].map(m => secondsIn(m.slice(1)));
+    if (times.length < 2) continue;
+    const [start, end] = times, fresh = [], shown = [];
     for (const line of lines.slice(at + 1)) {
       const clean = line.replace(/<[^>]*>|\{\\[^}]*\}/g, '').replace(/&(#39|\w+);/g, (all, name) => ENTITIES[name] ?? all).trim();
-      if (clean && !last.includes(clean)) { fresh.push(clean); last.push(clean); while (last.length > 2) last.shift(); }
+      if (!clean) continue; shown.push(clean); if (!(start - until.get(clean) <= STILL)) fresh.push(clean);
     }
-    if (fresh.length) cues.push({start: Number(h ?? 0) * 3600 + Number(m) * 60 + Number(s), text: fresh.join(' ')});
+    for (const line of shown) until.set(line, Math.max(end, until.get(line) ?? 0));
+    if (fresh.length) cues.push({start: Math.floor(start), text: fresh.join(' ')});
   }
   return cues;
 }

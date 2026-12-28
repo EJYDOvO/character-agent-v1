@@ -1,5 +1,6 @@
 // Preset plugin of the Owner character: the tools of this package.
 import {defineTool} from '@deepseek-ai/dsh-tools';
+import {versionOf} from './materials.mjs';
 
 export const name = 'character-media-tools';
 export const inject = ['tools', 'systemPrompt'];
@@ -44,7 +45,7 @@ export function apply(ctx) {
           text: {type: 'string', required: true, description: '一条结论。推断要写明是推断'},
           sources: {type: 'array', required: true, description: '出处，1–5 个', items: {type: 'object', additionalProperties: false, properties: {
             material: {type: 'integer', required: true, description: 'materials 里的第几份，从 1 开始'},
-            quote: {type: 'string', required: true, description: '照抄的原文，6–200 字'},
+            quote: {type: 'string', required: true, description: '照抄的原文，连同标点和正负号，6–200 字'},
           }}},
         }}},
       },
@@ -63,10 +64,13 @@ export function apply(ctx) {
         to: {type: 'string', description: '到哪里为止，写法同 from'},
         pictures: {type: 'array', items: {type: 'string'}, description: '要看画面的时间点，最多 6 个，只在文字说不清时用；图片存到工作目录的 pictures 文件夹'},
       },
-      output: {schema: {type: 'string'}, render: (_args, value) => [{type: 'text', text: value}]},
+      // The version stays in the log and is not shown to the model: write_report needs it.
+      output: {schema: {type: 'object', additionalProperties: false, properties: {text: {type: 'string', required: true}, version: {type: 'string'}}}, render: (_args, value) => [{type: 'text', text: value.text}], presentationMeta: (_args, {version}) => version ? {version} : {}},
       async execute(args, exec) {
         if (!exec.agent) throw Error('Owning session required');
-        return media.materials.read(args, {workspace: media.workspaceOf(exec.agent.session), signal: exec.signal});
+        // Before reading: a change in the meantime must show.
+        const workspace = media.workspaceOf(exec.agent.session), version = (await versionOf(String(args.source ?? '').trim(), workspace))?.version;
+        return {text: await media.materials.read(args, {workspace, signal: exec.signal}), ...(version ? {version} : {})};
       },
     }));
   });
