@@ -34,6 +34,12 @@ test('a point without its words, or a material nobody opened, stops the report a
   assert.throws(() => make([point(1, '收入增长百分之九十九'), point(1, '增长'), point(5, '收入增长百分之十二'), point(2, '随便一句什么话')], ['b.pdf']), error => ['材料 2 还没有读过', '第 1 条：读到的材料 1 里没有', '第 2 条：“增长”太短', '第 3 条：没有材料 5'].every(text => error.message.includes(text)));
   assert.throws(() => make([point(1, '材料 a.pdf PDF 共 4 页')]), /没有“/, 'the head of an answer is not the material'); assert.throws(() => make([]), /points/); assert.throws(() => make([{text: 'x', sources: []}]), /sources/); assert.throws(() => make([{text: ' ', sources: []}]), /text/);
 });
+test('a quote that differs a little is answered with the words that stand there', async () => {
+  const all = readings(session(['read_material', 'a.pdf', await pdfAnswer()]), workspace), make = quote => compose({title: 't', materials: ['a.pdf'], points: [point(1, quote)]}, all, workspace);
+  assert.throws(() => make('收入增长百分之十三，成本持平'), /没有“收入增长百分之十三，成本持平”，最接近的原文是“收入增长百分之十二，成本持平”/);
+  assert.throws(() => make('第三业说明，风险来自汇率'), /最接近的原文是“第三页说明 风险来自汇率”/, 'line breaks are left out');
+  assert.throws(() => make('完全是另外一件事情'), error => !error.message.includes('最接近'));
+});
 test('a damaged material is named with its reason; one that is tried again and read is not', async () => {
   const good = ['read_material', 'a.pdf', await pdfAnswer()], bad = ['read_material', 'b.pdf', 'Error: 这个 PDF 打不开，文件损坏或不完整', true];
   const {blocks, materials: known} = compose({title: 't', materials: ['a.pdf', 'b.pdf'], points: [point(1, '收入增长百分之十二')]}, readings(session(good, bad), workspace), workspace);

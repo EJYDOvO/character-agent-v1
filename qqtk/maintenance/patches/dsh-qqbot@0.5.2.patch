@@ -1012,10 +1012,10 @@ index c4998d0..a47bcfd 100644
 \ No newline at end of file
 +//# sourceMappingURL=index.js.map
 diff --git a/dist/gateway/bootstrap.js b/dist/gateway/bootstrap.js
-index 070f21e..a710d56 100644
+index 070f21e..4969bc7 100644
 --- a/dist/gateway/bootstrap.js
 +++ b/dist/gateway/bootstrap.js
-@@ -1,37 +1,381 @@
+@@ -1,37 +1,384 @@
 -import { QQBot } from '@tencent-connect/qqbot-nodejs';
 +import { QQBot, MediaFileType } from '@tencent-connect/qqbot-nodejs';
 +import { createHmac, randomBytes, randomUUID } from 'node:crypto';
@@ -1241,6 +1241,9 @@ index 070f21e..a710d56 100644
 +    // cua_run_code environment and documents todo-reminder, latest-reminder and plugin-reference). Any other
 +    // non-user source is background. Keep in sync with Character's interaction policy.
 +    const HOST_CONTEXT_SOURCES = Object.freeze(['runtime-context', 'skill-catalog', 'time-context', 'agent-instructions', 'ptc-mode', 'todo-reminder', 'latest-reminder', 'plugin-reference']);
++    // What the Host adds for the model itself carries a form (a reminder, the end of a background command). It must
++    // not silence the answer to the user. Work from outside the turn stays input. Same rule as hostContext() there.
++    const hostContext = source => HOST_CONTEXT_SOURCES.includes(source?.kind) || ['instructions', 'catalog', 'snapshot', 'notice', 'recall'].includes(source?.form) && !['subagent-settled', 'webhook'].includes(source.kind);
 +    // Reply targets stay on the QQ side: Interaction only names the native input id.
 +    const rememberTarget=(record,message)=>{
 +        if(typeof message?.id!=='string'||!record.replyTarget)return;
@@ -1327,7 +1330,7 @@ index 070f21e..a710d56 100644
 +                // another input channel. They never clear existing suppression.
 +                // Other sources are background unless the policy recognizes them
 +                // (a Worker settling for an admitted reply).
-+                if(source?.kind&&source.kind!=='user'&&!HOST_CONTEXT_SOURCES.includes(source.kind)){
++                if(source?.kind&&source.kind!=='user'&&!hostContext(source)){
 +                    if(policy.admitsSource?.(message))record.interactionSuppressed=false;
 +                    else{record.interactionSuppressed=true;policy.stopOutput();trace('suppressed',{source:source.kind});}
 +                }
@@ -1420,7 +1423,7 @@ index 070f21e..a710d56 100644
      // ── 初始化 QQ Bot SDK ──
      const userAgent = buildUserAgent();
      const bot = new QQBot({
-@@ -41,20 +385,24 @@ export async function bootstrapGateway(ctx, agents, config, logger) {
+@@ -41,20 +388,24 @@ export async function bootstrapGateway(ctx, agents, config, logger) {
          baseUrl: process.env.QQBOT_BASE_URL?.replace(/\/+$/, '') || 'https://api.bot.qq.com',
          tokenBaseUrl: process.env.QQBOT_TOKEN_BASE_URL?.replace(/\/+$/, '') || 'https://api.bot.qq.com',
          userAgent,
@@ -1451,7 +1454,7 @@ index 070f21e..a710d56 100644
      });
      // ── 出站：dsh session/event → QQ 消息 ──
      // 获取 tools 服务（工具结果结构化展示），可选
-@@ -65,49 +413,72 @@ export async function bootstrapGateway(ctx, agents, config, logger) {
+@@ -65,49 +416,72 @@ export async function bootstrapGateway(ctx, agents, config, logger) {
      catch {
          toolsRegistry = undefined;
      }
@@ -1547,7 +1550,7 @@ index 070f21e..a710d56 100644
              if (event.willReconnect) {
                  logger.warn(`Bot disconnected (${detail}), reconnecting...`);
              }
-@@ -117,10 +488,10 @@ export async function bootstrapGateway(ctx, agents, config, logger) {
+@@ -117,10 +491,10 @@ export async function bootstrapGateway(ctx, agents, config, logger) {
          });
      }
      catch (err) {
@@ -1560,7 +1563,7 @@ index 070f21e..a710d56 100644
      });
      // ── 富媒体过期清理 ──
      if (config.media.enabled) {
-@@ -130,27 +501,22 @@ export async function bootstrapGateway(ctx, agents, config, logger) {
+@@ -130,27 +504,22 @@ export async function bootstrapGateway(ctx, agents, config, logger) {
      ensureVisionInputModal(config.vision, logger);
      registerDescribeImageTool(ctx, config.vision, logger);
      // ── 附件发送工具注册（qqbot_send_file） ──

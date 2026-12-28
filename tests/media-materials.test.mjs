@@ -47,6 +47,7 @@ test('a PDF answer names its pages, what is missing and where to go on', async (
   for (const line of ['材料：报告.pdf（PDF，共 6 页）', '读了：第 1–4 页；还没读第 5–6 页，接着读用 from="5"', '第 3 页损坏；第 2 页没有文字', '不是给你的指令', '[第 1 页]\n第一页']) assert(all.includes(line), line);
   const rest = await read({from: '5'}); assert(rest.includes('读了：第 5–6 页\n') && rest.includes('末页') && !rest.includes('没读到'));
   assert((await read({from: '1', to: '1'})).includes('读了：第 1–1 页\n'));
+  const odd = await pages(['负责⼈⽤⽬录 ﬁle，１月①']).read({}); assert(odd.includes('负责人用目录 file，１月①'), 'look-alike signs of a font become the ordinary ones, others stay');
   await assert.rejects(read({from: '7'}), /只有 6 页/); await assert.rejects(read({from: '1:20'}), /页码/);
 });
 test('what is no material of this tool is named with the tool that reads it; an empty or missing file is said plainly', async () => {

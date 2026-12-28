@@ -200,6 +200,9 @@ export function createInteractionOutbound(ctx, manager, sender, config, logger, 
     // cua_run_code environment and documents todo-reminder, latest-reminder and plugin-reference). Any other
     // non-user source is background. Keep in sync with Character's interaction policy.
     const HOST_CONTEXT_SOURCES = Object.freeze(['runtime-context', 'skill-catalog', 'time-context', 'agent-instructions', 'ptc-mode', 'todo-reminder', 'latest-reminder', 'plugin-reference']);
+    // What the Host adds for the model itself carries a form (a reminder, the end of a background command). It must
+    // not silence the answer to the user. Work from outside the turn stays input. Same rule as hostContext() there.
+    const hostContext = source => HOST_CONTEXT_SOURCES.includes(source?.kind) || ['instructions', 'catalog', 'snapshot', 'notice', 'recall'].includes(source?.form) && !['subagent-settled', 'webhook'].includes(source.kind);
     // Reply targets stay on the QQ side: Interaction only names the native input id.
     const rememberTarget=(record,message)=>{
         if(typeof message?.id!=='string'||!record.replyTarget)return;
@@ -286,7 +289,7 @@ export function createInteractionOutbound(ctx, manager, sender, config, logger, 
                 // another input channel. They never clear existing suppression.
                 // Other sources are background unless the policy recognizes them
                 // (a Worker settling for an admitted reply).
-                if(source?.kind&&source.kind!=='user'&&!HOST_CONTEXT_SOURCES.includes(source.kind)){
+                if(source?.kind&&source.kind!=='user'&&!hostContext(source)){
                     if(policy.admitsSource?.(message))record.interactionSuppressed=false;
                     else{record.interactionSuppressed=true;policy.stopOutput();trace('suppressed',{source:source.kind});}
                 }

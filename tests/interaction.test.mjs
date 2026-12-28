@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {HOST_CONTEXT_SOURCES,Interaction,boundary,options,replyPolicy,semanticParts} from '../packages/interaction-policy/policy.mjs';
+import {HOST_CONTEXT_SOURCES,hostContext,Interaction,boundary,options,replyPolicy,semanticParts} from '../packages/interaction-policy/policy.mjs';
 import {apply,liveStyle} from '../packages/interaction-policy/index.mjs';
 import {mkdtempSync,readFileSync,rmSync,utimesSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -258,6 +258,20 @@ test('the hang-on draft uses the live reminder and wait text',async()=>{
   await draft();assert(streams[1].system.includes('用「唔，」开头'));assert(!streams[1].system.includes('用「嗯，」开头'));
   assert.equal(policy.config.hangOnText,'马上哦。');
  }finally{rmSync(f.dir,{recursive:true,force:true});}
+});
+
+test('a reminder of the Host within a turn does not silence the answer, and opens nothing itself',async()=>{
+ for(const [source,sent] of [[{kind:'repeat-tool-reminder',form:'notice',summary:'write_report × 3'},true],[{kind:'tool-jobs',form:'notice',summary:'done'},true],[{kind:'later-plugin',form:'snapshot',sections:[]},true],
+  [{kind:'schedule'},false],[{kind:'im',form:'relay'},false],[{kind:'webhook',form:'notice',summary:'x'},false],[{kind:'subagent-settled',form:'notice',summary:'x',senderSessionId:'stranger'},false],[{kind:'later-plugin'},false]]){
+  assert.equal(hostContext(source),sent,JSON.stringify(source));
+  const f=fixture();f.transport.requireIngress=true;f.p.bind(f.transport);
+  try{
+   f.event('turn/start',{turn:1});const input={id:'qq',source:{kind:'user'}};f.p.admitInput(input);f.event('user/message',input);
+   f.event('user/message',{id:'n',source});f.message('报告发给你啦。');f.event('turn/end',{turn:1,reason:{kind:'completed'}});await f.p.idle();
+   assert.deepEqual(f.bubbles(),sent?['报告发给你啦。']:[],source.kind);const before=f.sent.length;
+   f.event('turn/start',{turn:2});f.event('user/message',{id:'m',source});f.message('没人问的话');f.event('turn/end',{turn:2,reason:{kind:'completed'}});await f.p.idle();assert.equal(f.sent.length,before,'its own turn stays silent: '+source.kind);
+  }finally{await f.p.dispose();}
+ }
 });
 
 test('the RC.4 projections stay context: ptc-mode, todo-reminder, latest-reminder and plugin-reference',()=>{

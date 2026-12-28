@@ -9,6 +9,11 @@ export const MAX_STYLE_REMINDER_CHARS=4000;
 // environment) and the documented todo-reminder, latest-reminder and
 // plugin-reference projections. Keep QQTK's gateway classification in sync.
 export const HOST_CONTEXT_SOURCES=Object.freeze(['runtime-context','skill-catalog','time-context','agent-instructions','ptc-mode','todo-reminder','latest-reminder','plugin-reference']);
+// The Host marks what it adds for the model itself with a form: a reminder, the end of a background command, a
+// snapshot. Such a message never opens a reply and never silences one. A relay, and the two notices that bring in
+// work from outside the turn, are input. A source without a form is input too, unless it is listed above.
+const CONTEXT_FORMS=['instructions','catalog','snapshot','notice','recall'],INPUT_NOTICES=['subagent-settled','webhook'];
+export const hostContext=source=>HOST_CONTEXT_SOURCES.includes(source?.kind)||CONTEXT_FORMS.includes(source?.form)&&!INPUT_NOTICES.includes(source.kind);
 export const DEFAULT_HANG_ON_TEXT='还在处理中，稍等一下。';
 export const MAX_HANG_ON_TEXT_CHARS=200;
 // An input can wait behind a long tool call before DSH appends it. Its trusted
@@ -333,7 +338,7 @@ export class Interaction {
       const incoming=d.message??d;
       // Host projections do not change admission, consume an input ticket, or
       // revive canceled/background output. Keep QQ's context classification in sync.
-      if(HOST_CONTEXT_SOURCES.includes(incoming.source?.kind))return;
+      if(hostContext(incoming.source))return;
       // A Worker started from an admitted reply continues that reply when it
       // settles, however long it ran. Unknown children stay background.
       const child=this.settledChild(incoming),key=incoming?.id??incoming;let late=false;
