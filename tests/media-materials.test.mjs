@@ -51,6 +51,7 @@ test('a PDF answer names its pages, what is missing and where to go on', async (
   const rest = await read({from: '5'}); assert(rest.includes('读了：第 5–6 页\n') && rest.includes('末页') && !rest.includes('没读到'));
   assert((await read({from: '1', to: '1'})).includes('读了：第 1–1 页\n'));
   const odd = await pages(['负责⼈⽤⽬录 ﬁle，１月①']).read({}); assert(odd.includes('负责人用目录 file，１月①'), 'look-alike signs of a font become the ordinary ones, others stay');
+  assert((await pages(['增⻓、⻅⻔、⻄⻛']).read({})).includes('增长、见门、西风'), 'also the signs that Unicode lists as look-alikes without folding them');
   await assert.rejects(read({from: '7'}), /只有 6 页/); await assert.rejects(read({from: '1:20'}), /页码/);
 });
 test('what is no material of this tool is named with the tool that reads it; an empty or missing file is said plainly', async () => {
