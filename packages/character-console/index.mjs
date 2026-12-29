@@ -28,7 +28,7 @@ export async function apply(ctx, config = {}) {
   const projection = await ctx.sessionProjections.register(usageProjection);
   const reader = usageReader({
     stateOf: session => projection.stateOf(session), sessions: ctx.sessions, persistence: ctx.sessionPersistence, sessionData: ctx.sessionData,
-    attribution: () => ({owners: sessionOwners({directory, root}), tasks: ctx.get('longTasks')?.sessionTasks() ?? new Map(), rolePresets: new Set(rolePresets)}),
+    attribution: () => ({owners: sessionOwners({directory, root}), works: ctx.get('characterWork')?.sessionTasks?.() ?? new Map(), tasks: ctx.get('longTasks')?.sessionTasks() ?? new Map(), rolePresets: new Set(rolePresets)}),
   });
   const background = backgroundUsage({
     file: path.join(root ?? directory, 'background-usage.sqlite'), warn: text => ctx.logger?.warn(text),

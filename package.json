@@ -13,6 +13,8 @@
     "test:quick": "node scripts/test-select.cjs",
     "test:stats": "node scripts/test-select.cjs --stats",
     "test:all": "npm test && npm run test:audit && npm run test:qqtk && npm run test:joint",
+    "eval:suite": "node evaluation/suite-v1/suite.mjs",
+    "usage:cost": "node packages/character-console/cost.mjs",
     "eval:recall": "node --expose-gc tests/recall-evaluation.mjs",
     "portable": "node scripts/portable.cjs"
   },

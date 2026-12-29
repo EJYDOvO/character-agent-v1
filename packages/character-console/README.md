@@ -33,12 +33,12 @@
 
 会话外的调用（记忆整理、等待提示、插话判断，以及其他插件自己发起的调用）不在任何会话里，由 `background.mjs` 在 DSH 的 `llm/stream` 上记到数据目录的 `background-usage.sqlite`：只有小时、角色、用途、模型和 token 数，没有内容，保留一年。DSH 的约定是普通会话请求不带 `purpose`，据此区分，两边不会重复计。
 
-每行的键是 `date, characterId, sessionId, taskId, kind, background, delegated, purpose, provider, model`，值是 `calls, unreported, input, output, cacheRead, cacheWrite`。
+每行的键是 `date, characterId, sessionId, taskId, kind, background, delegated, worker, purpose, provider, model`，值是 `calls, unreported, input, output, cacheRead, cacheWrite`。
 
 - `input` 不含缓存读写。`unreported` 是没有返回用量的模型调用次数，这些调用的消耗未知，不是 0。
 - 失败后重试的调用会计入；从其他会话分叉来的历史不重复计。
-- 子 Agent 的用量归到它所属的会话，`delegated` 为 `true`。
-- `kind`：`chat`（Owner 聊天）、`task`（长期任务）、`visitor`（其他账号）、`background`（会话外的调用，`purpose` 是用途）、`other`（无法证明归属，如网页里直接开的会话）。角色归属只看各角色自己的会话绑定记录和任务账本，不根据标题或 Preset 猜。
+- 子 Agent 的 `delegated` 为 `true`，`worker` 记录其 Preset。普通 Worker 归到根会话，有任务记录的执行者按子会话单列。
+- `kind`：`chat`（Owner 聊天）、`task`（长期任务）、`executor`（执行者）、`visitor`（其他账号）、`background`（会话外的调用，`purpose` 是用途）、`other`（无法证明归属，如网页里直接开的会话）。角色归属只看各角色自己的会话绑定记录和任务账本，不根据标题或 Preset 猜。
 - `pending` 是还没算进来的旧会话数。安装本插件之前的会话要读一遍原始记录，每次最多读 50 个，再次查询会继续。`unreadable` 是读不出来的会话数。`backgroundMissing` 为 `true` 时，后台用量读不到，合计里没有它。
 
 ## 已知限制
@@ -50,3 +50,23 @@
 ## 配置
 
 由构建生成：`directory`（当前角色的数据目录）、`root`（启用角色管理时，所有角色目录的上级）、`rolePresets`。可选 `timeZone`，默认用本机时区。
+
+## 成本估算
+
+把 `usage()` 的返回值（或管理页 `/character/api` 的 `usage` 响应）存成文件，再离线计算：
+
+```sh
+npm run usage:cost -- usage.json prices.json
+```
+
+```json
+{"currency": "CNY", "per": 1000000, "prices": [{"provider": "示例", "model": "示例", "from": "2030-01-01", "input": 1, "output": 2, "cacheRead": 0.1, "cacheWrite": 1}]}
+```
+
+- 单价自己填，程序不带价格。`from` 是这个价格开始的日期，可省略。
+- 结果按日、类别、任务、日加任务汇总，`lines` 是逐行明细。`byTask`、`taskUnknown`、`outsideTasks` 相加等于合计。
+- `cost` 只含已知部分，全部未知时为 `null`。`complete` 为 `false` 表示有未报告的调用、没有单价的 token 或没读到的会话。
+- 重复的行、与合计不符的导出会被拒绝。
+- 推理 token 属于输出，不能重复计价。仅在有报告时显示 reasoning 和提供数据的调用数 reasoningCalls。服务商没给缓存字段时，记录里是 0，无法与真的没有缓存区分。
+- Executor 的任务编号来自它的任务记录，仅当前角色保留的任务记录可提供编号。缺少记录时按 Preset 区分，无法证明是执行者时归入 Worker。
+- 单独记录 `voice-preference` 之前的语音偏好调用混在 `interaction-judge` 里，无法拆开。

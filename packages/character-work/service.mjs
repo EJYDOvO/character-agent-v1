@@ -146,6 +146,10 @@ export class WorkService {
   }
 
   /** Host only, for a character switch: what the Executor does now, and stopping all of it. */
+  sessionTasks() {
+    return new Map(this.tasks.list().map(t => [t.childSessionId, {taskId: t.id, characterId: t.characterId}]));
+  }
+
   running() { return this.tasks.list().filter(t => t.status === 'running').map(t => ({id: t.id, title: t.title, startedAt: t.startedAt})); }
   /** Host only: a character switch begins; no new task while held() says so. */
   hold(held) { this.tasks.held = held; }
