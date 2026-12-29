@@ -290,10 +290,11 @@ export class Interaction {
     if(!transport||token.cancelled)return;
     if(!context.failed){
       let made;try{made=await context.voice.record(text,token.signal);}catch{this.note('voice-unavailable');}
+      while(this.hold)await this.hold.promise;
+      if(token.cancelled||context.voice.current?.()===false){made?.done();return;}
       if(made)try{
-        if(token.cancelled)return;
-        const metadata=this.metadata(token,context);
-        try{await transport.sendText(made.message,{...metadata,cancelled:()=>token.cancelled});metadata.onDelivered();this.trace('voice-sent',{});return;}
+        const metadata=this.metadata(token,context),signal=made.signal?AbortSignal.any([token.signal,made.signal]):token.signal;
+        try{await transport.sendText(made.message,{...metadata,signal,cancelled:()=>signal.aborted});metadata.onDelivered();this.trace('voice-sent',{});return;}
         catch(error){
           if(token.cancelled)return;
           if(error?.delivery!=='not-sent'){metadata.onDelivered();context.failed=true;this.note('voice-delivery-unknown');return;}
@@ -301,6 +302,7 @@ export class Interaction {
         }
       }finally{made.done();}
     }
+    if(context.voice.current?.()===false)return;
     for(const part of parts)await this.deliver(m,part,token);
   }
   // One complete bubble is handed to the transport once; the platform side owns
