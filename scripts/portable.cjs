@@ -91,7 +91,7 @@ function prepare(file,home,qqtk){
  if(managed)rows.push({id:'character-manager',config:{root:managed.root,maintenanceDirectory:managed.state,
   featuresFile:managed.state+'/features.json',profileFile:path.join(home,'profiles',c.profileName||'portable','cordis.patch.yml')}});
  if(host){Object.assign(im.config,host.qq);im.config.access.c2cAllow=[c.qq.ownerId,...allow];}
- rows.push(im,{id:'qq-remote-ops',disabled:!c.remoteOps?.enabled,config:{root:null,stateDirectory:home+'/remote-ops',ownerId:c.qq.ownerId}},{id:'character-identity',config:{presetId:build.presetId,bindingFile:data+'/binding.json',stateFile:data+'/coordination.sqlite',memoryMode:c.memoryMode||'off',...host?.characterIdentity}});
+ rows.push(im,{id:'qq-remote-ops',disabled:!c.remoteOps?.enabled,config:{root:null,stateDirectory:home+'/remote-ops',ownerId:c.qq.ownerId}},{id:'character-identity',config:{presetId:build.presetId,ownerFile:(managed?.account||data)+'/owner-accounts.json',bindingFile:data+'/binding.json',stateFile:data+'/coordination.sqlite',memoryMode:c.memoryMode||'off',...host?.characterIdentity}});
  if(host)rows.push({id:'identity-access',config:host.identityAccess});
  if(c.inspector?.enabled)rows.push({insert:[{id:'memory-inspector',name:'dsh-memory-inspector',config:{writable:c.inspector.writable===true}}]});
  if(c.longTasks)rows.push({id:'long-tasks',disabled:false,config:{cwd:home+'/workspace'}});
@@ -99,6 +99,8 @@ function prepare(file,home,qqtk){
  fs.mkdirSync(initial,{recursive:true});if(roles)fs.mkdirSync(account,{recursive:true});
  // The Owner binding of Identity & Access comes from the same private config, never from QQ messages.
  if(roles)fs.writeFileSync(account+'/identity-owner.json',JSON.stringify({provider:'qq-official:qq-official-gateway:'+c.qq.appId,subject:c.qq.ownerId},null,2),{mode:0o600});
+ fs.mkdirSync(account,{recursive:true});
+ fs.writeFileSync(account+'/owner-accounts.json',JSON.stringify(require('../packages/character-identity/owner-accounts.mjs').createOwner(c.qq),null,2),{flag:'wx',mode:0o600});
  fs.writeFileSync(initial+'/binding.json',JSON.stringify({appId:c.qq.appId,ownerId:c.qq.ownerId,characterId:managed?c.characterId:manifest.characterId,projectId:c.projectId||'personal'},null,2),{mode:0o600});
  if(managed)adoptInitial(managed,card,c);
  return q.writeProfile({c,home,kind:'character',artifacts,rows,bundles:['dsh-character-core',...(selected.has('dsh-character-extras')?['dsh-character-extras']:[])],marker:{...(managed?{characterManager:true}:{}),dataDirectory:path.relative(home,managed?.root||data).replaceAll('\\','/'),characterVersion:JSON.parse(fs.readFileSync(root+'/package.json')).version}});

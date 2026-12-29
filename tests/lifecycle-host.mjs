@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {openOwnerChannel} from '../packages/character-identity/channel.mjs';
 import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
 import {createUserMessage} from '@deepseek-ai/dsh-llm';
@@ -10,7 +11,7 @@ import {callTool,denied} from './tool-call-fixture.mjs';
 import {verifyConsole} from './console-gate.mjs';
 import {toolNames,visibleTools} from './host-tools.mjs';
 export const name='isolated-lifecycle-probe';
-export const inject=['agents','agentPresets','tools','skills','sessions','schedule','characterIdentity','memoryIdentity','dshMemory','longTasks','lifecycleFixture','characterConsole','sessionProjections'];
+export const inject=['agentIO','agents','agentPresets','tools','skills','sessions','schedule','characterIdentity','memoryIdentity','dshMemory','longTasks','lifecycleFixture','characterConsole','sessionProjections'];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 export function apply(ctx,config){
  const control=ctx.lifecycleFixture;
@@ -65,6 +66,27 @@ export function apply(ctx,config){
    if(!restart){
     record.agent.followup(createUserMessage({source:{kind:'user'},content:[{type:'text',text:'OLD_QQ_HISTORY_FIXTURE'}]}));await record.agent.whenIdle();
     const trusted=ctx.characterIdentity.forSession(record.sessionId),fact=ctx.dshMemory.remember(trusted,{kind:'semantic',statement:'SAFE_MEMORY_CONTINUES'},{sessionId:record.sessionId,eventSeq:1,messageId:'safe-memory',origin:'direct_user',quote:'SAFE_MEMORY_CONTINUES'});
+    report.phase='owner-second-channel';
+    const sent=[];
+    const second=openOwnerChannel(ctx,{platform:'mock-chat',adapter:'mock-direct',accountId:'test',
+     session:{cwd:config.cwd,provider:'task-fixture',model:'fixture',sessionIdleTimeout:600000},
+     split:text=>[text],send:async(target,text)=>{sent.push([target.conversation.id,text]);return {receipt:'test'};}});
+    try{
+     const incoming=id=>({conversation:{type:'direct',id:'room'},sender:{id},message:{id:'msg-'+id,text:'Synthetic check'}});
+     assert.equal((await second.receive(incoming('stranger'))).status,'rejected');
+     const accepted=await second.receive(incoming('peer'));
+     assert.equal(accepted.status,'accepted',accepted.error?.message??accepted.reason);
+     const other=second.manager.getSessionRecord('direct','room');
+     assert.notEqual(other.sessionId,record.sessionId);
+     await other.agent.whenIdle();
+     const handle=ctx.characterIdentity.forSession(other.sessionId);
+     assert.equal(handle.principalId,trusted.principalId);
+     assert(ctx.dshMemory.recall(handle,'SAFE_MEMORY_CONTINUES').some(m=>m.id===fact.id));
+     await ctx.characterIdentity.reply(other.agent,{text:'reply'},{key:'one'});
+     assert.deepEqual(sent,[['room','reply']]);
+     report.checks.push('Two concurrent Owner channels use separate native Sessions and one memory, reject a stranger and route the reply to its source');
+    }finally{await second.close();}
+    assert(ctx.characterIdentity.forSession(record.sessionId));
     const oldReminder=await ctx.schedule.create({title:'Legacy root reminder',prompt:'Legacy reminder still reaches owner.',timing:{kind:'after',after_seconds:40},target:{kind:'session',sessionId:record.sessionId}},record.sessionId);
     assert.deepEqual(oldReminder.target,{kind:'session',sessionId:record.sessionId});
     const unproven=await ctx.agents.create({sessionId:crypto.randomUUID(),agentOptions:{provider:'task-fixture',model:'fixture'},meta:{cwd:config.cwd,agentPreset:'qq-character'},setup:async c=>{await ctx.agentPresets.mount(c,'qq-character');}});
