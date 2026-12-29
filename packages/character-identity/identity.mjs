@@ -1,20 +1,46 @@
-import { createHash } from 'node:crypto';
+import {QQ, loadOwner, sameAccount} from './owner-accounts.mjs';
+// Issues the unforgeable handles of the Owner's Sessions. Every bound account
+// gets the same principal, character and project (the same Memory and tasks);
+// the Session and the account it talks through stay separate.
 export class Identity {
   #contexts = new WeakSet();
   #sessions = new Map();
-  #binding;
-  constructor({appId,ownerId,characterId='character-a',projectId='personal'}){if(!appId||!ownerId)throw Error('Owner binding required');this.#binding=Object.freeze({appId,ownerId,characterId,projectId});}
-  bind({appId,scope,senderId,peerId,sessionId}) {
-    const b=this.#binding;
-    if(appId!==b.appId||scope!=='c2c'||senderId!==b.ownerId||peerId!==b.ownerId||typeof sessionId!=='string'||!sessionId)throw Error('Owner private context required');
-    if(this.#sessions.has(sessionId))return this.#sessions.get(sessionId);
-    const digest=createHash('sha256').update(`${appId}:c2c:${peerId}`).digest('hex');
-    const ctx=Object.freeze({principalId:`owner-${digest.slice(0,24)}`,characterId:b.characterId,conversationId:`qq-${digest}`,projectId:b.projectId,sessionId,role:'character'});
-    this.#contexts.add(ctx);this.#sessions.set(sessionId,ctx);return ctx;
+  #accounts;
+  #scope;
+  constructor({appId, ownerId, characterId = 'character-a', projectId = 'personal'}, owner = loadOwner({appId, ownerId})) {
+    this.#accounts = owner.accounts.filter(a => a.status === 'active');
+    // Key order is part of the stored scope fingerprint.
+    this.#scope = Object.freeze({principalId: owner.ownerId, characterId, conversationId: owner.conversationId, projectId});
   }
-  forSession(id){const ctx=this.#sessions.get(id);if(!ctx)throw Error('Session is not bound to trusted QQ owner');return ctx;}
-  conversationScope(){const b=this.#binding,digest=createHash('sha256').update(`${b.appId}:c2c:${b.ownerId}`).digest('hex');return Object.freeze({principalId:`owner-${digest.slice(0,24)}`,characterId:b.characterId,conversationId:`qq-${digest}`,projectId:b.projectId});}
-  revoke(id){const c=this.#sessions.get(id);if(c)this.#contexts.delete(c);this.#sessions.delete(id);}
-  clear(){for(const id of this.#sessions.keys())this.revoke(id);}
-  authorize(ctx,action){if(!this.#contexts.has(ctx)||this.#sessions.get(ctx.sessionId)!==ctx||!['read','write','send'].includes(action)||ctx.role!=='character')throw Error('Unauthorized context');return ctx;}
+  /** The QQ form: in scope c2c the peer is the sender. */
+  bind({appId, scope, senderId, peerId, sessionId}) {
+    return this.bindAccount({...QQ, accountId: appId, conversation: {type: scope === 'c2c' ? 'direct' : 'other', id: peerId}, senderId, sessionId});
+  }
+  bindAccount({platform, adapter, accountId, conversation, senderId, sessionId}) {
+    const account = this.#accounts.find(a => sameAccount(a, {platform, adapter, accountId}));
+    if (!account || conversation?.type !== 'direct' || conversation.id !== account.conversation.id || senderId !== account.senderId
+      || typeof sessionId !== 'string' || !sessionId) throw Error('Owner private context required');
+    const known = this.#sessions.get(sessionId);
+    if (known) {
+      if (known.key !== account.key) throw Error('Session belongs to another Owner account');
+      return known.ctx;
+    }
+    const ctx = Object.freeze({...this.#scope, sessionId, role: 'character'});
+    this.#contexts.add(ctx);
+    this.#sessions.set(sessionId, {ctx, key: account.key});
+    return ctx;
+  }
+  forSession(id) {
+    const known = this.#sessions.get(id);
+    if (!known) throw Error('Session is not bound to a trusted Owner account');
+    return known.ctx;
+  }
+  accountKey(id) { return this.#sessions.get(id)?.key; }
+  conversationScope() { return this.#scope; }
+  revoke(id) { const known = this.#sessions.get(id); if (known) this.#contexts.delete(known.ctx); this.#sessions.delete(id); }
+  clear() { for (const id of [...this.#sessions.keys()]) this.revoke(id); }
+  authorize(ctx, action) {
+    if (!this.#contexts.has(ctx) || this.#sessions.get(ctx.sessionId)?.ctx !== ctx || !['read', 'write', 'send'].includes(action) || ctx.role !== 'character') throw Error('Unauthorized context');
+    return ctx;
+  }
 }

@@ -2,6 +2,32 @@
 
 可选功能，源码默认关闭（`roles.enabled` 未设置时构建结果与单 Owner 版本完全相同）。本页说明 Character 侧的 Preset、Identity 兼容和装配；授权服务本身见 QQTK [dsh-identity-access](../qqtk/plugin-sources/dsh-identity-access/README.md)。
 
+## 跨平台 Owner 绑定与回退
+
+P0-4 支持原有 QQ 私聊加一个合成平台。绑定表只由本机维护。保留最初的内部主体和会话范围，平台切换时复用已有记忆、任务及提醒。每个账号有独立的原生 Session 和路由。会话、账号或角色不匹配时，不能复用旧句柄。
+
+### 启用与迁移
+
+新建的 portable Home 生成 `owner-accounts.json`。多角色共用 `data/account` 下的文件，单角色放在数据目录。旧 Home 没配置 `character-identity.config.ownerFile` 时继续按原 `binding.json` 工作。配置后文件缺失、损坏或与原 QQ 不一致都会拒绝启动。
+
+在隔离副本上先停 Host，备份配置、各角色数据、会话和账号目录。以下变量均为绝对路径。只有旧 Home 首次迁移才需要 init。多角色共用同一份账号文件，执行一次即可。
+
+```sh
+node scripts/owner-accounts.mjs init --binding "$BINDING" --file "$OWNER_FILE"
+node scripts/owner-accounts.mjs bind --file "$OWNER_FILE" --platform mock-chat --adapter mock-direct --account test --conversation room --sender peer
+node scripts/owner-accounts.mjs rollback-check --file "$OWNER_FILE" --binding "$BINDING" --state "$STATE_DB"
+```
+
+将 `ownerFile` 指向该文件再重启。不要删除旧 `binding.json` 或修改内部 ID。init 沿用既有 QQ 生成的标识，不重写 SQLite、任务账本或历史会话。新增账号还需要可信的宿主插件通过 [openOwnerChannel](../packages/character-identity/channel.mjs) 注册，平台先验证消息来源再调用 receive。入站内容、显示名和模型均不能绑定账号。只有已登记的私聊会话与发送者同时匹配才准入。模拟插件见[宿主测试](../tests/lifecycle-host.mjs)。
+
+### 停用与投递
+
+- `notify` 和 `retire` 使用 bind 的平台、适配器和账号参数，无需提供会话与发送者。停用默认通知账号前先选择另一已绑定账号。停用在后续授权检查时生效。新增和重新绑定后需重启。停用记录要保留，以便识别历史提醒。
+- 普通答复和工具消息跟随来源。新提醒优先回原平台，原账号已停用时转到通知账号。长期任务和主动联系使用通知账号。QQTK 维护结果始终走 QQ。已排队的事件保留原目标，重复事件沿用原记录，结果不明的投递不会自动重发。
+- 回退前对每个角色的 `coordination.sqlite` 跑 rollback-check。退出码 2 表示身份不一致、存在其他平台的提醒会话记录或未完成投递。该检查保守地列出所有历史绑定，不能替代对原生 Schedule 的核对。先处理其他平台的提醒和投递。停机后恢复原配置并移除 ownerFile 配置项，保留备份和旧文件。若原 QQ 已停用或改绑，须先确认旧配置中的账号仍可授权，避免回退时重新开放权限。
+
+第二平台只验证 Owner 私聊、出入站、记忆隔离和通知。普通回答的流式转发、审批按钮、文件与语音、断线重连和非 Owner 角色需在将来的平台插件验证。现有安装仍需要 QQ。真实 Telegram 不在本次范围。
+
 ## 调用链
 
 ```

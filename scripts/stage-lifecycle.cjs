@@ -24,8 +24,12 @@ creator.id='preset-qq-character';creator.config.id='qq-character';creator.config
 const nativeSubagent=process.argv.includes('--native-subagent');
 if(!nativeSubagent)require('./official-creator.cjs').delegationRows(creator).find(p=>p.id==='tool-subagent').name=local('packages/character-memory-tools/subagent.mjs');
 fs.writeFileSync(home+'/binding.json',JSON.stringify({appId:'fixture-app',ownerId:'fixture-owner',characterId:'fixture-character',projectId:'fixture-project'}));
+const owner=require('../packages/character-identity/owner-accounts.mjs').createOwner({appId:'fixture-app',ownerId:'fixture-owner'});
+owner.accounts.push({platform:'mock-chat',adapter:'mock-direct',accountId:'test',conversation:{type:'direct',id:'room'},senderId:'peer',status:'active'});
+fs.writeFileSync(home+'/owner-accounts.json',JSON.stringify(owner));
 const rows=[{id:'session-title-llm',disabled:true},{id:'llm-pi-ai',disabled:true},{id:'agent-default-model',config:{provider:'task-fixture',model:'fixture'}},{insert:[creator,
- {id:'identity',name:local('packages/character-identity/index.mjs'),config:{presetId:'qq-character',bindingFile:home+'/binding.json',stateFile:home+'/coordination.sqlite',memoryMode:'character'}},
+ {id:'agent-io',name:pathToFileURL(toolkit+'/plugin-sources/dsh-agent-io/index.mjs').href},
+ {id:'identity',name:local('packages/character-identity/index.mjs'),config:{presetId:'qq-character',ownerFile:home+'/owner-accounts.json',bindingFile:home+'/binding.json',stateFile:home+'/coordination.sqlite',memoryMode:'character'}},
  {id:'memory',name:local('packages/character-memory-core/index.mjs'),config:{database:home+'/memory.sqlite',autoCapture:false,consolidation:false}},
  {id:'long-tasks',name:local('tests/lifecycle-fixture.mjs'),config:{cwd:home,conversationModule:pathToFileURL(dir+'/node_modules/dsh-conversation-manager/index.mjs').href,conversationStateFile:home+'/conversations.json',allowTools:['task_fixture_read','task_fixture_slow'],activityReport:{firstSeconds:15,intervalSeconds:600},taskPlugins:[{id:'fixture-read',name:local('tests/task-fixture-tools.mjs')}]}},
  {id:'character-console',name:local('packages/character-console/index.mjs'),config:{directory:home}},

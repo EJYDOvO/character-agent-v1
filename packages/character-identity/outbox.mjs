@@ -25,7 +25,8 @@ const leases=globalThis[Symbol.for('dsh.character.outbox.v1')]??=new Map();
 export function createOutbox({db,key,logger,now=Date.now,retryAfterMs=60_000,diagnostics}){
  const previous=leases.get(key);let release;
  const lease={released:new Promise(r=>{release=r;})};leases.set(key,lease);
- let closed=false,running,closing,again=false,latest,holdEpoch=0;
+ // One lane per conversation: two platforms deliver side by side without superseding each other.
+ let closed=false,closing,holdEpoch=0;const lanes=new Map();
  const instance=randomUUID(),controller=new AbortController(),attempts=new Map(),held=new Map();
  const warn=message=>{try{logger?.warn?.('Character Outbox: '+message);}catch{}};
  const trace=(event,fields)=>{try{diagnostics?.emit('notification',event,fields);}catch{}};
@@ -74,11 +75,11 @@ export function createOutbox({db,key,logger,now=Date.now,retryAfterMs=60_000,dia
   }
   return 'unknown';
  }
- async function round(options){
+ async function round(options,lane){
   const {notifier,conversation,target,eligible,authorize}=options;
   let claimed=0;
   for(const row of pending(conversation)){
-   if(closed||options!==latest)break;
+   if(closed||options!==lane.latest)break;
    if((held.get(row.id)??0)>now())continue;
    const source=sourceOf(row.id);
    if(!eligible(row,source)){held.set(row.id,Infinity);trace('hold',{notificationId:row.id,status:'pending',reason:'unverified-source'});warn('an unverified notification stays pending');continue;}
@@ -116,14 +117,16 @@ export function createOutbox({db,key,logger,now=Date.now,retryAfterMs=60_000,dia
   */
  function pump(options){
   if(closed||!options?.notifier)return Promise.resolve();
-  latest=options;
-  if(running){again=true;return running;}
-  running=(async()=>{
-   try{await ready;do{again=false;const active=latest;if(!closed&&(await round(active)>0||active!==latest))again=true;}while(again&&!closed);}
-   finally{running=undefined;}
+  let lane=lanes.get(options.conversation);if(!lane)lanes.set(options.conversation,lane={});
+  lane.latest=options;
+  if(lane.running){lane.again=true;return lane.running;}
+  lane.running=(async()=>{
+   try{await ready;do{lane.again=false;const active=lane.latest;if(!closed&&(await round(active,lane)>0||active!==lane.latest))lane.again=true;}while(lane.again&&!closed);}
+   finally{lane.running=undefined;}
   })();
-  return running;
+  return lane.running;
  }
+ const conversationOf=id=>db.prepare('SELECT conversation FROM outbox WHERE id=?').get(id)?.conversation;
  /** Rows held back by an authorization failure are tried again (a new Gateway attachment). */
  const releaseHeld=()=>{holdEpoch++;for(const [id,until] of held)if(until===Infinity)held.delete(id);};
  const status=(id,conversation)=>db.prepare('SELECT status FROM outbox WHERE id=?'+(conversation?' AND conversation=?':'')).get(...(conversation?[id,conversation]:[id]))?.status??null;
@@ -149,13 +152,13 @@ export function createOutbox({db,key,logger,now=Date.now,retryAfterMs=60_000,dia
  function close(){
   if(closing)return closing;
   closed=true;controller.abort();
-  const pending=running;
+  const pending=[...lanes.values()].map(lane=>lane.running);
   // Abort is only cancellation of queued parts, not proof that an in-flight
   // platform call stopped. Keep SQLite and the ownership fence until it settles.
   // A closed successor must also wait for its predecessor (chained HMR).
-  closing=(async()=>{await ready.catch(()=>{});await pending?.catch(()=>{});
+  closing=(async()=>{await ready.catch(()=>{});await Promise.allSettled(pending);
    release();if(leases.get(key)===lease)leases.delete(key);
   })();return closing;
  }
- return Object.freeze({ready,enqueue,pump,releaseHeld,status,record,attention,waiting,missed,cancel,inspect,sourceOf,close,size:()=>({held:held.size,attempts:attempts.size})});
+ return Object.freeze({ready,enqueue,pump,releaseHeld,status,conversationOf,record,attention,waiting,missed,cancel,inspect,sourceOf,close,size:()=>({held:held.size,attempts:attempts.size})});
 }
