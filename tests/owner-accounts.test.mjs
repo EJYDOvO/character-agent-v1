@@ -15,7 +15,19 @@ const CHAT = {platform: 'mock-chat', adapter: 'mock-chat-bot', accountId: 'bot-1
 const both = () => change(createOwner(BINDING), 'bind', CHAT, {conversation: 'chat-room', sender: 'chat-owner'});
 const tick = async (n = 20) => { for (let i = 0; i < n; i++) await new Promise(r => setImmediate(r)); };
 const message = (id, conversation, sender, text = '你好') => ({conversation: {type: 'direct', id: conversation}, sender: {id: sender}, message: {id, text}});
-const folder = t => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-accounts-')); t.after(() => fs.rmSync(dir, {recursive: true, force: true})); return dir; };
+// Node runs after hooks in registration order. On Windows unlinking an open
+// SQLite file fails and would skip later hooks, leaving the pump timer alive.
+const shutdown = new WeakMap();
+function folder(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-accounts-')), hosts = [];
+  shutdown.set(t, hosts);
+  t.after(async () => {
+    const results = await Promise.allSettled(hosts.map(close => close()));
+    for (const result of results) if (result.status === 'rejected') throw result.reason;
+    fs.rmSync(dir, {recursive: true, force: true, maxRetries: 5});
+  });
+  return dir;
+}
 
 function host(t, dir, {characterId = 'a', ownerFile = true} = {}) {
   const own = path.join(dir, characterId), file = path.join(dir, 'owner-accounts.json');
@@ -65,7 +77,7 @@ function host(t, dir, {characterId = 'a', ownerFile = true} = {}) {
 
   let closing;
   const close = () => closing ??= (async () => { for (const fn of cleanup.reverse()) await fn?.(); await io.close(); })();
-  t.after(close);
+  shutdown.get(t).push(close);
   const remind = async (agent, id) => {
     const text = `[SCHEDULE REMINDER]\nschedule_id_json: ${JSON.stringify(id)}\noccurrence_at: 2026-10-17T00:00:00Z\nreminder_prompt_json: ${JSON.stringify(id)}`;
     events.get('session/event')(agent.session, {type: 'user/message', data: {source: {kind: 'schedule'}, content: [{type: 'text', text}]}});
