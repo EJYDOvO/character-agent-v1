@@ -20,7 +20,14 @@ function world(t, {characterId = 'a'} = {}) {
   w.start = (id = characterId) => { const ledger = new WorkTasks({file: path.join(data, 'work-tasks.json'), characterId: id, home, protect: [dsh, data], now: () => w.clock.now, retryMs: 10, writable: () => w.granted,
     start: async spec => { w.starting = spec; await w.slow; if (w.refuse) throw Error('no provider'); const run = {...spec, ...Promise.withResolvers(), disposed: 0}; w.runs.push(run); if (w.dies) run.reject(Error('late failure')); return {result: run.promise, dispose: async () => { run.disposed++; if (w.deaf) return new Promise(() => {}); run.resolve({stopReason: 'aborted', output: []}); }}; }}); w.ledgers.push(ledger); return ledger; };
   // Until the task is recorded and its folder free, however busy the computer is; some ends are never recorded.
-  w.end = async (run, stopReason = 'completed', text = '{"worker":"worker-executor"}') => { run.resolve({stopReason, output: [{type: 'text', text}]}); for (let i = 0; i < 25; i++) { await new Promise(resolve => setTimeout(resolve, 20)); if (w.ledgers.every(l => l.roots(run.childId) === undefined)) return; } };
+  w.end = async (run, stopReason = 'completed', text = '{"worker":"worker-executor"}') => {
+    run.resolve({stopReason, output: [{type: 'text', text}]});
+    // Access ends before the asynchronous output scan. Wait for the actual settlement.
+    for (const ledger of w.ledgers) {
+      const task = ledger.list().find(t => t.childSessionId === run.childId);
+      if (task) await ledger.result(task.id);
+    }
+  };
   w.give = (tasks, over = {}) => tasks.delegate({id: 'owner-session'}, {title: '整理会议', goal: '列出日程', acceptance: '每条有日期', ...over}, {workspace: w.workspace, signal: AbortSignal.timeout(1000)});
   return w;
 }
@@ -210,7 +217,7 @@ test('a start that fails while the record cannot be written ends as failed, not 
 test('the character and the page are told what a run does and that a result is not on disk yet', async t => {
   const w = world(t), tasks = w.start(), agent = {session: {header: {id: 's'}}}, service = new WorkService({tasks, identity: {forSession: () => ({})}, grants: {active: () => [], broken: false}}); tasks.retryMs = 60000;
   const {id} = await w.give(tasks), seen = async () => { const [list, one, page] = [await service.task(agent, {action: 'list'}), await service.task(agent, {action: 'result', id}), await service.dispatch({operation: 'list'})]; return [list.tasks[0].phase, one.phase, page.tasks[0].phase, one.status, !!list.note, page.unsaved]; };
-  tasks.result = async x => tasks.get(x); assert.deepEqual(await seen(), ['running', 'running', 'running', 'running', false, false]);
+  tasks.result = async x => tasks.get(x); assert.deepEqual(await seen(), ['running', 'running', 'running', 'running', false, false]); delete tasks.result;
   FAULTS['cannot write'](w); await w.end(w.runs[0]); assert.deepEqual(await seen(), [undefined, undefined, undefined, 'finished', true, true]); assert.deepEqual(service.running(), [], 'a switch waits for nothing');
 });
 

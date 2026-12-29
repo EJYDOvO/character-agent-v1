@@ -87,8 +87,8 @@ export function apply(ctx,input={}){
  // Routing only: classifies an input that arrives while the Agent runs. Same
  // native llm route as the hang-on draft, no sessionId, nothing persisted; the
  // policy treats any failure or timeout as an independent follow-up.
- const oneWord=async(agent,system,question,signal)=>{
-  const message={id:randomUUID(),role:'user',source:{kind:'interaction-judge'},content:[{type:'text',text:question}]};
+ const oneWord=async(agent,system,question,signal,kind='interaction-judge')=>{
+  const message={id:randomUUID(),role:'user',source:{kind},content:[{type:'text',text:question}]};
   let text='';
   for await(const chunk of ctx.llm.stream({...route(agent),system,messages:[message],maxTokens:16,signal})){
    if(chunk.type==='text-delta')text+=chunk.text;else if(chunk.type==='tool-call-delta')throw Error('Interaction judge requested a tool');
@@ -100,7 +100,7 @@ export function apply(ctx,input={}){
   return /\b(revise|priority|supplement|append)\b/u.exec(text.toLowerCase())?.[1]??'append';
  };
  // Optional Host service: whether an answer goes out as a voice (character-media).
- const voice=message=>ctx.get?.('voiceReplies')?.heard({...message,ask:(system,question)=>oneWord(message.agent,system,question,AbortSignal.timeout(8000))});
+ const voice=message=>ctx.get?.('voiceReplies')?.heard({...message,ask:(system,question)=>oneWord(message.agent,system,question,AbortSignal.timeout(8000),'voice-preference')});
  // Native scoped callbacks admit real Agents. The public lookup cannot enroll
  // an arbitrary Agent or a model-supplied Session ID.
  const admit=agent=>{

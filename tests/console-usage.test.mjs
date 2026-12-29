@@ -55,10 +55,13 @@ test('a Session belongs to the task or character it descends from; anything unpr
   }));
   const owners = new Map([['chat', 'ayla']]), tasks = new Map([['run', {taskId: 'task-1', characterId: 'bryn'}]]);
   const at = id => attribute(headers.get(id), {headers, owners, tasks, rolePresets: new Set(['character-guest'])});
-  assert.deepEqual(at('chat'), {sessionId: 'chat', characterId: 'ayla', taskId: null, kind: 'chat', background: false, delegated: false});
-  assert.deepEqual(at('nested'), {sessionId: 'chat', characterId: 'ayla', taskId: null, kind: 'chat', background: false, delegated: true});
-  assert.deepEqual(at('runWorker'), {sessionId: 'run', characterId: 'bryn', taskId: 'task-1', kind: 'task', background: true, delegated: true});
-  assert.deepEqual(at('rewound'), {sessionId: 'rewound', characterId: 'ayla', taskId: null, kind: 'chat', background: false, delegated: false});
+  assert.deepEqual(at('chat'), {sessionId: 'chat', characterId: 'ayla', taskId: null, kind: 'chat', background: false, delegated: false, worker: null});
+  assert.deepEqual(at('nested'), {sessionId: 'chat', characterId: 'ayla', taskId: null, kind: 'chat', background: false, delegated: true, worker: 'unknown'});
+  assert.deepEqual(at('runWorker'), {sessionId: 'run', characterId: 'bryn', taskId: 'task-1', kind: 'task', background: true, delegated: true, worker: 'unknown'});
+  assert.deepEqual(at('rewound'), {sessionId: 'rewound', characterId: 'ayla', taskId: null, kind: 'chat', background: false, delegated: false, worker: null});
+  const works = new Map([['worker', {taskId: 'work-1', characterId: 'ayla'}]]), known = {headers, owners, tasks, works, rolePresets: new Set()};
+  assert.deepEqual(attribute(headers.get('worker'), known), {sessionId: 'worker', characterId: 'ayla', taskId: 'work-1', kind: 'executor', background: true, delegated: true, worker: 'worker-executor'});
+  assert.equal(attribute({...headers.get('worker'), agentPreset: 'worker-review'}, {...known, works: new Map()}).worker, 'worker-review');
   assert.equal(at('guest').kind, 'visitor');
   assert.deepEqual([at('lost').kind, at('lost').characterId, at('loop').kind], ['other', null, 'other']);
 });
@@ -68,7 +71,7 @@ test('the summary groups by local day and keeps every key of the usage record', 
   const where = {sessionId: 's', characterId: 'c', taskId: null, kind: 'chat', background: false, delegated: false};
   const shanghai = summarize(usageRows([{state, where}]), {timeZone: 'Asia/Shanghai'});
   assert.deepEqual(shanghai.rows.map(r => [r.date, r.input]), [['2026-12-26', 1], ['2026-12-27', 2]], '15:30 and 16:30 UTC are two days there');
-  assert.deepEqual(Object.keys(shanghai.rows[0]), ['date', 'characterId', 'sessionId', 'taskId', 'kind', 'background', 'delegated', 'purpose', 'provider', 'model', 'calls', 'unreported', 'input', 'output', 'cacheRead', 'cacheWrite']);
+  assert.deepEqual(Object.keys(shanghai.rows[0]), ['date', 'characterId', 'sessionId', 'taskId', 'kind', 'background', 'delegated', 'worker', 'purpose', 'provider', 'model', 'calls', 'unreported', 'input', 'output', 'cacheRead', 'cacheWrite']);
   assert.equal(summarize(usageRows([{state, where}]), {timeZone: 'UTC'}).rows.length, 1);
   const late = summarize(usageRows([{state, where}]), {timeZone: 'Asia/Shanghai', from: '2026-12-27', to: '2026-12-27'});
   assert.deepEqual([late.rows.length, late.totals.input], [1, 2]);
@@ -129,4 +132,9 @@ test('a live Session whose state cannot be read is reported, and the others stil
   });
   const seen = await reader.read();
   assert.deepEqual([summarize(seen.rows).totals.input, seen.sessions, seen.unreadable], [5, 2, 1]);
+});
+
+test('settling an unreported attempt replaces it; reasoning remains inside output', () => {
+  const state = fold(log(context('a'), attempt(1, 1), message(1, 1, {...usage(10, 5), reasoningTokens: 4}), message(2, 1, {})));
+  assert.deepEqual(totals(state), {calls: 2, unreported: 1, input: 10, output: 5, cacheRead: 0, cacheWrite: 0, reasoning: 4, reasoningCalls: 1});
 });

@@ -154,3 +154,19 @@ test('judged interjections trace how long the judgement took; explicit ones carr
  const h=fixture(()=>new Promise(()=>{}));h.start();h.p.intervene(h.msg('q4','随便问问'));await h.advance(2500);
  const timeout=h.traces.find(([e])=>e==='intervene')[1];assert.equal(timeout.why,'timeout');assert.equal(timeout.elapsedMs,2500);await h.p.dispose();
 });
+
+test('the voice preference question is filed under its own name in the usage record',async()=>{
+ const listeners=new Map(),calls=[];let service,heard;
+ const ctx={provide:(_n,v)=>service=v,on:(n,f)=>listeners.set(n,f),effect(){},logger:{warn(){}},get:name=>name==='voiceReplies'?{heard:message=>{heard=message;}}:undefined,
+  systemPrompt:{context(){},layers:{merge:()=>new Map()}},
+  llm:{stream(options){calls.push(options);return (async function*(){yield {type:'text-delta',index:0,text:'append'};yield {type:'finish',reason:{kind:'stop'}};})();}}};
+ apply(ctx,{});const agent={id:'a',session:{requestHeader:()=>({config:{provider:'main',model:'main-model'}})},status:'running',cancel(){},followup(){},steer(){}};listeners.get('agent/created')({agent});
+ const policy=service.get(agent);policy.bind({key:agent,requireIngress:true,sendText:async()=>{}});
+ try{
+  policy.admitInput({id:'m',source:{kind:'user'}},{text:'在吗',voice:true});
+  policy.event({type:'turn/start',data:{turn:1}});policy.event({type:'user/message',data:{turn:1,message:{id:'m',source:{kind:'user'},content:[]}}});policy.frame({type:'start',attemptId:1,revision:1});
+  assert(heard,'the message reached voiceReplies');await heard.ask('system','question');
+  await policy.judge({agent,current:'a',incoming:'b',phase:'text',signal:new AbortController().signal});
+  assert.deepEqual(calls.map(c=>c.messages[0].source.kind),['voice-preference','interaction-judge']);assert.equal(calls[0].purpose,undefined);assert.equal(calls[0].sessionId,undefined);
+ }finally{await listeners.get('agent/disposed')({agent});}
+});
