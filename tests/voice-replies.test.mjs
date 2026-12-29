@@ -80,3 +80,39 @@ test('stopped while the voice is made: nothing goes out and no file stays', asyn
   let go; const log = [], t = turn({plan: {fits: () => true, record: () => new Promise(resolve => { go = () => resolve({message: {voice: 'x'}, done: () => log.push('removed')}); })}});
   t.end('在的'); await settled(); t.policy.stopOutput(); go(); await settled(); await settled(); assert.deepEqual(t.sent, []); assert.deepEqual(log, ['removed']);
 });
+
+test('a typed reply respects the new limit and uses a single draw even after classifying a change', async () => {
+  for (const [answer, draw, length, expected] of [['follow',0,2,false],['random',0.8,2,false],['random',0,61,false],['random',0,60,true]]) {
+    let rolls=0;
+    const r=replies({mode:'always',answer,random:()=>{rolls++;return draw;}});
+    const plan=r.heard('以后跟我一样'), text='好'.repeat(length);
+    const made=await plan.record(text);
+    assert.equal(!!made,expected); assert.equal(plan.fits(text),expected);
+    assert.equal(rolls,answer==='random'?1:0); made?.done();
+  }
+});
+
+test('stale agents cannot retry, change preferences, speak or supply context for the next session', async () => {
+  for (const failed of [true,false]) {
+    let active=agent, calls=0; const questions=[], gate=Promise.withResolvers(), {speaking,said}=replies({mode:'always'});
+    const service=new VoiceReplies({speaking,isCurrent:a=>active===a});
+    const plan=service.heard({agent,voice:true,text:'旧会话',ask:()=>{calls++;return gate.promise;}});
+    await settled(); active={...agent};
+    service.heard({agent:active,voice:false,text:'新会话',ask:async (_,q)=>{questions.push(q);return 'none';}});
+    await settled(); assert.equal(questions.length,1);assert.doesNotMatch(questions[0],/旧会话/);
+    if(failed)gate.reject(Error('stale'));else gate.resolve('off');
+    assert.equal(await plan.record('旧回答'),undefined);await settled();
+    assert.deepEqual([calls,speaking.now,said],[1,'always',[]]);
+  }
+});
+
+test('stop releases a pending reply promptly and a changed preference cancels queued audio',async () => {
+  const {speaking}=replies({mode:'always'}), service=new VoiceReplies({speaking,isCurrent:()=>true});
+  const heard=ask=>service.heard({agent,text:'改一下',voice:false,ask});
+  const made=await heard(async()=>'none').record('在的');
+  const gate=Promise.withResolvers(), control=new AbortController();
+  const pending=heard(()=>gate.promise).record('好的',control.signal);
+  control.abort();await settled();
+  assert.equal(await Promise.race([pending,'pending']),undefined);
+  gate.resolve('follow');await settled();assert.equal(made.signal.aborted,true);made.done();
+});
