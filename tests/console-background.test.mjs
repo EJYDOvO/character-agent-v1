@@ -58,3 +58,20 @@ test('a broken usage file never stops a model call', async t => {
   assert.deepEqual(await call(log, memory, [usage(1, 1)]), [usage(1, 1)]);
   assert.equal(f.warnings.length, 1, 'said once'); log.close();
 });
+
+test('a usage sample without its amounts is unreported, not free', async t => {
+  const {log} = fixture(t); await call(log, memory, [{type: 'usage', usage: {}}]); await call(log, memory, [usage(0, 0)]);
+  assert.deepEqual(log.rows().map(r => [r.calls, r.unreported]), [[2, 1]]);
+});
+
+test('reasoning survives restart with a coverage count and is never billed twice', async t => {
+  const f = fixture(t);
+  await call(f.log, memory, [{type: 'usage', usage: {inputTokens: 50, outputTokens: 20, reasoningTokens: 12, cacheReadTokens: 10, cacheWriteTokens: 1}}]);
+  await call(f.log, memory, [usage(10, 2)]);
+  f.log.close();
+  f.log = f.open();
+  const {estimate} = await import('../packages/character-console/cost.mjs');
+  const daily = summarize(f.log.rows(), {timeZone: 'UTC'});
+  const report = estimate(daily, {currency: 'test', per: 1, prices: [{provider: 'p', model: 'm', input: 1, output: 2, cacheRead: 0.1, cacheWrite: 3}]});
+  assert.deepEqual([report.totals.cost, report.totals.reasoning, report.totals.reasoningCalls, report.totals.calls], [108, 12, 1, 2]);
+});

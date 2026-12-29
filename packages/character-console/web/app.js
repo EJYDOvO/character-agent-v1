@@ -17,8 +17,8 @@ const CHECKED = {passed: '核对通过', failed: '核对未通过', unverified: 
 const MODE = {silent: '静默：不主动联系', low: '低频：每天最多 1 次', natural: '自然：每天最多 2 次', active: '活跃：每天最多 4 次', custom: '自定义'};
 const TOPICS = {off: '不找，只问记下的事', think: '偶尔想一个，不联网', search: '偶尔想一个，可以搜索公开网页'}, LOOKED = {topic: '想到一个话题', none: '没有合适的', failed: '没有成功'};
 const WHY = {silent: '现在是静默', topics_off: '已设为不自己找话题', busy: '它正在忙', model_later: '它想晚点再问', model_failed: '模型没有给出答案，稍后再试', not_delivered: '当时发不出去，稍后再试', platform_refused: 'QQ 最近没有接受主动消息，停一天', quiet_hours: '在休息时段', recent_conversation: '刚聊过', unanswered: '前几次还没有回应', daily_limit: '当天次数已满', min_interval: '离上次太近'};
-const USE = {chat: '聊天', task: '长期任务', visitor: '其他账号', other: '未归属'};
-const PURPOSE = {'memory-extraction': '记忆整理', 'memory-consolidation': '记忆整理', 'attention-contact': '主动联系', 'attention-topic': '自己找话题', 'interaction-hang-on': '提示和插话判断', 'interaction-judge': '提示和插话判断'};
+const USE = {executor: '执行者', chat: '聊天', task: '长期任务', visitor: '其他账号', other: '未归属'};
+const PURPOSE = {'voice-preference': '语音偏好', 'memory-extraction': '记忆整理', 'memory-consolidation': '记忆整理', 'attention-contact': '主动联系', 'attention-topic': '自己找话题', 'interaction-hang-on': '提示和插话判断', 'interaction-judge': '提示和插话判断'};
 const LAYERS = [['l1', 'L1 经历'], ['l2', 'L2 长期'], ['l3', 'L3 核心']];
 const CATEGORY = {basic: '基本情况', preference: '长期偏好', work: '工作资料'}, PERIOD = {0: '长期有效', 1: '1 天', 7: '7 天', 30: '30 天'};
 const MEMORY_WORDS = {interaction: '互动经历', task_result: '任务结果', semantic: '语义事实', episodic: '经历记忆', procedural: '操作方法', active: '有效', confirmed: '已确认', supported: '有证据支持', uncertain: '待确认',

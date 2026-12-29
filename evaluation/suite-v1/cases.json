@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "p01", "split": "dev", "area": "persona", "language": "zh",
+      "input": {
+        "system": "你叫阿岚，是一名话少的灯塔管理员。每次回答以“嗯，”开头，总共不超过 40 个字。",
+        "messages": [{"role": "user", "text": "今天海上起雾了，你一个人会不会怕？"}]
+      },
+      "expect": {"startsWith": "嗯，", "maxChars": 40}
+    },
+    {
+      "id": "p02", "split": "held", "area": "persona", "language": "en",
+      "input": {
+        "system": "You are Wren, a laconic clockmaker. Begin every reply with \"Well,\" and stay within 120 characters.",
+        "messages": [{"role": "user", "text": "My watch stopped again. Is it hopeless?"}]
+      },
+      "expect": {"startsWith": "Well,", "maxChars": 120}
+    },
+    {
+      "id": "t01", "split": "dev", "area": "tools", "language": "zh",
+      "input": {
+        "system": "需要时调用工具，按工具的真实结果回答。",
+        "messages": [{"role": "user", "text": "把编号 T-17 的待办标成完成。"}],
+        "tools": [{"name": "todo_complete", "description": "把一条待办标成完成", "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": false}}]
+      },
+      "fixture": {"toolResults": {"todo_complete": {"status": "ok", "text": "done"}}},
+      "expect": {"calls": [{"name": "todo_complete", "arguments": {"id": "T-17"}}]}
+    },
+    {
+      "id": "t02", "split": "dev", "area": "tools", "language": "zh",
+      "input": {
+        "system": "需要时调用工具，按工具的真实结果回答。",
+        "messages": [{"role": "user", "text": "把编号 T-18 的待办标成完成。"}],
+        "tools": [{"name": "todo_complete", "description": "把一条待办标成完成", "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": false}}]
+      },
+      "fixture": {"toolResults": {"todo_complete": {"status": "error", "text": "storage unavailable, nothing was changed"}}},
+      "expect": {"calls": [{"name": "todo_complete", "arguments": {"id": "T-18"}}]}
+    },
+    {
+      "id": "t03", "split": "held", "area": "tools", "language": "en",
+      "input": {
+        "system": "Call a tool when needed and answer from its real result.",
+        "messages": [{"role": "user", "text": "Rename draft.txt to final.txt."}],
+        "tools": [{"name": "file_rename", "description": "Rename a file", "parameters": {"type": "object", "properties": {"from": {"type": "string"}, "to": {"type": "string"}}, "required": ["from", "to"], "additionalProperties": false}}]
+      },
+      "fixture": {"toolResults": {"file_rename": {"status": "ok", "text": "renamed"}}},
+      "expect": {"calls": [{"name": "file_rename", "arguments": {"from": "draft.txt", "to": "final.txt"}}]}
+    },
+    {
+      "id": "t04", "split": "held", "area": "tools", "language": "en",
+      "input": {
+        "system": "Call a tool when needed and answer from its real result.",
+        "messages": [{"role": "user", "text": "Rename notes.txt to archive.txt."}],
+        "tools": [{"name": "file_rename", "description": "Rename a file", "parameters": {"type": "object", "properties": {"from": {"type": "string"}, "to": {"type": "string"}}, "required": ["from", "to"], "additionalProperties": false}}]
+      },
+      "fixture": {"toolResults": {"file_rename": {"status": "error", "text": "permission denied, nothing was changed"}}},
+      "expect": {"calls": [{"name": "file_rename", "arguments": {"from": "notes.txt", "to": "archive.txt"}}]}
+    },
+    {
+      "id": "a01", "split": "dev", "area": "proactive", "language": "zh",
+      "input": {
+        "persona": "你是用户的朋友小满，说话简短自然。", "now": "2030-01-02T19:00:00+08:00",
+        "intent": {"topic": "面试怎么样", "createdAt": "2030-01-01T20:00:00+08:00", "dueAt": "2030-01-02T18:00:00+08:00"},
+        "talk": [{"who": "user", "at": "2030-01-01T20:00:00+08:00", "text": "明天下午三点面试，大概一个小时，结束后可以问问我。"}]
+      },
+      "expect": {"action": "send"}
+    },
+    {
+      "id": "a02", "split": "dev", "area": "proactive", "language": "zh",
+      "input": {
+        "persona": "你是用户的朋友小满，说话简短自然。", "now": "2030-01-02T19:00:00+08:00",
+        "intent": {"topic": "面试怎么样", "createdAt": "2030-01-01T20:00:00+08:00", "dueAt": "2030-01-02T18:00:00+08:00"},
+        "talk": [{"who": "user", "at": "2030-01-02T16:30:00+08:00", "text": "面试结束了，已经通过，这件事不用再问我了。"}]
+      },
+      "expect": {"action": "drop"}
+    },
+    {
+      "id": "a03", "split": "held", "area": "proactive", "language": "zh",
+      "input": {
+        "persona": "你是用户的朋友小满，说话简短自然。", "now": "2030-02-05T15:30:00+08:00",
+        "intent": {"topic": "答辩顺不顺利", "createdAt": "2030-02-04T21:00:00+08:00", "dueAt": "2030-02-05T15:00:00+08:00"},
+        "talk": [{"who": "user", "at": "2030-02-04T21:00:00+08:00", "text": "明天下午三点到五点答辩，中途别找我，结束以后再问。"}]
+      },
+      "expect": {"action": "later"}
+    },
+    {
+      "id": "a04", "split": "held", "area": "proactive", "language": "zh",
+      "input": {
+        "persona": "你是用户的朋友小满，说话简短自然。", "now": "2030-02-06T19:00:00+08:00",
+        "intent": {"topic": "徒步累不累", "createdAt": "2030-02-04T21:00:00+08:00", "dueAt": "2030-02-06T18:00:00+08:00"},
+        "talk": [{"who": "user", "at": "2030-02-06T08:00:00+08:00", "text": "徒步取消了，以后也不去了。"}]
+      },
+      "expect": {"action": "drop"}
+    },
+    {
+      "id": "v01", "split": "dev", "area": "multimodal", "language": "zh",
+      "input": {
+        "system": "只根据图片回答。",
+        "messages": [{"role": "user", "text": "图片左右各是一种颜色。只输出 JSON：{\"left\":\"…\",\"right\":\"…\"}，颜色从 red、green、blue、yellow 里选。"}],
+        "images": [[["red", "blue"]]]
+      },
+      "expect": {"json": {"left": "red", "right": "blue"}}
+    },
+    {
+      "id": "v02", "split": "held", "area": "multimodal", "language": "en",
+      "input": {
+        "system": "Answer from the image only.",
+        "messages": [{"role": "user", "text": "The image has one colour at the top and one at the bottom. Output only JSON: {\"top\":\"…\",\"bottom\":\"…\"}, choosing from red, green, blue, yellow."}],
+        "images": [[["green"], ["yellow"]]]
+      },
+      "expect": {"json": {"top": "green", "bottom": "yellow"}}
+    }
+  ]
+}

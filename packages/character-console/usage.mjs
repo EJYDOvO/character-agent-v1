@@ -4,10 +4,13 @@
 // no usage database exists here. Who a Session belongs to is not in its log;
 // that is looked up when the numbers are read.
 export const USAGE_KEY = 'characterUsage';
+/** The Preset of the Executor (character-work). */
+export const EXECUTOR = 'worker-executor';
 
 const HOUR = 3600000;
-const COUNTERS = ['calls', 'unreported', 'input', 'output', 'cacheRead', 'cacheWrite'];
-const zero = () => COUNTERS.map(() => 0);
+export const COUNTERS = ['calls', 'unreported', 'input', 'output', 'cacheRead', 'cacheWrite'];
+const FIELDS = [...COUNTERS, 'reasoning', 'reasoningCalls'];
+const zero = () => FIELDS.map(() => 0);
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -15,7 +18,15 @@ const plain = value => value !== null && typeof value === 'object' && !Array.isA
 function reported({type, data}) {
   const usage = (type === 'assistant/message' ? data.usage : undefined)
     ?? data.stream?.findLast(record => record.type === 'chunk' && record.chunk.type === 'usage')?.chunk.usage;
-  return usage && [1, 0, usage.inputTokens, usage.outputTokens, usage.cacheReadTokens ?? 0, usage.cacheWriteTokens ?? 0];
+  return usageAmounts(usage);
+}
+
+// Reasoning is included in output. Keep its coverage separate from its value.
+export function usageAmounts(usage) {
+  const valid = count(usage?.inputTokens) && count(usage.outputTokens) && count(usage.cacheReadTokens ?? 0) && count(usage.cacheWriteTokens ?? 0);
+  if (!valid) return [1, 1, 0, 0, 0, 0, 0, 0];
+  const known = count(usage.reasoningTokens) && usage.reasoningTokens <= usage.outputTokens;
+  return [1, 0, usage.inputTokens, usage.outputTokens, usage.cacheReadTokens ?? 0, usage.cacheWriteTokens ?? 0, known ? usage.reasoningTokens : 0, Number(known)];
 }
 function add(rows, key, amounts, sign = 1) {
   const next = (rows[key] ?? zero()).map((value, i) => value + sign * amounts[i]), copy = {...rows, [key]: next};
@@ -27,16 +38,16 @@ function add(rows, key, amounts, sign = 1) {
  * state: skip = events inherited from a fork, already counted in their source;
  * model = the route of the latest request; last = the newest counted attempt
  * (a second settlement of the same request replaces it, a retry adds);
- * rows = `[UTC hour, provider, model]` -> the six counters.
+ * rows = `[UTC hour, provider, model]` -> the counters in FIELDS.
  */
 export const usageProjection = {
   key: USAGE_KEY,
-  stateVersion: 1,
+  stateVersion: 2,
   stateSchema: {parse(value) {
     const bad = () => { throw Error('Invalid usage state'); };
     if (!plain(value) || !count(value.skip) || !plain(value.rows)) bad();
     if (value.model !== null && !(plain(value.model) && typeof value.model.provider === 'string' && typeof value.model.model === 'string')) bad();
-    const amounts = list => Array.isArray(list) && list.length === COUNTERS.length && list.every(count);
+    const amounts = list => Array.isArray(list) && list.length === FIELDS.length && list.every(count);
     if (value.last !== null && !(plain(value.last) && count(value.last.turn) && count(value.last.step) && typeof value.last.key === 'string' && amounts(value.last.amounts))) bad();
     for (const [key, list] of Object.entries(value.rows)) {
       const [hour, provider, model, ...rest] = JSON.parse(key);
@@ -55,7 +66,6 @@ export const usageProjection = {
     if (type === 'llm/retry-started') return same ? {...state, last: null} : state;
     if (type !== 'assistant/message' && type !== 'assistant/attempt') return state;
     const key = JSON.stringify([Math.floor(event.time / HOUR), state.model?.provider ?? '', state.model?.model ?? '']), amounts = reported(event);
-    if (!amounts) return {...state, rows: add(state.rows, key, [1, 1, 0, 0, 0, 0])};
     const rows = same ? add(state.rows, state.last.key, state.last.amounts, -1) : state.rows;
     return {...state, rows: add(rows, key, amounts), last: {turn: data.turn, step: data.step, key, amounts}};
   },
@@ -66,12 +76,18 @@ export const usageProjection = {
  * works for. Only a binding record or the task ledger proves an owner: neither
  * a Preset nor a title does, so everything else keeps characterId null.
  */
-export function attribute(header, {headers, owners, tasks, rolePresets}) {
+export function attribute(header, {headers, owners, tasks, rolePresets, works}) {
   const delegated = h => h?.origin === 'subagent' || h?.delegationDepth > 0;
   let root = header;
   const seen = new Set();
-  while (delegated(root) && !seen.has(root.id)) { seen.add(root.id); root = headers.get(root.parentSession) ?? {id: root.parentSession ?? root.id, missing: true}; }
-  const base = {sessionId: root.id, characterId: null, taskId: null, kind: 'other', background: false, delegated: delegated(header)};
+  while (root && !seen.has(root.id)) {
+    const work = works?.get(root.id);
+    if (work) return {sessionId: root.id, ...work, kind: 'executor', background: true, delegated: true, worker: EXECUTOR};
+    if (!delegated(root)) break;
+    seen.add(root.id);
+    root = headers.get(root.parentSession) ?? {id: root.parentSession ?? root.id, missing: true};
+  }
+  const base = {sessionId: root.id, characterId: null, taskId: null, kind: 'other', background: false, delegated: delegated(header), worker: delegated(header) ? header.agentPreset ?? 'unknown' : null};
   // A rewound or side conversation continues the one it was forked from.
   for (let at = root, steps = 0; at && steps < 128; at = headers.get(at.parentSession), steps++) {
     const task = tasks.get(at.id);
@@ -84,10 +100,10 @@ export function attribute(header, {headers, owners, tasks, rolePresets}) {
 /** One flat row per Session, hour and model. */
 export const usageRows = entries => entries.flatMap(({state, where}) => Object.entries(state.rows).map(([key, amounts]) => {
   const [hour, provider, model] = JSON.parse(key);
-  return {hour, ...where, provider, model, ...Object.fromEntries(COUNTERS.map((name, i) => [name, amounts[i]]))};
+  return {hour, ...where, provider, model, ...Object.fromEntries((amounts[7] ? FIELDS : COUNTERS).map((name, i) => [name, amounts[i]]))};
 }));
 
-const KEYS = ['date', 'characterId', 'sessionId', 'taskId', 'kind', 'background', 'delegated', 'purpose', 'provider', 'model'];
+export const KEYS = ['date', 'characterId', 'sessionId', 'taskId', 'kind', 'background', 'delegated', 'worker', 'purpose', 'provider', 'model'];
 /** The local day of a UTC hour, as YYYY-MM-DD. */
 export function dayOf(timeZone) {
   const format = new Intl.DateTimeFormat('en-CA', {timeZone, year: 'numeric', month: '2-digit', day: '2-digit'});
@@ -102,7 +118,9 @@ export function summarize(rows, {timeZone, from, to} = {}) {
     if ((from && date < from) || (to && date > to)) continue;
     const key = Object.fromEntries(KEYS.map(name => [name, name === 'date' ? date : row[name] ?? null])), id = JSON.stringify(Object.values(key));
     if (!groups.has(id)) groups.set(id, {...key, ...Object.fromEntries(COUNTERS.map(name => [name, 0]))});
-    for (const name of COUNTERS) { groups.get(id)[name] += row[name]; totals[name] += row[name]; }
+    for (const name of row.reasoningCalls ? FIELDS : COUNTERS) {
+      for (const sum of [groups.get(id), totals]) sum[name] = (sum[name] ?? 0) + row[name];
+    }
   }
   return {totals, rows: [...groups.values()].sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0)};
 }
